@@ -268,7 +268,7 @@ and push-mirrors to GitHub (`cfl4g/attune`), which runs `.github/workflows/ci.ym
 Windows x86_64 MSI (`scripts/package-windows.ps1`). Dispatching `release.yml` manually
 (`workflow_dispatch`) builds downloadable artifacts without publishing a release.
 
-1. Run `scripts/check` locally on a Mac (GitHub's `macos-26` runner skips hardware Metal
+1. Run `scripts/check` locally on a Mac (GitHub's `macos-15` runner skips hardware Metal
    tests via `ATTUNE_SKIP_METAL_TESTS=1`).
 2. Set `version` in `[workspace.package]` in `Cargo.toml`, run `cargo update --workspace`
    so `Cargo.lock` follows, and merge it to main through a PR.

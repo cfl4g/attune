@@ -177,14 +177,10 @@ jobs:
           if-no-files-found: ignore
 
   macos:
-    name: macOS (shard ${{ matrix.shard }}/2)
+    name: macOS
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -206,19 +202,16 @@ jobs:
         env:
           ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
         run: cargo run --locked -p attune-asr --example fetch-model
-      - name: Workspace tests (shard ${{ matrix.shard }}/2)
+      - name: Workspace tests
         env:
           ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
           ATTUNE_REQUIRE_GPU: "1"
           ATTUNE_REQUIRE_MODEL: "1"
-          # GitHub's macos-26 runner is a VM without hardware Metal acceleration;
+          # GitHub's hosted macOS runner is a VM without hardware Metal acceleration;
           # run scripts/check locally on a Mac before tagging a release.
           ATTUNE_SKIP_METAL_TESTS: "1"
-        run: |
-          cargo nextest run --locked --workspace --no-tests=warn \
-            --partition count:${{ matrix.shard }}/2
+        run: cargo nextest run --locked --workspace --no-tests=warn
       - name: App bundle identity check
-        if: matrix.shard == 1
         env:
           ATTUNE_BUILD_PROFILE: dev
         run: scripts/test-app-identity.sh
@@ -226,13 +219,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: golden-actual-macos-${{ matrix.shard }}
+          name: golden-actual-macos
           path: crates/attune-app/tests/golden/*.actual.png
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: junit-macos-${{ matrix.shard }}
+          name: junit-macos
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
