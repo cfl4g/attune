@@ -21,6 +21,11 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -59,9 +64,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-          prefix-key: v1-release-macos
+          prefix-key: v2-release-macos
 
-      - name: Check the tag names the app's version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: target/llama-server
+          key: llama-server-${{ runner.os }}-${{ hashFiles('scripts/bundle-llama-server.sh', 'vendor/patches/llama.cpp/**') }}
+
+      - name: Check version and ref
         run: |
           . scripts/app-identity.sh
           root=$GITHUB_WORKSPACE
@@ -70,15 +80,19 @@ jobs:
             echo "::error::Could not read the app's version from Cargo.toml."
             exit 1
           fi
-          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME does not name the app's version, $version (Cargo.toml's workspace version)."
-            exit 1
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+              echo "::error::The tag $GITHUB_REF_NAME does not name the app's version, $version (Cargo.toml's workspace version)."
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::The tagged commit $GITHUB_SHA is not on origin/main. Merge to main before tagging a release."
+              exit 1
+            fi
+            echo "Releasing Attune $version"
+          else
+            echo "Building on-demand macOS artifact for Attune $version (not publishing a release)"
           fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::The tagged commit $GITHUB_SHA is not on origin/main. Merge to main before tagging a release."
-            exit 1
-          fi
-          echo "Releasing Attune $version"
           echo "ATTUNE_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
 
       - name: Check signing and release configuration
@@ -223,19 +237,28 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-          prefix-key: v1-release-linux
+          prefix-key: v2-release-linux
 
-      - name: Check the tag names the app's version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: target/llama-server
+          key: llama-server-${{ runner.os }}-${{ hashFiles('scripts/bundle-llama-server.sh', 'vendor/patches/llama.cpp/**') }}
+
+      - name: Check version and ref
         run: |
           pkgid=$(cargo pkgid --locked -p attune-app)
           version="${pkgid##*[#@]}"
-          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME does not name the app's version, $version."
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::The tagged commit $GITHUB_SHA is not on origin/main."
-            exit 1
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+              echo "::error::The tag $GITHUB_REF_NAME does not name the app's version, $version."
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::The tagged commit $GITHUB_SHA is not on origin/main."
+              exit 1
+            fi
+          else
+            echo "Building on-demand Linux artifact for Attune $version (not publishing a release)"
           fi
 
       - name: Build and package Linux tarball
@@ -266,7 +289,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-          prefix-key: v1-release-windows
+          prefix-key: v2-release-windows
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: target/llama-server
+          key: llama-server-${{ runner.os }}-${{ hashFiles('scripts/bundle-llama-server.ps1', 'vendor/patches/llama.cpp/**') }}
 
       - name: Install WiX v5 CLI
         shell: pwsh
@@ -274,18 +302,22 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           "$HOME\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Check the tag names the app's version
+      - name: Check version and ref
         shell: pwsh
         run: |
           $pkgid = (cargo pkgid --locked -p attune-app).Trim()
           $version = ($pkgid -split '[#@]')[-1]
-          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
-          if ($tagVersion -ne $version) {
-            throw "The tag $($env:GITHUB_REF_NAME) does not name the app's version, $version."
-          }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE -ne 0) {
-            throw "The tagged commit $($env:GITHUB_SHA) is not on origin/main."
+          if ($env:GITHUB_EVENT_NAME -eq "push") {
+            $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($tagVersion -ne $version) {
+              throw "The tag $($env:GITHUB_REF_NAME) does not name the app's version, $version."
+            }
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) {
+              throw "The tagged commit $($env:GITHUB_SHA) is not on origin/main."
+            }
+          } else {
+            Write-Output "Building on-demand Windows artifact for Attune $version (not publishing a release)"
           }
 
       - name: Build and package Windows MSI
@@ -304,6 +336,7 @@ jobs:
 
   publish:
     needs: [macos, linux, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:

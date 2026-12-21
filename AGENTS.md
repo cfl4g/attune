@@ -164,7 +164,7 @@ All in `attune-core`; change them only with a PR that updates every caller and
 - **Dependencies** (`deny.toml`, cargo-deny): permissive licences only (plus MPL-2.0); no
   known vulnerability; crates only from crates.io and the pinned Rune repository.
 - **Pinning:** the toolchain in `rust-toolchain.toml` (Rune's), git dependencies by `rev`,
-  `Cargo.lock` committed and every cargo command `--locked`, Forgejo Actions by commit SHA.
+  `Cargo.lock` committed and every cargo command `--locked`, GitHub Actions by commit SHA.
 
 ## Running the checks
 
@@ -259,15 +259,20 @@ checks (`crates/attune-app/tests/updates.rs` runs the check against a fake feed)
 
 ### Cutting a release
 
-Forgejo (`https://git.g0nz.com/cfl4g/attune`) is the source of truth and runs
-`.forgejo/workflows/ci.yml` on macOS and Linux. Pushing a tag `v<version>` mirrors to
-GitHub (`cfl4g/attune`) and runs `.github/workflows/release.yml` on GitHub Actions to
-build and publish the macOS DMG (`scripts/package-app.sh`), Linux x86_64 tarball
-(`scripts/package-linux.sh`), and Windows x86_64 MSI (`scripts/package-windows.ps1`).
+Forgejo (`https://git.g0nz.com/cfl4g/attune`) is the source of truth for PRs and merges
+and push-mirrors to GitHub (`cfl4g/attune`), which runs `.github/workflows/ci.yml`
+(quick checks on mirrored branches; full sharded Linux, macOS and Windows matrix on
+`main`). Pushing a tag `v<version>` mirrors to GitHub and runs
+`.github/workflows/release.yml` to build and publish the macOS DMG
+(`scripts/package-app.sh`), Linux x86_64 tarball (`scripts/package-linux.sh`), and
+Windows x86_64 MSI (`scripts/package-windows.ps1`). Dispatching `release.yml` manually
+(`workflow_dispatch`) builds downloadable artifacts without publishing a release.
 
-1. Set `version` in `[workspace.package]` in `Cargo.toml`, run `cargo update --workspace`
+1. Run `scripts/check` locally on a Mac (GitHub's `macos-26` runner skips hardware Metal
+   tests via `ATTUNE_SKIP_METAL_TESTS=1`).
+2. Set `version` in `[workspace.package]` in `Cargo.toml`, run `cargo update --workspace`
    so `Cargo.lock` follows, and merge it to main through a PR.
-2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. A tag
+3. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. A tag
    with a `-` (`v0.2.0-rc.1`) is published as a prerelease, which the update check skips.
 
 The run stops before it builds when the tag does not name the version in `Cargo.toml`:
