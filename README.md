@@ -124,7 +124,7 @@ All models run locally on Apple silicon, download on first use into `~/Library/A
 
 Requires an Apple silicon Mac running **macOS 15 or later**.
 
-1. Download the latest DMG from [Releases](https://git.g0nz.com/cfl4g/attune/releases), or build one locally:
+1. Download the latest DMG from [Releases](https://github.com/cfl4g/attune/releases), or build one locally:
 
    ```sh
    scripts/package-app.sh    # prints dist/attune-<version>-macos-arm64.dmg

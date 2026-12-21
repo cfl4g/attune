@@ -1,80 +1,91 @@
 name: CI
 
-# Runs on the public GitHub repository across macOS, Linux, and Windows.
-# macOS and Linux run scripts/check (the same entry point as local checks and
-# Forgejo CI). Windows runs fmt, clippy, workspace build, unit/integration
-# tests, and a headless --snap render check. Actions are pinned by commit SHA.
+# Runs on the public GitHub repository mirrored from Forgejo.
+# Mirrored non-main branches run quick checks (fmt, crate boundaries, cargo-deny,
+# clippy, and the Linux unit/integration shard) for fast pre-merge signal.
+# Pushes to main run the full sharded matrix across Linux, macOS, and Windows.
+# Hardware Metal tests on macOS run locally via scripts/check before tagging.
+# Actions are pinned by commit SHA.
 
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches: ["**"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: "0"
   NEXTEST_PROFILE: ci
-  # Goldens fail rather than skip without a GPU adapter.
-  ATTUNE_REQUIRE_GPU: "1"
-  # The speech model's tests run the real model (Metal on macOS, CPU on Linux)
-  # and fail rather than skip without it.
-  ATTUNE_REQUIRE_MODEL: "1"
 
 jobs:
-  macos:
-    runs-on: macos-26
-    timeout-minutes: 60
+  checks:
+    name: Quick checks (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Native libraries and build tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl pkg-config zstd \
+            libxkbcommon-dev libwayland-dev libfontconfig1-dev \
+            libasound2-dev libssl-dev
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-          prefix-key: v1-portable-ggml
+          prefix-key: v2-portable-ggml
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
           tool: cargo-nextest,cargo-deny
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ runner.temp }}/attune-models
-          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
-      - name: Speech models
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Crate boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for crate in attune-core attune-asr attune-diar attune-agents attune-cli; do
+            tree="$(cargo tree --locked -p "$crate" -e normal --prefix none)"
+            leaked="$(grep -E '^(rune|winit|wgpu|objc2|block2)[ -]' <<<"$tree" | sed 's/ (\*)$//' | sort -u || true)"
+            if [[ -n "$leaked" ]]; then
+              echo "$crate depends on UI or platform crates:" >&2
+              echo "$leaked" >&2
+              exit 1
+            fi
+          done
+      - name: Dependency audit (cargo-deny)
+        run: cargo deny --locked check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Unit and integration tests (Linux shard)
         env:
-          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
-        run: cargo run --locked -p attune-asr --example fetch-model
-      - run: scripts/check
-        env:
-          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
-          # GitHub's macos-26 runner is a VM without hardware Metal acceleration;
-          # Forgejo's host-mode macOS runner keeps running these tests.
-          ATTUNE_SKIP_METAL_TESTS: "1"
-      - name: Upload renders that missed their goldens
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: golden-actual-macos
-          path: crates/attune-app/tests/golden/*.actual.png
-          if-no-files-found: ignore
+          ATTUNE_REQUIRE_MODEL: "0"
+        run: |
+          cargo nextest run --locked --workspace --no-tests=warn \
+            -E 'not (test(/scene|golden|screen|probe|replay|input/) | binary_id(attune-asr::model) | binary_id(attune-asr::danish) | (binary_id(attune-cli::cli) & test(cli_transcribe_runs)) | binary_id(attune-diar::sortformer) | binary_id(attune-agents::real_model) | binary_id(attune-app::live) | binary_id(attune-quality::gate) | binary_id(attune-quality::realtime))'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: junit-macos
+          name: junit-linux-unit
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
-  linux:
+  linux-gpu:
+    name: Linux GPU and goldens
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -92,21 +103,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-          prefix-key: v1-portable-ggml
+          prefix-key: v2-portable-ggml
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
         with:
-          tool: cargo-nextest,cargo-deny
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ runner.temp }}/attune-models
-          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
-      - name: Speech models
+          tool: cargo-nextest
+      - name: GPU, screen, golden, and probe tests
         env:
-          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
-        run: cargo run --locked -p attune-asr --example fetch-model
-      - run: scripts/check
-        env:
-          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+          ATTUNE_REQUIRE_GPU: "1"
+          ATTUNE_REQUIRE_MODEL: "0"
+        run: |
+          cargo nextest run --locked --workspace --no-tests=warn \
+            -E 'test(/scene|golden|screen|probe|replay|input/) & not (binary_id(attune-asr::model) | binary_id(attune-asr::danish) | (binary_id(attune-cli::cli) & test(cli_transcribe_runs)) | binary_id(attune-diar::sortformer) | binary_id(attune-agents::real_model) | binary_id(attune-app::live) | binary_id(attune-quality::gate) | binary_id(attune-quality::realtime))'
       - name: Upload renders that missed their goldens
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -117,11 +124,121 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: junit-linux
+          name: junit-linux-gpu
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  linux-model:
+    name: Linux speech and speaker models
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Native libraries and build tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl pkg-config zstd \
+            libxkbcommon-dev libwayland-dev libfontconfig1-dev \
+            libasound2-dev libssl-dev
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v2-portable-ggml
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/attune-models
+          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
+      - name: Speech models
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+        run: cargo run --locked -p attune-asr --example fetch-model
+      - name: Speech and speaker model tests
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+          ATTUNE_REQUIRE_MODEL: "1"
+        run: |
+          cargo nextest run --locked --workspace --no-tests=warn \
+            -E 'binary_id(attune-asr::model) | binary_id(attune-asr::danish) | (binary_id(attune-cli::cli) & test(cli_transcribe_runs)) | binary_id(attune-diar::sortformer) | binary_id(attune-agents::real_model) | binary_id(attune-app::live) | binary_id(attune-quality::gate) | binary_id(attune-quality::realtime)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: junit-linux-model
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS (shard ${{ matrix.shard }}/2)
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v2-portable-ggml
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/attune-models
+          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
+      - name: Speech models
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+        run: cargo run --locked -p attune-asr --example fetch-model
+      - name: Workspace tests (shard ${{ matrix.shard }}/2)
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+          ATTUNE_REQUIRE_GPU: "1"
+          ATTUNE_REQUIRE_MODEL: "1"
+          # GitHub's macos-26 runner is a VM without hardware Metal acceleration;
+          # run scripts/check locally on a Mac before tagging a release.
+          ATTUNE_SKIP_METAL_TESTS: "1"
+        run: |
+          cargo nextest run --locked --workspace --no-tests=warn \
+            --partition count:${{ matrix.shard }}/2
+      - name: App bundle identity check
+        if: matrix.shard == 1
+        env:
+          ATTUNE_BUILD_PROFILE: dev
+        run: scripts/test-app-identity.sh
+      - name: Upload renders that missed their goldens
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: golden-actual-macos-${{ matrix.shard }}
+          path: crates/attune-app/tests/golden/*.actual.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: junit-macos-${{ matrix.shard }}
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
   windows:
+    name: Windows
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -133,9 +250,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-          prefix-key: v1-portable-ggml
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+          prefix-key: v2-portable-ggml
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Build binaries
