@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Rebuilds vendor/transcribe.cpp from the pinned upstream revision and the
+# patch files in vendor/patches/transcribe.cpp, or checks that it matches.
+#
+#   scripts/vendor-transcribe-cpp --check   exit 1 if the vendored tree differs
+#   scripts/vendor-transcribe-cpp --write   replace the vendored tree
+#
+# It applies each patch in name order to the upstream tree with `git apply`,
+# then copies exactly what transcribe.cpp's Rust crates publish (the `include`
+# list of its root Cargo.toml, and the safe crate's sources). See
+# vendor/README.md.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+REPO="https://github.com/anomalyco/transcribe.cpp"
+# The revision Hex pins (anomalyco/hex@e8cbeb9, Cargo.toml [patch.crates-io]).
+REV="2778ae4bf5ca5f394d129a39467f4ad9552dc34f"
+DEST="vendor/transcribe.cpp"
+PATCHES="vendor/patches/transcribe.cpp"
+
+mode="${1:-}"
+if [[ "$mode" != "--check" && "$mode" != "--write" ]]; then
+    echo "usage: $0 --check | --write" >&2
+    exit 2
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+git init -q "$work/upstream"
+git -C "$work/upstream" fetch -q --depth 1 "$REPO" "$REV"
+git -C "$work/upstream" checkout -q FETCH_HEAD
+
+src="$work/upstream"
+root="$PWD"
+shopt -s nullglob
+patches=("$PATCHES"/*.patch)
+# Patches apply to the whole upstream tree (they may carry tests and docs that
+# are not vendored), with paths relative to its root (a/src/..., b/src/...).
+for patch in ${patches[@]+"${patches[@]}"}; do
+    git -C "$src" apply "$root/$patch"
+done
+
+out="$work/transcribe.cpp"
+mkdir -p "$out/ggml" "$out/bindings/rust/transcribe-cpp"
+cp "$src"/{CMakeLists.txt,CMakePresets.json,LICENSE,THIRD-PARTY-LICENSES.md,Cargo.toml} "$out/"
+cp -R "$src"/{include,src,cmake} "$out/"
+cp "$src"/ggml/{CMakeLists.txt,LICENSE,AUTHORS,ggml.pc.in} "$out/ggml/"
+cp -R "$src"/ggml/{cmake,include,src,scripts} "$out/ggml/"
+cp -R "$src/bindings/rust/sys" "$out/bindings/rust/"
+cp -R "$src"/bindings/rust/transcribe-cpp/{Cargo.toml,LICENSE,README.md,build.rs,src} \
+    "$out/bindings/rust/transcribe-cpp/"
+
+if [[ "$mode" == "--check" ]]; then
+    if diff -r -q "$out" "$DEST"; then
+        echo "vendor/transcribe.cpp matches $REV with ${#patches[@]} patch(es)"
+    else
+        echo "vendor/transcribe.cpp differs from $REV with the patches; run $0 --write" >&2
+        exit 1
+    fi
+else
+    rm -rf "$DEST"
+    mkdir -p "$(dirname "$DEST")"
+    cp -R "$out" "$DEST"
+    echo "wrote $DEST from $REV"
+fi

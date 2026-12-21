@@ -1,0 +1,1397 @@
+diff --git a/include/transcribe/sortformer.h b/include/transcribe/sortformer.h
+index a488671..1ae6871 100644
+--- a/include/transcribe/sortformer.h
++++ b/include/transcribe/sortformer.h
+@@ -8,6 +8,14 @@
+  * transcribe_model_accepts_ext_kind(model, TRANSCRIBE_EXT_SLOT_DIARIZE_RUN,
+  * TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE).
+  *
++ * Nemotron-3 Diarization (`nemotron3_diar`, Streaming Sortformer v3, eight
++ * speakers) takes the same extension on the same slot, for runs and push
++ * streams: DEFAULT is its GGUF-shipped offline geometry, VERY_HIGH_LATENCY
++ * NVIDIA's published offline one (30.4 s), LOW_LATENCY the published 1.04 s
++ * one (chunk 9 + rc 4 frames @ 80 ms). It has no published HIGH_LATENCY
++ * geometry: that preset is rejected with TRANSCRIBE_ERR_INVALID_ARG. Its
++ * frames are 10 ms.
++ *
+  * FourCC kinds are reserved in docs/extension-kinds.md.
+  */
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 746e94d..146bf84 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -71,6 +71,9 @@ add_library(transcribe
+     arch/sortformer/model.cpp
+     arch/sortformer/stream.cpp
+     arch/sortformer/weights.cpp
++    arch/nemotron3_diar/model.cpp
++    arch/nemotron3_diar/stream.cpp
++    arch/nemotron3_diar/weights.cpp
+     arch/ecapa_tdnn/graph.cpp
+     arch/ecapa_tdnn/model.cpp
+     arch/ecapa_tdnn/weights.cpp
+diff --git a/src/arch/nemotron3_diar/model.cpp b/src/arch/nemotron3_diar/model.cpp
+new file mode 100644
+index 0000000..46ec21f
+--- /dev/null
++++ b/src/arch/nemotron3_diar/model.cpp
+@@ -0,0 +1,688 @@
++// arch/nemotron3_diar/model.cpp - Nemotron-3 Diarization load / DIARIZE role.
++//
++// Per run: log-mel over the whole clip, one embedder graph (8-frame stacking
++// + projection) over every encoder frame, then one step graph per chunk over
++// [speaker cache | FIFO | chunk | lookahead] embeddings: 31 pre-LN RoPE
++// layers -> projection -> sub-pixel upsampling -> speaker head. The host
++// speaker cache (stream.cpp) carries identity across chunks. Mirrors HF
++// Nemotron3DiarizationForAudioFrameClassification.forward. Push-audio streams
++// run the same chunks as their input arrives ("Push-audio stream" below).
++//
++// The graphs, the embedder and the stream stages are
++// glimpse-hq/transcribe.cpp@2877ec028ff483b46d946d2bb326aad61a464cf8's (MIT);
++// what differs is the surface: this tree's DIARIZE role takes frame
++// probabilities from the family (run fills DiarizeProbs, the stream appends
++// to stream_probs) and makes the segments itself, so the donor's segment and
++// row bookkeeping is gone, and the probabilities are kept once.
++
++#include "ggml-backend.h"
++#include "ggml.h"
++#include "gguf.h"
++#include "nemotron3_diar.h"
++#include "transcribe-abi.h"
++#include "transcribe-arch.h"
++#include "transcribe-batch-util.h"
++#include "transcribe-diarize.h"
++#include "transcribe-loader.h"
++#include "transcribe-log.h"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++#include <memory>
++#include <vector>
++
++namespace transcribe::nemotron3_diar {
++
++extern const Arch arch;
++
++static constexpr char  k_default_variant[] = "nemotron-3-diarization";
++static constexpr float k_ln_eps            = 1e-5f;
++
++Model::~Model() {
++    if (ctx_meta != nullptr) {
++        ggml_free(ctx_meta);
++    }
++    weight_storage.reset();
++    for (auto it = plan.scheduler_list.rbegin(); it != plan.scheduler_list.rend(); ++it) {
++        transcribe::safe_backend_free(*it);
++    }
++    plan.scheduler_list.clear();
++    plan.primary = nullptr;
++}
++
++namespace {
++
++ggml_tensor * layer_norm(ggml_context * ctx, ggml_tensor * x, ggml_tensor * w, ggml_tensor * b) {
++    return ggml_add(ctx, ggml_mul(ctx, ggml_norm(ctx, x, k_ln_eps), w), b);
++}
++
++ggml_tensor * linear(ggml_context * ctx, ggml_tensor * w, ggml_tensor * x, ggml_tensor * b) {
++    ggml_tensor * y = ggml_mul_mat(ctx, w, x);
++    return b != nullptr ? ggml_add(ctx, y, b) : y;
++}
++
++// Pre-LN layer: x + attn(LN(x)), then + MLP(LN(x)). x ne = [d, n].
++ggml_tensor * encoder_layer(ggml_context *  ctx,
++                            const Block &   b,
++                            const HParams & hp,
++                            ggml_tensor *   x,
++                            ggml_tensor *   pos,
++                            ggml_tensor *   mask,
++                            int             n) {
++    const int d  = hp.d_model;
++    const int H  = hp.n_heads;
++    const int hd = hp.head_dim();
++
++    ggml_tensor * h = layer_norm(ctx, x, b.norm_attn_w, b.norm_attn_b);
++    ggml_tensor * q = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, b.q_w, h), hd, H, n);
++    ggml_tensor * k = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, b.k_w, h), hd, H, n);
++    ggml_tensor * v = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, b.v_w, h), hd, H, n);
++
++    q = ggml_rope_ext(ctx, q, pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, hp.rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
++    k = ggml_rope_ext(ctx, k, pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, hp.rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
++
++    q                = ggml_permute(ctx, q, 0, 2, 1, 3);                  // [hd, n, H]
++    k                = ggml_permute(ctx, k, 0, 2, 1, 3);                  // [hd, n, H]
++    ggml_tensor * vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));  // [n, hd, H]
++
++    ggml_tensor * kq = ggml_mul_mat(ctx, k, q);                           // [n_k, n_q, H]
++    kq               = ggml_soft_max_ext(ctx, kq, mask, 1.0f / std::sqrt(static_cast<float>(hd)), 0.0f);
++    ggml_tensor * o  = ggml_mul_mat(ctx, vt, kq);                         // [hd, n_q, H]
++    o                = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));  // [hd, H, n]
++    o                = ggml_reshape_2d(ctx, o, d, n);
++    x                = ggml_add(ctx, x, linear(ctx, b.out_w, o, b.out_b));
++
++    h = layer_norm(ctx, x, b.norm_ff_w, b.norm_ff_b);
++    h = ggml_gelu_erf(ctx, linear(ctx, b.ff_in_w, h, b.ff_in_b));
++    return ggml_add(ctx, x, linear(ctx, b.ff_out_w, h, b.ff_out_b));
++}
++
++struct StepGraph {
++    ggml_cgraph * graph  = nullptr;
++    ggml_tensor * input  = nullptr;  // [d, n]
++    ggml_tensor * pos    = nullptr;  // [n] i32
++    ggml_tensor * mask   = nullptr;  // [n, n] or null
++    ggml_tensor * logits = nullptr;  // [S, n * sub]
++};
++
++// Encoder + head over one step's n input embeddings. Padding frames (at or
++// past n_valid) are excluded as attention keys.
++StepGraph build_step_graph(ggml_context * ctx, const Model & m, int n, bool masked) {
++    const HParams & hp  = m.hparams;
++    const Weights & w   = m.weights;
++    const int       hd  = hp.head_d;
++    const int       sub = hp.subsampling_factor;
++
++    StepGraph g{};
++    g.input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hp.d_model, n);
++    ggml_set_name(g.input, "step.input");
++    ggml_set_input(g.input);
++    g.pos = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, n);
++    ggml_set_name(g.pos, "step.pos");
++    ggml_set_input(g.pos);
++    if (masked) {
++        g.mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n, n);
++        ggml_set_name(g.mask, "step.mask");
++        ggml_set_input(g.mask);
++    }
++
++    ggml_tensor * x = layer_norm(ctx, g.input, w.norm_in_w, w.norm_in_b);
++    for (const Block & b : w.blocks) {
++        x = encoder_layer(ctx, b, hp, x, g.pos, g.mask, n);
++    }
++    ggml_tensor * audio = layer_norm(ctx, x, w.norm_out_w, w.norm_out_b);
++    ggml_tensor * proj  = linear(ctx, w.proj_w, audio, w.proj_b);
++
++    // Conv1d(k=3, pad=1) as three taps: out[t] = W0 x[t-1] + W1 x[t] + W2 x[t+1] + b.
++    ggml_tensor * a0   = ggml_mul_mat(ctx, w.up_w[0], proj);  // [hd*sub, n]
++    ggml_tensor * a1   = ggml_mul_mat(ctx, w.up_w[1], proj);
++    ggml_tensor * a2   = ggml_mul_mat(ctx, w.up_w[2], proj);
++    ggml_tensor * prev = ggml_pad_ext(ctx, a0, 0, 0, 1, 0, 0, 0, 0, 0);  // [hd*sub, n+1], shifted right
++    prev               = ggml_view_2d(ctx, prev, prev->ne[0], n, prev->nb[1], 0);
++    ggml_tensor * next = ggml_pad_ext(ctx, a2, 0, 0, 0, 1, 0, 0, 0, 0);  // [hd*sub, n+1]
++    next               = ggml_view_2d(ctx, next, next->ne[0], n, next->nb[1], next->nb[1]);
++    ggml_tensor * up   = ggml_add(ctx, ggml_add(ctx, ggml_add(ctx, a1, prev), next), w.up_b);
++    ggml_tensor * upsampled = ggml_reshape_2d(ctx, ggml_cont(ctx, up), hd, static_cast<int64_t>(n) * sub);
++
++    ggml_tensor * h = linear(ctx, w.dense_w, ggml_relu(ctx, upsampled), w.dense_b);
++    g.logits        = linear(ctx, w.out_w, ggml_relu(ctx, h), w.out_b);
++
++    g.graph = ggml_new_graph_custom(ctx, 16384, false);
++    ggml_build_forward_expand(g.graph, g.logits);
++    return g;
++}
++
++transcribe_status ensure_sched(Session * s, Model * m) {
++    if (s->sched == nullptr) {
++        s->sched = ggml_backend_sched_new(m->plan.scheduler_list.data(), nullptr,
++                                          static_cast<int>(m->plan.scheduler_list.size()), 16384, false, true);
++        if (s->sched == nullptr) {
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++    }
++    return TRANSCRIBE_OK;
++}
++
++transcribe_status new_compute_ctx(Session * s, size_t bytes) {
++    if (s->compute_ctx != nullptr) {
++        ggml_free(s->compute_ctx);
++        s->compute_ctx = nullptr;
++    }
++    ggml_init_params ip{};
++    ip.mem_size    = bytes;
++    ip.no_alloc    = true;
++    s->compute_ctx = ggml_init(ip);
++    return s->compute_ctx != nullptr ? TRANSCRIBE_OK : TRANSCRIBE_ERR_BACKEND;
++}
++
++// Embedder block, in encoder frames. Fixed so the whole-recording run and
++// the stream use one matmul shape: on the CPU a quantized matmul's result
++// depends on the row count.
++constexpr int k_embed_rows = 64;
++
++// Embedder (8-frame stacking + projection) over n_enc encoder frames in
++// k_embed_rows blocks, the last block zero-padded. fill(first, n, dst)
++// writes the stacked time-major input of frames [first, first + n) into dst
++// ([n, n_mels * sub]). Output rows go to out ([n_enc, D]).
++template <typename Fill> transcribe_status embed_frames(Session * s, Model * m, int n_enc, float * out, Fill && fill) {
++    const int rows  = k_embed_rows;
++    const int D     = m->hparams.d_model;
++    const int width = m->hparams.fe_num_mels * m->hparams.subsampling_factor;
++
++    if (const transcribe_status st = new_compute_ctx(s, 1 * 1024 * 1024); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    ggml_context * ctx = s->compute_ctx;
++    ggml_tensor *  in  = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, rows);
++    ggml_set_input(in);
++    ggml_tensor * y     = ggml_mul_mat(ctx, m->weights.embed_w, in);
++    ggml_cgraph * graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, y);
++    ggml_backend_sched_reset(s->sched);
++    if (!ggml_backend_sched_alloc_graph(s->sched, graph)) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    transcribe::configure_sched_n_threads(s->sched, s->n_threads);
++
++    std::vector<float> stacked(static_cast<size_t>(rows) * width);
++    for (int first = 0; first < n_enc; first += rows) {
++        const int n = std::min(rows, n_enc - first);
++        std::fill(stacked.begin(), stacked.end(), 0.0f);
++        fill(first, n, stacked.data());
++        ggml_backend_tensor_set(in, stacked.data(), 0, stacked.size() * sizeof(float));
++        if (ggml_backend_sched_graph_compute(s->sched, graph) != GGML_STATUS_SUCCESS) {
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++        ggml_backend_tensor_get(y, out + static_cast<size_t>(first) * D, 0, static_cast<size_t>(n) * D * sizeof(float));
++    }
++    return TRANSCRIBE_OK;
++}
++
++// One step over s->input_host (n frames, the first n_valid real). Leaves the
++// mel-rate logits in s->logits_host ([n * sub, S]).
++transcribe_status run_step(Session * s, Model * m, int n, int n_valid) {
++    const bool masked = n_valid < n;
++    if (const transcribe_status st = new_compute_ctx(s, 64 * 1024 * 1024); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    StepGraph g = build_step_graph(s->compute_ctx, *m, n, masked);
++    ggml_backend_sched_reset(s->sched);
++    if (!ggml_backend_sched_alloc_graph(s->sched, g.graph)) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    ggml_backend_tensor_set(g.input, s->input_host.data(), 0,
++                            static_cast<size_t>(n) * m->hparams.d_model * sizeof(float));
++    std::vector<int32_t> pos(static_cast<size_t>(n));
++    for (int i = 0; i < n; ++i) {
++        pos[static_cast<size_t>(i)] = i;
++    }
++    ggml_backend_tensor_set(g.pos, pos.data(), 0, pos.size() * sizeof(int32_t));
++    if (masked) {
++        std::vector<float> mask(static_cast<size_t>(n) * n, 0.0f);
++        for (int q = 0; q < n; ++q) {
++            for (int k = n_valid; k < n; ++k) {
++                mask[static_cast<size_t>(q) * n + k] = -std::numeric_limits<float>::infinity();
++            }
++        }
++        ggml_backend_tensor_set(g.mask, mask.data(), 0, mask.size() * sizeof(float));
++    }
++    transcribe::configure_sched_n_threads(s->sched, s->n_threads);
++    if (ggml_backend_sched_graph_compute(s->sched, g.graph) != GGML_STATUS_SUCCESS) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: step compute failed");
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    const int sub = m->hparams.subsampling_factor;
++    s->logits_host.resize(static_cast<size_t>(n) * sub * m->hparams.max_speakers);
++    ggml_backend_tensor_get(g.logits, s->logits_host.data(), 0, s->logits_host.size() * sizeof(float));
++    return TRANSCRIBE_OK;
++}
++
++// One chunk step: [speaker cache | FIFO | chunk | lookahead]. `emb` holds the
++// `take` embeddings from the chunk's first frame on (n_chunk chunk frames,
++// the rest lookahead), the first n_valid of them real. Appends the chunk's
++// mel-rate probabilities to `probs`.
++transcribe_status run_chunk(Session *            s,
++                            Model *              m,
++                            const StreamParams & p,
++                            const float *        emb,
++                            int                  n_chunk,
++                            int                  take,
++                            int                  n_valid,
++                            std::vector<float> & probs) {
++    const HParams & hp     = m->hparams;
++    const int       D      = hp.d_model;
++    const int       S      = hp.max_speakers;
++    const int       sub    = hp.subsampling_factor;
++    const int       cached = s->cache.cache_n + s->cache.fifo_n;
++    const int       n      = cached + take;
++
++    s->input_host.resize(static_cast<size_t>(n) * D);
++    auto dst = s->input_host.begin();
++    dst      = std::copy_n(s->cache.embeds.begin(), static_cast<size_t>(s->cache.cache_n) * D, dst);
++    dst      = std::copy_n(s->cache.fifo.begin(), static_cast<size_t>(s->cache.fifo_n) * D, dst);
++    std::copy_n(emb, static_cast<size_t>(take) * D, dst);
++
++    if (const transcribe_status st = run_step(s, m, n, cached + n_valid); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    update_speaker_cache(s->cache, hp, p, m->silence_host, s->input_host.data(), n, cached + n_valid,
++                         s->logits_host.data(), n_chunk);
++    const size_t first = static_cast<size_t>(cached) * sub * S;
++    const size_t count = static_cast<size_t>(n_chunk) * sub * S;
++    for (size_t i = 0; i < count; ++i) {
++        probs.push_back(1.0f / (1.0f + std::exp(-s->logits_host[first + i])));
++    }
++    return TRANSCRIBE_OK;
++}
++
++double frame_ms(const Model * m) {
++    return 1000.0 * static_cast<double>(m->hparams.frame_hop) / static_cast<double>(m->hparams.fe_sample_rate);
++}
++
++transcribe_status load(Loader & loader, const transcribe_model_load_params * params, transcribe_model ** out_model) {
++    const int64_t t_start = ggml_time_us();
++    auto          m       = std::make_unique<Model>();
++    m->arch               = &arch;
++    m->variant            = loader.variant().empty() ? k_default_variant : loader.variant();
++
++    if (const transcribe_status st = read_hparams(loader.gguf(), m->hparams); st != TRANSCRIBE_OK) {
++        return st;
++    }
++
++    {
++        transcribe::MelConfig cfg{};
++        cfg.sample_rate  = m->hparams.fe_sample_rate;
++        cfg.num_mels     = m->hparams.fe_num_mels;
++        cfg.n_fft        = m->hparams.fe_n_fft;
++        cfg.win_length   = m->hparams.fe_win_length;
++        cfg.hop_length   = m->hparams.fe_hop_length;
++        cfg.pre_emphasis = m->hparams.fe_pre_emphasis;
++        cfg.f_max        = static_cast<float>(m->hparams.fe_sample_rate) / 2.0f;
++        cfg.normalize    = "none";
++        cfg.pad_mode     = "constant";
++        m->mel.emplace(cfg);
++    }
++
++    gguf_init_params init_params{};
++    init_params.no_alloc     = true;
++    init_params.ctx          = &m->ctx_meta;
++    gguf_context * gguf_data = gguf_init_from_file(loader.path().c_str(), init_params);
++    if (gguf_data == nullptr) {
++        return TRANSCRIBE_ERR_GGUF;
++    }
++    auto fail = [&](transcribe_status st) {
++        gguf_free(gguf_data);
++        return st;
++    };
++    if (const transcribe_status st = build_weights(m->ctx_meta, m->hparams, m->weights); st != TRANSCRIBE_OK) {
++        return fail(st);
++    }
++    const transcribe_backend_request backend_req = params != nullptr ? params->backend : TRANSCRIBE_BACKEND_AUTO;
++    if (const transcribe_status st = transcribe::load_common::init_backends(
++            backend_req, params != nullptr ? params->device : nullptr, "nemotron3_diar", m->plan);
++        st != TRANSCRIBE_OK) {
++        return fail(st);
++    }
++    m->backend         = ggml_backend_name(m->plan.primary);
++    m->primary_backend = m->plan.primary;
++    if (const transcribe_status st = transcribe::load_common::load_weights(
++            loader.path(), gguf_data, m->ctx_meta, m->plan, params, "nemotron3_diar", m->weight_storage);
++        st != TRANSCRIBE_OK) {
++        return fail(st);
++    }
++    gguf_free(gguf_data);
++
++    m->silence_host.resize(static_cast<size_t>(m->hparams.d_model));
++    ggml_backend_tensor_get(m->weights.silence, m->silence_host.data(), 0, m->silence_host.size() * sizeof(float));
++
++    m->roles = TRANSCRIBE_ROLE_DIARIZE;
++    // The abort callback is honored (transcribe_diarize_set_abort_callback).
++    transcribe::set_feature(m.get(), TRANSCRIBE_FEATURE_CANCELLATION, true);
++    m->t_load_us = ggml_time_us() - t_start;
++    *out_model   = m.release();
++    return TRANSCRIBE_OK;
++}
++
++// ---- DIARIZE role ----
++
++bool accepts_ext_kind(const transcribe_model * model, transcribe_ext_slot slot, uint32_t kind) {
++    return model != nullptr && slot == TRANSCRIBE_EXT_SLOT_DIARIZE_RUN &&
++           kind == TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE;
++}
++
++// The caller's preset, read as a raw int (see transcribe::enum_field_raw):
++// an out-of-range value must be rejected before it is loaded as the enum.
++int ext_preset_raw(const transcribe_diarize_params * params) {
++    return transcribe::enum_field_raw(
++        &reinterpret_cast<const transcribe_sortformer_diarize_ext *>(params->family)->preset);
++}
++
++transcribe_sortformer_preset requested_preset(const transcribe_diarize_params * params) {
++    return params != nullptr && params->family != nullptr ?
++               static_cast<transcribe_sortformer_preset>(ext_preset_raw(params)) :
++               TRANSCRIBE_SORTFORMER_PRESET_DEFAULT;
++}
++
++int diarize_max_speakers(const transcribe_model * model) {
++    return static_cast<const Model *>(model)->hparams.max_speakers;
++}
++
++transcribe_diarize_session * diarize_new_session() {
++    return new Session();
++}
++
++// Every published preset; HIGH_LATENCY has no published geometry.
++transcribe_status diarize_run_validate(const transcribe_diarize_params * params) {
++    if (const transcribe_status st = transcribe_ext_check(params->family, TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE,
++                                                          sizeof(struct transcribe_sortformer_diarize_ext));
++        st != TRANSCRIBE_OK) {
++        return st;
++    }
++    switch (ext_preset_raw(params)) {
++        case TRANSCRIBE_SORTFORMER_PRESET_DEFAULT:
++        case TRANSCRIBE_SORTFORMER_PRESET_VERY_HIGH_LATENCY:
++        case TRANSCRIBE_SORTFORMER_PRESET_LOW_LATENCY:
++            return TRANSCRIBE_OK;
++        default:
++            return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++}
++
++transcribe_status diarize_run(transcribe_diarize_session *      session,
++                              const float *                     pcm,
++                              int                               n_samples,
++                              const transcribe_diarize_params * params,
++                              DiarizeProbs &                    out) {
++    auto * s = static_cast<Session *>(session);
++    auto * m = static_cast<Model *>(session->model);
++    if (s->poll_abort()) {
++        return TRANSCRIBE_ERR_ABORTED;
++    }
++    StreamParams p{};
++    if (!m->mel.has_value() || !resolve_stream_params(m->hparams, requested_preset(params), p)) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++
++    const int64_t t_start = ggml_time_us();
++    int           n_mels = 0, n_mel_frames = 0;
++    if (const transcribe_status st =
++            m->mel->compute(pcm, static_cast<size_t>(n_samples), s->mel_buf, n_mels, n_mel_frames);
++        st != TRANSCRIBE_OK) {
++        return st;
++    }
++    s->t_mel_us = ggml_time_us() - t_start;
++    // The processor marks floor(n / hop) frames valid and zeroes the
++    // trailing center-padding frame; an encoder frame is valid when its
++    // first mel frame is.
++    const HParams & hp          = m->hparams;
++    const int       sub         = hp.subsampling_factor;
++    const int       D           = hp.d_model;
++    const int       S           = hp.max_speakers;
++    const int       n_valid_mel = std::min(n_samples / hp.fe_hop_length, n_mel_frames);
++    for (int f = 0; f < n_mels; ++f) {
++        std::fill(s->mel_buf.begin() + static_cast<size_t>(f) * n_mel_frames + n_valid_mel,
++                  s->mel_buf.begin() + static_cast<size_t>(f + 1) * n_mel_frames, 0.0f);
++    }
++    const int n_enc       = (n_mel_frames + sub - 1) / sub;
++    const int n_valid_enc = (n_valid_mel + sub - 1) / sub;
++
++    if (const transcribe_status st = ensure_sched(s, m); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    s->embeds_host.resize(static_cast<size_t>(n_enc) * D);
++    if (const transcribe_status st =
++            embed_frames(s, m, n_enc, s->embeds_host.data(),
++                         [&](int first, int n, float * dst) {
++                             const int t_end = std::min((first + n) * sub, n_valid_mel);
++                             for (int t = first * sub; t < t_end; ++t) {
++                                 float * row = dst + static_cast<size_t>(t - first * sub) * n_mels;
++                                 for (int f = 0; f < n_mels; ++f) {
++                                     row[f] = s->mel_buf[static_cast<size_t>(f) * n_mel_frames + t];
++                                 }
++                             }
++                         });
++        st != TRANSCRIBE_OK) {
++        return st;
++    }
++
++    s->cache.reset();
++    out.probs.clear();
++    out.probs.reserve(static_cast<size_t>(n_enc) * sub * S);
++    for (int start = 0; start < n_enc; start += p.chunk_len) {
++        if (s->poll_abort()) {
++            return TRANSCRIBE_ERR_ABORTED;
++        }
++        const int end  = std::min(start + p.chunk_len, n_enc);
++        const int take = std::min(end + p.right_context, n_enc) - start;
++        if (const transcribe_status st =
++                run_chunk(s, m, p, s->embeds_host.data() + static_cast<size_t>(start) * D, end - start, take,
++                          std::clamp(n_valid_enc - start, 0, take), out.probs);
++            st != TRANSCRIBE_OK) {
++            return st;
++        }
++    }
++    out.probs.resize(std::min(out.probs.size(), static_cast<size_t>(n_mel_frames) * S));
++    s->t_encode_us = ggml_time_us() - t_start - s->t_mel_us;
++
++    out.n_speakers = S;
++    out.n_frames   = static_cast<int>(out.probs.size() / static_cast<size_t>(S));
++    out.frame_ms   = frame_ms(m);
++    return TRANSCRIBE_OK;
++}
++
++// ---- Push-audio stream (transcribe_diarize_stream_*) ----
++//
++// The whole-recording run is already chunked; the stream runs the same
++// chunks as soon as their input is final. A mel frame is final once its
++// centered window has fully arrived, an encoder frame once its sub mel frames
++// are, and a chunk once the chunk and its lookahead are embedded. Stream
++// output therefore equals the whole-recording run at the same preset (up to
++// float rounding in the mel); only the tail (partial lookahead, trailing
++// padding frame) waits for finalize. The decided frames go straight to the
++// session's stream_probs, which the role layer reads.
++
++// Mel frames recomputed ahead of the first new one: the left half-window and
++// the pre-emphasis carry of that frame come from already-received audio.
++constexpr int k_live_mel_guard = 2;
++
++// Mel frames up to the final count (all frames at finalize, zeroing the
++// trailing padding frame as diarize_run does), appended time-major.
++transcribe_status push_mel(Session * s, Model * m, bool final) {
++    PushStream &    ps  = s->push;
++    const HParams & hp  = m->hparams;
++    const int64_t   N   = ps.n_received;
++    const int       hop = hp.fe_hop_length;
++    const int       pad = hp.fe_n_fft / 2;
++    int             target;
++    if (final) {
++        target = N >= hop ? static_cast<int>(N / hop) + 1 : ps.n_mel;
++    } else {
++        target = N >= pad ? static_cast<int>((N - pad) / hop) + 1 : 0;
++    }
++    if (target <= ps.n_mel) {
++        return TRANSCRIBE_OK;
++    }
++    const int64_t t_start = ggml_time_us();
++    const int     first   = std::max(0, ps.n_mel - k_live_mel_guard);
++    const int64_t a       = static_cast<int64_t>(first) * hop;
++    int           n_mels = 0, n_frames = 0;
++    if (const transcribe_status st = m->mel->compute(ps.pcm.data() + (a - ps.pcm_base), static_cast<size_t>(N - a),
++                                                     s->mel_buf, n_mels, n_frames, /*n_threads=*/1);
++        st != TRANSCRIBE_OK) {
++        return st;
++    }
++    if (n_frames < target - first) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    // The trailing center-padding frame of the recording is zeroed, as in
++    // diarize_run: only at finalize can a frame past N / hop exist.
++    const int n_valid = static_cast<int>(N / hop);
++    for (int t = ps.n_mel - first; t < target - first; ++t) {
++        const bool valid = first + t < n_valid;
++        for (int f = 0; f < n_mels; ++f) {
++            ps.mel.push_back(valid ? s->mel_buf[static_cast<size_t>(f) * n_frames + t] : 0.0f);
++        }
++    }
++    ps.n_mel = target;
++    s->t_mel_us += ggml_time_us() - t_start;
++
++    const int64_t keep = static_cast<int64_t>(std::max(0, target - k_live_mel_guard)) * hop;
++    ps.pcm.erase(ps.pcm.begin(), ps.pcm.begin() + (keep - ps.pcm_base));
++    ps.pcm_base = keep;
++    return TRANSCRIBE_OK;
++}
++
++// Embeds every encoder frame whose mel frames are all computed (at finalize
++// the last frame is zero-padded, as in diarize_run).
++transcribe_status push_embed(Session * s, Model * m, bool final) {
++    PushStream & ps     = s->push;
++    const int    sub    = m->hparams.subsampling_factor;
++    const int    D      = m->hparams.d_model;
++    const int    width  = m->hparams.fe_num_mels * sub;
++    const int    target = final ? (ps.n_mel + sub - 1) / sub : ps.n_mel / sub;
++    const int    n      = target - ps.n_embedded;
++    if (n <= 0) {
++        return TRANSCRIBE_OK;
++    }
++    ps.mel.resize(std::max(ps.mel.size(), static_cast<size_t>(n) * width), 0.0f);
++    const size_t old = ps.embeds.size();
++    ps.embeds.resize(old + static_cast<size_t>(n) * D);
++    const transcribe_status st = embed_frames(s, m, n, ps.embeds.data() + old, [&](int first, int count, float * dst) {
++        std::copy_n(ps.mel.begin() + static_cast<size_t>(first) * width, static_cast<size_t>(count) * width, dst);
++    });
++    if (st != TRANSCRIBE_OK) {
++        return st;
++    }
++    ps.mel.erase(ps.mel.begin(), ps.mel.begin() + static_cast<size_t>(n) * width);
++    ps.n_embedded = target;
++    return TRANSCRIBE_OK;
++}
++
++// Runs every chunk whose chunk + lookahead frames are embedded; at finalize
++// also the tail chunks with the whole-recording run's short lookahead and
++// padding mask, then trims to the recording's mel frames.
++transcribe_status push_chunks(Session * s, Model * m, bool final) {
++    PushStream &         ps          = s->push;
++    const StreamParams & p           = ps.params;
++    const HParams &      hp          = m->hparams;
++    const int            D           = hp.d_model;
++    const int            S           = hp.max_speakers;
++    const int            n_enc       = ps.n_embedded;
++    const int            n_valid_mel = static_cast<int>(ps.n_received / hp.fe_hop_length);
++    const int            n_valid_enc = (n_valid_mel + hp.subsampling_factor - 1) / hp.subsampling_factor;
++    const int64_t        t_start     = ggml_time_us();
++    while (ps.next_chunk < n_enc && (final || ps.next_chunk + p.chunk_len + p.right_context <= n_enc)) {
++        if (s->poll_abort()) {
++            return TRANSCRIBE_ERR_ABORTED;
++        }
++        const int start = ps.next_chunk;
++        const int end   = std::min(start + p.chunk_len, n_enc);
++        const int take  = std::min(end + p.right_context, n_enc) - start;
++        if (const transcribe_status st = run_chunk(s, m, p, ps.embeds.data(), end - start, take,
++                                                   std::clamp(n_valid_enc - start, 0, take), s->stream_probs);
++            st != TRANSCRIBE_OK) {
++            return st;
++        }
++        ps.embeds.erase(ps.embeds.begin(), ps.embeds.begin() + static_cast<size_t>(end - start) * D);
++        ps.next_chunk = end;
++    }
++    if (final) {
++        s->stream_probs.resize(std::min(s->stream_probs.size(), static_cast<size_t>(ps.n_mel) * S));
++    }
++    s->stream_n_frames = static_cast<int>(s->stream_probs.size() / static_cast<size_t>(S));
++    s->t_encode_us += ggml_time_us() - t_start;
++    return TRANSCRIBE_OK;
++}
++
++transcribe_status push_process(Session * s, Model * m, bool final) {
++    for (auto stage : { push_mel, push_embed, push_chunks }) {
++        if (const transcribe_status st = stage(s, m, final); st != TRANSCRIBE_OK) {
++            return st;
++        }
++    }
++    return TRANSCRIBE_OK;
++}
++
++// The stream runs the published presets too; DEFAULT is the GGUF's offline
++// geometry, as for a run.
++transcribe_status diarize_stream_begin(transcribe_diarize_session * session, const transcribe_diarize_params * params) {
++    auto * s = static_cast<Session *>(session);
++    auto * m = static_cast<Model *>(session->model);
++    if (!m->mel.has_value()) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++    s->push = PushStream{};
++    if (!resolve_stream_params(m->hparams, requested_preset(params), s->push.params)) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++    if (const transcribe_status st = ensure_sched(s, m); st != TRANSCRIBE_OK) {
++        return st;
++    }
++    s->cache.reset();
++    s->stream_n_speakers = m->hparams.max_speakers;
++    s->stream_frame_ms   = frame_ms(m);
++    return TRANSCRIBE_OK;
++}
++
++transcribe_status diarize_stream_feed(transcribe_diarize_session * session, const float * pcm, int n_samples) {
++    auto * s = static_cast<Session *>(session);
++    s->push.pcm.insert(s->push.pcm.end(), pcm, pcm + n_samples);
++    s->push.n_received += n_samples;
++    return push_process(s, static_cast<Model *>(session->model), /*final=*/false);
++}
++
++transcribe_status diarize_stream_finalize(transcribe_diarize_session * session) {
++    auto * s = static_cast<Session *>(session);
++    return push_process(s, static_cast<Model *>(session->model), /*final=*/true);
++}
++
++const DiarizeOps k_diarize_ops = {
++    /* .max_speakers    = */ diarize_max_speakers,
++    /* .new_session     = */ diarize_new_session,
++    /* .run_validate    = */ diarize_run_validate,
++    /* .run             = */ diarize_run,
++    /* .stream_begin    = */ diarize_stream_begin,
++    /* .stream_feed     = */ diarize_stream_feed,
++    /* .stream_finalize = */ diarize_stream_finalize,
++};
++
++}  // namespace
++
++extern const Arch arch = {
++    /* .name             = */ "nemotron3_diar",
++    /* .load             = */ load,
++    /* .init_context     = */ nullptr,
++    /* .run              = */ nullptr,
++    /* .run_batch        = */ nullptr,
++    /* .stream_validate  = */ nullptr,
++    /* .stream_begin     = */ nullptr,
++    /* .stream_feed      = */ nullptr,
++    /* .stream_finalize  = */ nullptr,
++    /* .stream_reset     = */ nullptr,
++    /* .accepts_ext_kind = */ accepts_ext_kind,
++    /* .run_validate     = */ nullptr,
++    /* .diarize          = */ &k_diarize_ops,
++};
++
++}  // namespace transcribe::nemotron3_diar
+diff --git a/src/arch/nemotron3_diar/nemotron3_diar.h b/src/arch/nemotron3_diar/nemotron3_diar.h
+new file mode 100644
+index 0000000..aacd610
+--- /dev/null
++++ b/src/arch/nemotron3_diar/nemotron3_diar.h
+@@ -0,0 +1,199 @@
++// arch/nemotron3_diar/nemotron3_diar.h - Nemotron-3 Diarization (Streaming
++// Sortformer v3) internal model and session types. An `encoder-diarizer`:
++// 8-frame mel stacking -> 31 pre-LN RoPE Transformer layers -> 512->192
++// projection -> sub-pixel upsampling back to the 10 ms mel rate -> 8-way
++// speaker head. No tokenizer, no text: the product is a T x 8 per-frame
++// speaker-activity probability matrix, streamed chunk by chunk through an
++// Arrival-Order Speaker Cache (AOSC) + FIFO of embedder outputs.
++//
++// Ported from glimpse-hq/transcribe.cpp@2877ec028ff483b46d946d2bb326aad61a464cf8
++// (MIT), onto this tree's DIARIZE role: the family hands back frame
++// probabilities and the role dispatcher turns them into segments.
++// Reference: HF Transformers Nemotron3DiarizationForAudioFrameClassification.
++
++#pragma once
++
++#include "transcribe-backend.h"
++#include "transcribe-diarize.h"
++#include "transcribe-load-common.h"
++#include "transcribe-mel.h"
++#include "transcribe-model.h"
++#include "transcribe/sortformer.h"  // the shared public preset enum + diarize ext
++
++#include <cstdint>
++#include <optional>
++#include <vector>
++
++struct gguf_context;
++struct ggml_context;
++struct ggml_tensor;
++
++namespace transcribe::nemotron3_diar {
++
++struct HParams {
++    int32_t max_speakers       = 8;
++    int32_t frame_hop          = 160;  // samples per output (mel) frame
++    int32_t subsampling_factor = 8;    // mel frames per encoder frame
++
++    int32_t n_layers   = 0;
++    int32_t d_model    = 0;
++    int32_t n_heads    = 0;
++    int32_t d_ff       = 0;
++    float   rope_theta = 10000.0f;
++    int32_t head_d     = 0;  // classifier / upsampler width
++
++    int32_t fe_num_mels     = 0;
++    int32_t fe_sample_rate  = 0;
++    int32_t fe_n_fft        = 0;
++    int32_t fe_win_length   = 0;
++    int32_t fe_hop_length   = 0;
++    float   fe_pre_emphasis = 0.0f;
++
++    // Offline-mode chunk geometry (checkpoint defaults).
++    int32_t offline_chunk_len              = 0;
++    int32_t offline_right_context          = 0;
++    int32_t offline_fifo_len               = 0;
++    int32_t offline_spkcache_update_period = 0;
++
++    // Streaming-mode FIFO geometry and the speaker-cache policy.
++    int32_t stream_fifo_len               = 0;
++    int32_t stream_spkcache_update_period = 0;
++    int32_t spkcache_len                  = 0;
++    int32_t sil_frames_per_spk            = 0;
++    float   pred_score_threshold          = 0.0f;
++    float   latest_frames_score_boost     = 0.0f;
++    float   strong_boost_rate             = 0.0f;
++    float   weak_boost_rate               = 0.0f;
++    float   min_pos_scores_rate           = 0.0f;
++
++    int32_t head_dim() const { return n_heads > 0 ? d_model / n_heads : 0; }
++};
++
++struct Block {
++    ggml_tensor * norm_attn_w = nullptr;
++    ggml_tensor * norm_attn_b = nullptr;
++    ggml_tensor * q_w         = nullptr;
++    ggml_tensor * k_w         = nullptr;
++    ggml_tensor * v_w         = nullptr;
++    ggml_tensor * out_w       = nullptr;
++    ggml_tensor * out_b       = nullptr;
++    ggml_tensor * norm_ff_w   = nullptr;
++    ggml_tensor * norm_ff_b   = nullptr;
++    ggml_tensor * ff_in_w     = nullptr;
++    ggml_tensor * ff_in_b     = nullptr;
++    ggml_tensor * ff_out_w    = nullptr;
++    ggml_tensor * ff_out_b    = nullptr;
++};
++
++struct Weights {
++    ggml_tensor *      embed_w   = nullptr;  // [n_mels * sub, d_model], no bias
++    ggml_tensor *      norm_in_w = nullptr;
++    ggml_tensor *      norm_in_b = nullptr;
++    std::vector<Block> blocks;
++    ggml_tensor *      norm_out_w = nullptr;
++    ggml_tensor *      norm_out_b = nullptr;
++    ggml_tensor *      proj_w     = nullptr;                        // [d_model, head_d]
++    ggml_tensor *      proj_b     = nullptr;
++    ggml_tensor *      up_w[3]    = { nullptr, nullptr, nullptr };  // [head_d, head_d * sub] per conv tap
++    ggml_tensor *      up_b       = nullptr;                        // [head_d * sub]
++    ggml_tensor *      dense_w    = nullptr;
++    ggml_tensor *      dense_b    = nullptr;
++    ggml_tensor *      out_w      = nullptr;  // [head_d, max_speakers]
++    ggml_tensor *      out_b      = nullptr;
++    ggml_tensor *      silence    = nullptr;  // [d_model]
++};
++
++transcribe_status read_hparams(const gguf_context * gguf, HParams & hp);
++transcribe_status build_weights(ggml_context * ctx_meta, const HParams & hp, Weights & w);
++
++struct Model final : public transcribe_model {
++    HParams                                hparams;
++    Weights                                weights;
++    std::vector<float>                     silence_host;  // [d_model], read once at load
++    ggml_context *                         ctx_meta = nullptr;
++    transcribe::BackendPlan                plan;
++    transcribe::load_common::WeightStorage weight_storage;
++    std::optional<transcribe::MelFrontend> mel;
++
++    Model() = default;
++    ~Model() override;
++
++    const transcribe::Tokenizer * tokenizer() const override { return nullptr; }
++};
++
++// Chunk geometry of one run, in 80 ms encoder frames.
++struct StreamParams {
++    int chunk_len              = 0;
++    int right_context          = 0;
++    int fifo_len               = 0;
++    int spkcache_update_period = 0;
++    int spkcache_len           = 0;
++};
++
++// The operating point of a preset: DEFAULT is the GGUF's offline geometry,
++// VERY_HIGH_LATENCY NVIDIA's published offline one (30.4 s), LOW_LATENCY its
++// published low-latency one (1.04 s). Returns false for a preset this family
++// has no published geometry for (HIGH_LATENCY).
++bool resolve_stream_params(const HParams & hp, transcribe_sortformer_preset preset, StreamParams & out);
++
++// Host AOSC speaker cache + FIFO over embedder outputs, a port of HF
++// Nemotron3DiarizationSpeakerCache (batch 1). Embeddings are row-major
++// [n_frames, d_model]; cache probs are [n_frames, n_spk] at the encoder rate.
++struct SpeakerCache {
++    std::vector<float> embeds;  // [cache_n * D]
++    std::vector<float> probs;   // [cache_n * S]
++    std::vector<float> fifo;    // [fifo_n * D]
++    int                cache_n    = 0;
++    int                fifo_n     = 0;
++    bool               compressed = false;
++
++    void reset() {
++        embeds.clear();
++        probs.clear();
++        fifo.clear();
++        cache_n    = 0;
++        fifo_n     = 0;
++        compressed = false;
++    }
++};
++
++// Push one processed chunk. `input` is the step's encoder input [cache |
++// fifo | chunk | lookahead] ([n_input, D]); `logits` are the step's
++// classifier logits at the mel rate ([n_input * sub, S]). Input frames at or
++// past `n_valid` are padding: their speaker probabilities count as zero.
++void update_speaker_cache(SpeakerCache &             sc,
++                          const HParams &            hp,
++                          const StreamParams &       p,
++                          const std::vector<float> & silence,
++                          const float *              input,
++                          int                        n_input,
++                          int                        n_valid,
++                          const float *              logits,
++                          int                        n_chunk);
++
++// Push-audio stream state (transcribe_diarize_stream_*). Frame and sample
++// indices count from stream begin. Each stage only runs on input that can no
++// longer change, so the stream reproduces the whole-recording run at the
++// same preset.
++struct PushStream {
++    StreamParams       params;
++    std::vector<float> pcm;  // received samples from pcm_base on
++    int64_t            pcm_base   = 0;
++    int64_t            n_received = 0;
++    int                n_mel      = 0;  // mel frames computed
++    std::vector<float> mel;             // [.., n_mels] time-major, from frame n_embedded * sub
++    int                n_embedded = 0;  // encoder frames embedded
++    std::vector<float> embeds;          // [.., D] embeddings from encoder frame next_chunk
++    int                next_chunk = 0;  // first encoder frame of the next chunk
++};
++
++struct Session final : public transcribe_diarize_session {
++    std::vector<float> mel_buf;
++    std::vector<float> embeds_host;  // [T_enc * D] embedder output for the whole clip
++    std::vector<float> input_host;   // [n_input * D] per-step encoder input
++    std::vector<float> logits_host;  // [n_input * sub * S] per-step logits
++    SpeakerCache       cache;
++    PushStream         push;
++};
++
++}  // namespace transcribe::nemotron3_diar
+diff --git a/src/arch/nemotron3_diar/stream.cpp b/src/arch/nemotron3_diar/stream.cpp
+new file mode 100644
+index 0000000..2b1f086
+--- /dev/null
++++ b/src/arch/nemotron3_diar/stream.cpp
+@@ -0,0 +1,248 @@
++// arch/nemotron3_diar/stream.cpp - latency presets and the host AOSC speaker
++// cache, ported from HF Transformers Nemotron3DiarizationSpeakerCache
++// (batch 1) by glimpse-hq/transcribe.cpp@2877ec0 (MIT). Frames are 80 ms
++// encoder frames throughout.
++
++#include "nemotron3_diar.h"
++#include "transcribe-log.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <limits>
++#include <numeric>
++#include <string>
++
++namespace transcribe::nemotron3_diar {
++
++namespace {
++
++// NVIDIA's published operating points (model card / processor_config.json
++// streaming_modes): `offline` is the checkpoint's offline-mode config,
++// `low_latency` the 1.04 s one.
++constexpr StreamParams k_offline     = { 340, 40, 40, 300, 264 };
++constexpr StreamParams k_low_latency = { 9, 4, 264, 222, 264 };
++
++constexpr float k_neg_inf = -std::numeric_limits<float>::infinity();
++constexpr float k_pos_inf = std::numeric_limits<float>::infinity();
++
++// Indices of the `k` largest scores of one speaker column (frames x S,
++// column `s`), ties broken by the lower frame index.
++void topk_frames(const std::vector<float> & scores, int n_frames, int n_spk, int s, int k, std::vector<int> & out) {
++    if (k <= 0 || n_frames <= 0) {
++        out.clear();
++        return;
++    }
++    out.resize(static_cast<size_t>(n_frames));
++    std::iota(out.begin(), out.end(), 0);
++    k = std::min(k, n_frames);
++    std::partial_sort(out.begin(), out.begin() + k, out.end(), [&](int a, int b) {
++        const float sa = scores[static_cast<size_t>(a) * n_spk + s];
++        const float sb = scores[static_cast<size_t>(b) * n_spk + s];
++        return sa > sb || (sa == sb && a < b);
++    });
++    out.resize(static_cast<size_t>(k));
++}
++
++// Keeps spkcache_len frames grouped by speaker, in time order within a
++// speaker; sil_frames_per_spk slots per speaker hold the silence embedding.
++void compress(std::vector<float> &       embeds,
++              std::vector<float> &       probs,
++              int &                      n_frames,
++              const HParams &            hp,
++              const StreamParams &       p,
++              const std::vector<float> & silence) {
++    const int   S        = hp.max_speakers;
++    const int   D        = hp.d_model;
++    const int   N        = n_frames;
++    const int   cap      = p.spkcache_len;
++    const int   n_sil    = hp.sil_frames_per_spk;
++    const int   budget   = cap / S - n_sil;
++    const int   min_pos  = static_cast<int>(std::floor(budget * hp.min_pos_scores_rate));
++    const int   n_strong = static_cast<int>(std::floor(budget * hp.strong_boost_rate));
++    const int   n_weak   = static_cast<int>(std::floor(budget * hp.weak_boost_rate));
++    const float log_half = std::log(0.5f);
++    const float thr      = hp.pred_score_threshold;
++
++    std::vector<float> scores(static_cast<size_t>(N) * S);
++    for (int t = 0; t < N; ++t) {
++        const float * pr     = probs.data() + static_cast<size_t>(t) * S;
++        float         lc_sum = 0.0f;
++        for (int s = 0; s < S; ++s) {
++            lc_sum += std::log(std::max(1.0f - pr[s], thr));
++        }
++        for (int s = 0; s < S; ++s) {
++            const float lp                         = std::log(std::max(pr[s], thr));
++            const float lc                         = std::log(std::max(1.0f - pr[s], thr));
++            const float v                          = lp - lc + lc_sum - log_half;
++            scores[static_cast<size_t>(t) * S + s] = pr[s] > 0.5f ? v : k_neg_inf;
++        }
++    }
++    for (int s = 0; s < S; ++s) {
++        int n_positive = 0;
++        for (int t = 0; t < N; ++t) {
++            n_positive += scores[static_cast<size_t>(t) * S + s] > 0.0f ? 1 : 0;
++        }
++        if (n_positive < min_pos) {
++            continue;
++        }
++        for (int t = 0; t < N; ++t) {
++            float & v = scores[static_cast<size_t>(t) * S + s];
++            if (probs[static_cast<size_t>(t) * S + s] > 0.5f && !(v > 0.0f)) {
++                v = k_neg_inf;
++            }
++        }
++    }
++    for (int t = cap; t < N; ++t) {
++        for (int s = 0; s < S; ++s) {
++            scores[static_cast<size_t>(t) * S + s] += hp.latest_frames_score_boost;
++        }
++    }
++    std::vector<int> top;
++    for (const auto & [count, boost] : {
++             std::pair<int, float>{ n_strong, -2.0f * log_half },
++              std::pair<int, float>{ n_weak,   -log_half        }
++    }) {
++        for (int s = 0; s < S; ++s) {
++            topk_frames(scores, N, S, s, count, top);
++            for (int t : top) {
++                scores[static_cast<size_t>(t) * S + s] += boost;
++            }
++        }
++    }
++
++    // Flatten speaker-major over N frames + n_sil silence slots per speaker,
++    // take the cap best, drop -inf picks to the sentinel, sort.
++    const int          n_scored = N + n_sil;
++    const int          sentinel = n_scored * S;
++    std::vector<float> flat(static_cast<size_t>(sentinel));
++    for (int s = 0; s < S; ++s) {
++        for (int t = 0; t < n_scored; ++t) {
++            flat[static_cast<size_t>(s) * n_scored + t] = t < N ? scores[static_cast<size_t>(t) * S + s] : k_pos_inf;
++        }
++    }
++    std::vector<int> order(static_cast<size_t>(sentinel));
++    std::iota(order.begin(), order.end(), 0);
++    std::partial_sort(order.begin(), order.begin() + cap, order.end(), [&](int a, int b) {
++        return flat[static_cast<size_t>(a)] > flat[static_cast<size_t>(b)] ||
++               (flat[static_cast<size_t>(a)] == flat[static_cast<size_t>(b)] && a < b);
++    });
++    order.resize(static_cast<size_t>(cap));
++    for (int & idx : order) {
++        if (flat[static_cast<size_t>(idx)] == k_neg_inf) {
++            idx = sentinel;
++        }
++    }
++    std::sort(order.begin(), order.end());
++
++    std::vector<float> new_embeds(static_cast<size_t>(cap) * D);
++    std::vector<float> new_probs(static_cast<size_t>(cap) * S, 0.0f);
++    for (int i = 0; i < cap; ++i) {
++        const int idx   = order[static_cast<size_t>(i)];
++        const int frame = idx == sentinel ? N : std::min(idx % n_scored, N);
++        float *   dst   = new_embeds.data() + static_cast<size_t>(i) * D;
++        if (frame == N) {
++            std::copy(silence.begin(), silence.end(), dst);
++        } else {
++            std::copy_n(embeds.data() + static_cast<size_t>(frame) * D, D, dst);
++            std::copy_n(probs.data() + static_cast<size_t>(frame) * S, S,
++                        new_probs.data() + static_cast<size_t>(i) * S);
++        }
++    }
++    embeds.swap(new_embeds);
++    probs.swap(new_probs);
++    n_frames = cap;
++}
++
++}  // namespace
++
++bool resolve_stream_params(const HParams & hp, transcribe_sortformer_preset preset, StreamParams & out) {
++    switch (preset) {
++        case TRANSCRIBE_SORTFORMER_PRESET_DEFAULT:
++            out = { hp.offline_chunk_len, hp.offline_right_context, hp.offline_fifo_len,
++                    hp.offline_spkcache_update_period, hp.spkcache_len };
++            break;
++        case TRANSCRIBE_SORTFORMER_PRESET_VERY_HIGH_LATENCY:
++            out = k_offline;
++            break;
++        case TRANSCRIBE_SORTFORMER_PRESET_LOW_LATENCY:
++            out = k_low_latency;
++            break;
++        default:
++            return false;
++    }
++    return out.chunk_len > 0 && out.right_context >= 0 && out.spkcache_len >= hp.max_speakers &&
++           hp.sil_frames_per_spk < out.spkcache_len / hp.max_speakers;
++}
++
++void update_speaker_cache(SpeakerCache &             sc,
++                          const HParams &            hp,
++                          const StreamParams &       p,
++                          const std::vector<float> & silence,
++                          const float *              input,
++                          int                        n_input,
++                          int                        n_valid,
++                          const float *              logits,
++                          int                        n_chunk) {
++    const int S   = hp.max_speakers;
++    const int D   = hp.d_model;
++    const int sub = hp.subsampling_factor;
++
++    // Speaker probabilities at the encoder rate: mean of the sigmoids of the
++    // sub mel-rate logits of each frame, zero on padding frames.
++    std::vector<float> probs(static_cast<size_t>(n_input) * S, 0.0f);
++    for (int t = 0; t < std::min(n_input, n_valid); ++t) {
++        for (int s = 0; s < S; ++s) {
++            float acc = 0.0f;
++            for (int j = 0; j < sub; ++j) {
++                const float z = logits[(static_cast<size_t>(t) * sub + j) * S + s];
++                acc += 1.0f / (1.0f + std::exp(-z));
++            }
++            probs[static_cast<size_t>(t) * S + s] = acc / static_cast<float>(sub);
++        }
++    }
++
++    const int cache_n     = sc.cache_n;
++    const int chunk_start = cache_n + sc.fifo_n;
++
++    std::vector<float> fifo(sc.fifo.begin(), sc.fifo.begin() + static_cast<size_t>(sc.fifo_n) * D);
++    fifo.insert(fifo.end(), input + static_cast<size_t>(chunk_start) * D,
++                input + static_cast<size_t>(chunk_start + n_chunk) * D);
++    int fifo_n = sc.fifo_n + n_chunk;
++
++    int popped = 0;
++    if (fifo_n > p.fifo_len) {
++        popped = std::min(std::max(p.spkcache_update_period, fifo_n - p.fifo_len), fifo_n);
++    }
++    if (popped > 0) {
++        std::vector<float> cache_embeds(sc.embeds.begin(), sc.embeds.begin() + static_cast<size_t>(cache_n) * D);
++        cache_embeds.insert(cache_embeds.end(), fifo.begin(), fifo.begin() + static_cast<size_t>(popped) * D);
++
++        // An uncompressed cache still holds plain frames whose probabilities
++        // this step re-estimated; a compressed one keeps its stored probs.
++        std::vector<float> cache_probs;
++        if (sc.compressed) {
++            cache_probs.assign(sc.probs.begin(), sc.probs.begin() + static_cast<size_t>(cache_n) * S);
++        } else {
++            cache_probs.assign(probs.begin(), probs.begin() + static_cast<size_t>(cache_n) * S);
++        }
++        cache_probs.insert(cache_probs.end(), probs.begin() + static_cast<size_t>(cache_n) * S,
++                           probs.begin() + static_cast<size_t>(cache_n + popped) * S);
++
++        int n = cache_n + popped;
++        if (n > p.spkcache_len) {
++            compress(cache_embeds, cache_probs, n, hp, p, silence);
++            sc.compressed = true;
++        }
++        sc.embeds.swap(cache_embeds);
++        sc.probs.swap(cache_probs);
++        sc.cache_n = n;
++
++        fifo.erase(fifo.begin(), fifo.begin() + static_cast<size_t>(popped) * D);
++        fifo_n -= popped;
++    }
++    sc.fifo.swap(fifo);
++    sc.fifo_n = fifo_n;
++}
++
++}  // namespace transcribe::nemotron3_diar
+diff --git a/src/arch/nemotron3_diar/weights.cpp b/src/arch/nemotron3_diar/weights.cpp
+new file mode 100644
+index 0000000..06a0ad0
+--- /dev/null
++++ b/src/arch/nemotron3_diar/weights.cpp
+@@ -0,0 +1,181 @@
++// arch/nemotron3_diar/weights.cpp - hparam KV reader and weight catalog,
++// from glimpse-hq/transcribe.cpp@2877ec0 (MIT). Tensor names match its
++// scripts/convert-nemotron3_diar.py, which made the published GGUFs. Linear weights are
++// PyTorch [out, in] -> ggml ne [in, out].
++
++#include "ggml.h"
++#include "gguf.h"
++#include "nemotron3_diar.h"
++#include "transcribe-log.h"
++
++#include <cmath>
++#include <cstdio>
++
++namespace transcribe::nemotron3_diar {
++
++namespace {
++
++transcribe_status kv_u32(const gguf_context * g, const char * key, int32_t & out) {
++    const int64_t id = gguf_find_key(g, key);
++    if (id < 0) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: missing KV %s", key);
++        return TRANSCRIBE_ERR_GGUF;
++    }
++    out = static_cast<int32_t>(gguf_get_val_u32(g, id));
++    return TRANSCRIBE_OK;
++}
++
++transcribe_status kv_f32(const gguf_context * g, const char * key, float & out) {
++    const int64_t id = gguf_find_key(g, key);
++    if (id < 0) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: missing KV %s", key);
++        return TRANSCRIBE_ERR_GGUF;
++    }
++    out = gguf_get_val_f32(g, id);
++    return TRANSCRIBE_OK;
++}
++
++}  // namespace
++
++transcribe_status read_hparams(const gguf_context * g, HParams & hp) {
++    if (g == nullptr) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++#define RD_U32(key, field)                                                          \
++    if (const transcribe_status st = kv_u32(g, key, hp.field); st != TRANSCRIBE_OK) \
++    return st
++#define RD_F32(key, field)                                                          \
++    if (const transcribe_status st = kv_f32(g, key, hp.field); st != TRANSCRIBE_OK) \
++    return st
++
++    RD_U32("stt.nemotron3_diar.max_speakers", max_speakers);
++    RD_U32("stt.nemotron3_diar.frame_hop", frame_hop);
++    RD_U32("stt.nemotron3_diar.subsampling_factor", subsampling_factor);
++    RD_U32("stt.nemotron3_diar.encoder.n_layers", n_layers);
++    RD_U32("stt.nemotron3_diar.encoder.d_model", d_model);
++    RD_U32("stt.nemotron3_diar.encoder.n_heads", n_heads);
++    RD_U32("stt.nemotron3_diar.encoder.d_ff", d_ff);
++    RD_F32("stt.nemotron3_diar.encoder.rope_theta", rope_theta);
++    RD_U32("stt.nemotron3_diar.head.d_model", head_d);
++
++    RD_U32("stt.frontend.num_mels", fe_num_mels);
++    RD_U32("stt.frontend.sample_rate", fe_sample_rate);
++    RD_U32("stt.frontend.n_fft", fe_n_fft);
++    RD_U32("stt.frontend.win_length", fe_win_length);
++    RD_U32("stt.frontend.hop_length", fe_hop_length);
++    RD_F32("stt.frontend.pre_emphasis", fe_pre_emphasis);
++
++    RD_U32("stt.nemotron3_diar.stream.offline.chunk_len", offline_chunk_len);
++    RD_U32("stt.nemotron3_diar.stream.offline.right_context", offline_right_context);
++    RD_U32("stt.nemotron3_diar.stream.offline.fifo_len", offline_fifo_len);
++    RD_U32("stt.nemotron3_diar.stream.offline.spkcache_update_period", offline_spkcache_update_period);
++    RD_U32("stt.nemotron3_diar.stream.fifo_len", stream_fifo_len);
++    RD_U32("stt.nemotron3_diar.stream.spkcache_update_period", stream_spkcache_update_period);
++    RD_U32("stt.nemotron3_diar.stream.spkcache_len", spkcache_len);
++    RD_U32("stt.nemotron3_diar.stream.sil_frames_per_spk", sil_frames_per_spk);
++    RD_F32("stt.nemotron3_diar.stream.pred_score_threshold", pred_score_threshold);
++    RD_F32("stt.nemotron3_diar.stream.latest_frames_score_boost", latest_frames_score_boost);
++    RD_F32("stt.nemotron3_diar.stream.strong_boost_rate", strong_boost_rate);
++    RD_F32("stt.nemotron3_diar.stream.weak_boost_rate", weak_boost_rate);
++    RD_F32("stt.nemotron3_diar.stream.min_pos_scores_rate", min_pos_scores_rate);
++#undef RD_U32
++#undef RD_F32
++
++    const auto valid_rate = [](float r) { return std::isfinite(r) && r >= 0.0f && r <= 1.0f; };
++    // A boost rate scales one speaker's share of the cache and may exceed 1
++    // (NeMo's weak boost is 1.5); max_speakers shares are the whole cache.
++    const auto valid_boost = [&hp](float r) {
++        return std::isfinite(r) && r >= 0.0f && r <= static_cast<float>(hp.max_speakers);
++    };
++    if (hp.n_layers <= 0 || hp.d_model <= 0 || hp.n_heads <= 0 || hp.d_model % hp.n_heads != 0 || hp.head_d <= 0 ||
++        hp.max_speakers <= 0 || hp.subsampling_factor <= 0 || hp.spkcache_len < hp.max_speakers ||
++        hp.sil_frames_per_spk < 0 || hp.sil_frames_per_spk >= hp.spkcache_len / hp.max_speakers ||
++        !valid_boost(hp.strong_boost_rate) || !valid_boost(hp.weak_boost_rate) ||
++        !valid_rate(hp.min_pos_scores_rate)) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: inconsistent hparams");
++        return TRANSCRIBE_ERR_GGUF;
++    }
++    return TRANSCRIBE_OK;
++}
++
++transcribe_status build_weights(ggml_context * ctx, const HParams & hp, Weights & w) {
++    auto get = [&](const char * name, int64_t ne0, int64_t ne1) -> ggml_tensor * {
++        ggml_tensor * t = ggml_get_tensor(ctx, name);
++        if (t == nullptr) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: missing tensor %s", name);
++            return nullptr;
++        }
++        const int64_t want1 = ne1 > 0 ? ne1 : 1;
++        if (t->ne[0] != ne0 || t->ne[1] != want1) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
++                    "nemotron3_diar: tensor %s has shape [%lld, %lld], expected [%lld, %lld]", name,
++                    static_cast<long long>(t->ne[0]), static_cast<long long>(t->ne[1]), static_cast<long long>(ne0),
++                    static_cast<long long>(want1));
++            return nullptr;
++        }
++        return t;
++    };
++#define G(dst, name, ne0, ne1)             \
++    do {                                   \
++        (dst) = get((name), (ne0), (ne1)); \
++        if ((dst) == nullptr)              \
++            return TRANSCRIBE_ERR_GGUF;    \
++    } while (0)
++
++    const int64_t d   = hp.d_model;
++    const int64_t hd  = hp.head_d;
++    const int64_t sub = hp.subsampling_factor;
++
++    G(w.embed_w, "enc.embed.proj.weight", hp.fe_num_mels * sub, d);
++    G(w.norm_in_w, "enc.norm_in.weight", d, 0);
++    G(w.norm_in_b, "enc.norm_in.bias", d, 0);
++    G(w.norm_out_w, "enc.norm_out.weight", d, 0);
++    G(w.norm_out_b, "enc.norm_out.bias", d, 0);
++
++    w.blocks.resize(static_cast<size_t>(hp.n_layers));
++    char name[128];
++    for (int i = 0; i < hp.n_layers; ++i) {
++        Block & b = w.blocks[static_cast<size_t>(i)];
++#define GB(dst, suffix, ne0, ne1)                                           \
++    do {                                                                    \
++        std::snprintf(name, sizeof(name), "enc.blocks.%d.%s", i, (suffix)); \
++        G(dst, name, ne0, ne1);                                             \
++    } while (0)
++        GB(b.norm_attn_w, "norm_attn.weight", d, 0);
++        GB(b.norm_attn_b, "norm_attn.bias", d, 0);
++        GB(b.q_w, "attn.q.weight", d, d);
++        GB(b.k_w, "attn.k.weight", d, d);
++        GB(b.v_w, "attn.v.weight", d, d);
++        GB(b.out_w, "attn.out.weight", d, d);
++        GB(b.out_b, "attn.out.bias", d, 0);
++        GB(b.norm_ff_w, "norm_ff.weight", d, 0);
++        GB(b.norm_ff_b, "norm_ff.bias", d, 0);
++        GB(b.ff_in_w, "ff.in.weight", d, hp.d_ff);
++        GB(b.ff_in_b, "ff.in.bias", hp.d_ff, 0);
++        GB(b.ff_out_w, "ff.out.weight", hp.d_ff, d);
++        GB(b.ff_out_b, "ff.out.bias", d, 0);
++#undef GB
++    }
++
++    G(w.proj_w, "diar.proj.weight", d, hd);
++    G(w.proj_b, "diar.proj.bias", hd, 0);
++    for (int k = 0; k < 3; ++k) {
++        std::snprintf(name, sizeof(name), "diar.upsample.tap%d.weight", k);
++        G(w.up_w[k], name, hd, hd * sub);
++    }
++    G(w.up_b, "diar.upsample.bias", hd * sub, 0);
++    G(w.dense_w, "diar.head.dense.weight", hd, hd);
++    G(w.dense_b, "diar.head.dense.bias", hd, 0);
++    G(w.out_w, "diar.head.out.weight", hd, hp.max_speakers);
++    G(w.out_b, "diar.head.out.bias", hp.max_speakers, 0);
++    G(w.silence, "diar.silence_emb", d, 0);
++#undef G
++
++    if (w.silence->type != GGML_TYPE_F32) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: diar.silence_emb must be F32");
++        return TRANSCRIBE_ERR_GGUF;
++    }
++    return TRANSCRIBE_OK;
++}
++
++}  // namespace transcribe::nemotron3_diar
+diff --git a/src/transcribe-arch.cpp b/src/transcribe-arch.cpp
+index 0218539..33ef693 100644
+--- a/src/transcribe-arch.cpp
++++ b/src/transcribe-arch.cpp
+@@ -90,6 +90,10 @@ namespace sortformer {
+ extern const Arch arch;
+ }
+ 
++namespace nemotron3_diar {
++extern const Arch arch;
++}
++
+ namespace ecapa_tdnn {
+ extern const Arch arch;
+ }
+@@ -108,7 +112,7 @@ const Arch * find_arch(const char * name) {
+         &voxtral_realtime::arch, &canary_qwen::arch, &whisper::arch,    &moonshine::arch,    &moonshine_streaming::arch,
+         &sensevoice::arch,       &funasr_nano::arch, &gigaam::arch,     &granite::arch,      &granite_nar::arch,
+         &medasr::arch,           &moss::arch,        &sortformer::arch, &granite5_ctc::arch, &ecapa_tdnn::arch,
+-        &silero_vad::arch,
++        &silero_vad::arch,       &nemotron3_diar::arch,
+     };
+     constexpr size_t k_n = sizeof(k_archs) / sizeof(k_archs[0]);
+ 

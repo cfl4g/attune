@@ -1,0 +1,766 @@
+//! The Settings window: its tabs, the update check, the alert rules, the
+//! terms for every meeting, the language model, and speech and speakers.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "an integration test's helpers sit outside #[test]; a failed unwrap fails the test"
+)]
+
+use std::time::Duration;
+
+use attune_app::offscreen;
+use attune_app::settings_window::{self, SettingsUi, Tab, keys};
+use attune_core::session::{Publisher, SessionHandle};
+use rune::Runtime;
+
+fn frames(rt: &mut Runtime<SettingsUi>) {
+    for _ in 0..30 {
+        rt.frame(1.0 / 120.0);
+    }
+}
+
+/// Presses tab `tab`.
+fn show(rt: &mut Runtime<SettingsUi>, tab: Tab) {
+    let index = Tab::ALL.iter().position(|t| *t == tab).unwrap();
+    press(rt, &format!("{}/segment{index}", keys::TABS));
+    assert_eq!(rt.state.tab(), tab);
+}
+
+fn texts(rt: &Runtime<SettingsUi>) -> Vec<String> {
+    rt.elements().into_iter().filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn settings_show_one_tab_at_a_time_and_no_meeting_language() {
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_rules(attune_app::rules::OwnRules::default()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    assert_eq!(rt.state.tab(), Tab::General, "General first");
+    let shown = texts(&rt);
+    for gone in ["Meeting language", "English", "Danish"] {
+        assert!(
+            !shown.iter().any(|t| t == gone),
+            "the meeting language is chosen where meetings are recorded: {shown:?}"
+        );
+    }
+    assert!(rt.find(keys::RULE_ADD).is_none(), "another tab's");
+    show(&mut rt, Tab::AlertRules);
+    assert!(rt.find(keys::RULE_ADD).is_some());
+    assert!(texts(&rt).iter().any(|t| t == "No rules of your own yet"));
+    show(&mut rt, Tab::Terms);
+    assert!(rt.find(keys::RULE_ADD).is_none());
+    assert!(rt.find(keys::TERM_ADD).is_some());
+}
+
+#[test]
+fn settings_terms_are_added_typed_and_removed_and_saved_for_every_meeting() {
+    use attune_app::terms::MeetingTerms;
+    use attune_core::terms::Terms;
+
+    let saved = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = saved.clone();
+    let terms = MeetingTerms::new(Terms::parse("Nordvik"))
+        .saving(move |terms| log.lock().unwrap().push(terms.clone()));
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_terms(terms.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    show(&mut rt, Tab::Terms);
+    let field = |n: usize| format!("{}-field-{n}", keys::TERM);
+    let count = |rt: &Runtime<SettingsUi>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(keys::TERM_COUNT))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    assert!(rt.find(&field(0)).is_some());
+    assert_eq!(count(&rt), "1 of 30");
+
+    // Add term puts the cursor in a new row; typing is saved once it
+    // pauses.
+    press(&mut rt, keys::TERM_ADD);
+    type_text(&mut rt, "Ledgerline");
+    frames(&mut rt);
+    frames(&mut rt);
+    assert_eq!(
+        terms.for_meeting(None).as_slice(),
+        ["Nordvik", "Ledgerline"],
+        "what the next meeting is recognized with"
+    );
+    assert_eq!(
+        saved.lock().unwrap().last().map(Terms::as_slice),
+        Some(&["Nordvik".to_string(), "Ledgerline".to_string()][..])
+    );
+    assert_eq!(count(&rt), "2 of 30");
+
+    // The first removed, saved at once.
+    press(&mut rt, &format!("{}-remove-0", keys::TERM));
+    assert_eq!(terms.for_meeting(None).as_slice(), ["Ledgerline"]);
+    assert!(rt.find(&field(1)).is_none(), "one row left");
+}
+
+#[test]
+fn settings_models_tab_discloses_converged_language_models_without_pickers() {
+    use attune_agents::{BuiltInModel, DecisionModel};
+    use attune_app::models::LanguageModels;
+
+    let folder = tempfile::tempdir().unwrap();
+    // Even on a 64 GB Mac with a legacy 26B pick, Attune converges on Gemma 4 E4B.
+    let models = LanguageModels::new(
+        folder.path().to_path_buf(),
+        Some(64 << 30),
+        Some("gemma4-26B"),
+    );
+    assert_eq!(models.chosen().get(), BuiltInModel::Gemma4E4B);
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_language_model(models, None),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    show(&mut rt, Tab::Models);
+
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with(DecisionModel::LIVE.display_name())),
+        "discloses live decision model: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with(BuiltInModel::Gemma4E4B.display_name())),
+        "discloses post-meeting summary model: {texts:?}"
+    );
+    assert!(
+        rt.find(&format!("{}-card", keys::LIVE_MODEL)).is_some(),
+        "live model card link"
+    );
+    assert!(
+        rt.find(&format!("{}-card", keys::LANGUAGE_MODEL)).is_some(),
+        "summary model card link"
+    );
+    assert!(
+        rt.find(&format!("{}-button", keys::LANGUAGE_MODEL))
+            .is_none(),
+        "no language model dropdown picker"
+    );
+}
+
+#[test]
+fn settings_switch_turns_the_update_check_off_and_saves_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    // A feed nobody serves: the worker's first check waits an hour.
+    let updates = attune_app::updates::Updates::spawn(
+        "http://127.0.0.1:9/releases".into(),
+        attune_app::updates::Version::parse("0.0.1").unwrap(),
+        Some(path.clone()),
+        attune_app::updates::Schedule::DAILY,
+        attune_core::clock::system(),
+    )
+    .unwrap();
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_updates(updates.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    frames(&mut rt);
+    show(&mut rt, Tab::General);
+    assert_eq!(rt.state.check_for_updates, Some(true), "on by default");
+
+    let (x, y) = rt.find(keys::UPDATES).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert_eq!(rt.state.check_for_updates, Some(false));
+    assert!(!updates.enabled());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).check_for_updates,
+        Some(false)
+    );
+    updates.stop();
+}
+
+#[test]
+fn settings_switch_turns_notifications_off_and_saves_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    // What the main window reads, shared with this window.
+    let setting = attune_app::notify::Setting::saved_in(path.clone());
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_notifications(setting.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    frames(&mut rt);
+    show(&mut rt, Tab::General);
+    assert!(rt.state.notifications(), "on by default");
+    assert!(texts(&rt).contains(&"When a transcript or summary finishes".to_string()));
+
+    press(&mut rt, keys::NOTIFICATIONS);
+    assert!(!setting.on(), "the main window reads it off");
+    assert!(!rt.state.notifications());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).notifications,
+        Some(false)
+    );
+    // The next launch reads it so.
+    assert!(!attune_app::notify::Setting::saved_in(path.clone()).on());
+
+    press(&mut rt, keys::NOTIFICATIONS);
+    assert!(setting.on());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).notifications,
+        Some(true)
+    );
+}
+
+#[test]
+fn settings_without_a_releases_feed_shows_no_update_switch() {
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let rt = offscreen::runtime_of(
+        SettingsUi::new(session),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    assert!(rt.find(keys::UPDATES).is_none());
+}
+
+#[test]
+fn settings_general_toggles_live_map_display_alerts_and_launch_at_login() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let alert_setting = attune_app::notify::Setting::alerts_saved_in(path.clone());
+    let display = attune_app::settings::DisplayPrefs::saved_in(path.clone());
+    let next = attune_app::next::NextMeeting::new(true);
+    let login = attune_app::shell::LaunchAtLogin::fake(false);
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session)
+            .with_alert_notifications(alert_setting.clone())
+            .with_display(display.clone())
+            .with_next(next.clone())
+            .with_launch_at_login(login.clone())
+            .with_meetings_dir(std::path::PathBuf::from(
+                "/Users/alex/Documents/Attune/Meetings",
+            )),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    frames(&mut rt);
+
+    assert!(rt.state.live_map_default());
+    assert!(rt.state.hide_fillers());
+    assert!(rt.state.shows_timeline());
+    assert!(rt.state.alert_notifications());
+    assert_eq!(rt.state.launch_at_login(), Some(false));
+    assert!(
+        texts(&rt).contains(&"~/Documents/Attune/Meetings".to_string()),
+        "meetings folder shown with ~ shorthand"
+    );
+    assert!(rt.find(keys::REVEAL_MEETINGS).is_some());
+
+    press(&mut rt, keys::LIVE_MAP_DEFAULT);
+    assert!(!next.get().live_map);
+
+    press(&mut rt, keys::LAUNCH_AT_LOGIN);
+    assert!(login.is_enabled());
+
+    press(&mut rt, keys::HIDE_FILLERS);
+    assert!(!display.hide_fillers());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).hide_fillers,
+        Some(false)
+    );
+
+    press(&mut rt, keys::SHOW_TIMELINE);
+    assert!(!display.shows_timeline());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).timeline,
+        Some(false)
+    );
+
+    press(&mut rt, keys::ALERT_NOTIFICATIONS);
+    assert!(!alert_setting.on());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).alert_notifications,
+        Some(false)
+    );
+}
+
+#[test]
+fn settings_labs_toggles_recall_and_sentiment_and_saves_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let labs = attune_app::settings::LabsPrefs::saved_in(path.clone());
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_labs(labs.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    frames(&mut rt);
+    show(&mut rt, Tab::Labs);
+
+    assert!(!rt.state.labs_recall(), "off by default");
+    assert!(!rt.state.labs_sentiment(), "off by default");
+    assert!(!rt.state.labs_talk_balance(), "off by default");
+    assert!(!rt.state.labs_speaker_names(), "off by default");
+    assert!(rt.state.labs_context_folders().is_empty());
+
+    press(&mut rt, keys::LABS_RECALL);
+    assert!(labs.recall());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).labs_recall,
+        Some(true)
+    );
+
+    press(&mut rt, keys::LABS_SENTIMENT);
+    assert!(labs.sentiment());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).labs_sentiment,
+        Some(true)
+    );
+
+    press(&mut rt, keys::LABS_TALK_BALANCE);
+    assert!(labs.talk_balance());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).labs_talk_balance,
+        Some(true)
+    );
+
+    press(&mut rt, keys::LABS_SPEAKER_NAMES);
+    assert!(labs.speaker_names());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).labs_speaker_names,
+        Some(true)
+    );
+
+    let notes = folder.path().join("notes");
+    let specs = folder.path().join("specs");
+    labs.add_context_folder(notes.clone());
+    labs.add_context_folder(specs.clone());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).labs_context_folders,
+        vec![notes, specs.clone()]
+    );
+    show(&mut rt, Tab::General);
+    show(&mut rt, Tab::Labs);
+    press(&mut rt, keys::TAB_LABS_CONTEXT);
+    press(&mut rt, &format!("{}-0", keys::LABS_CONTEXT_REMOVE));
+    assert_eq!(labs.context_folders(), vec![specs.clone()]);
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).labs_context_folders,
+        vec![specs]
+    );
+}
+
+#[test]
+fn settings_check_now_says_up_to_date_after_github_answers() {
+    use std::io::{BufRead, BufReader, Write};
+    // A releases feed on this machine listing only this version, which
+    // answers once told to.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/releases", listener.local_addr().unwrap());
+    let (answer, answering) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            // The request's head, to its blank line.
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            answering.recv().ok();
+            let body = r#"[{"tag_name": "v0.0.1", "html_url": "https://example.invalid/v0.0.1"}]"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .ok();
+        }
+    });
+    // The daily check is an hour away: only Check Now asks.
+    let updates = attune_app::updates::Updates::spawn(
+        url,
+        attune_app::updates::Version::parse("0.0.1").unwrap(),
+        None,
+        attune_app::updates::Schedule::DAILY,
+        attune_core::clock::system(),
+    )
+    .unwrap();
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_updates(updates.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    show(&mut rt, Tab::General);
+    let status = |rt: &Runtime<SettingsUi>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(keys::UPDATE_STATUS))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    assert_eq!(status(&rt), "Attune 0.0.1", "this version, before a check");
+
+    let (x, y) = rt.find(keys::CHECK_NOW).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert_eq!(status(&rt), "Checking for updates…");
+    answer.send(()).unwrap();
+    for _ in 0..500 {
+        if status(&rt).ends_with("up to date.") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        frames(&mut rt);
+    }
+    assert_eq!(status(&rt), "Attune 0.0.1 is up to date.");
+    updates.stop();
+}
+
+/// Presses the element keyed `key`.
+fn press(rt: &mut Runtime<SettingsUi>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("nothing keyed {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(rt);
+}
+
+fn type_text(rt: &mut Runtime<SettingsUi>, text: &str) {
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(text.into()),
+        mods: Default::default(),
+    });
+}
+
+#[test]
+fn settings_rules_are_added_written_set_turned_off_and_removed_and_saved() {
+    use attune_app::rules::OwnRules;
+    use attune_app::settings::{OwnRule, Settings};
+    use attune_core::alerts::{Level, Rule};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let saving = path.clone();
+    let rules = OwnRules::default().saving(move |rules| {
+        let rules = rules.to_vec();
+        Settings::update(&saving, |s| s.alert_rules = rules).unwrap();
+    });
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_rules(rules.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    show(&mut rt, Tab::AlertRules);
+    let rule = |n: usize, part: &str| format!("{}-{part}-{n}", keys::RULE);
+    assert!(rt.find(&rule(0, "name")).is_none(), "none yet");
+
+    // Add rule puts the cursor in its name; typing is saved once it pauses.
+    press(&mut rt, keys::RULE_ADD);
+    type_text(&mut rt, "Competitor");
+    press(&mut rt, &rule(0, "when"));
+    type_text(&mut rt, "the prospect mentions another vendor");
+    frames(&mut rt);
+    frames(&mut rt);
+    let competitor = Rule::new(
+        "Competitor",
+        "the prospect mentions another vendor",
+        Level::Normal,
+    );
+    let saved = |path: &std::path::Path| Settings::load(path).alert_rules;
+    assert_eq!(
+        saved(&path),
+        [OwnRule {
+            rule: competitor.clone(),
+            on: true
+        }]
+    );
+    assert_eq!(
+        rules.running(),
+        std::slice::from_ref(&competitor),
+        "what meetings run"
+    );
+
+    // More alerts, then off: each saved at once.
+    press(&mut rt, &format!("{}/segment2", rule(0, "level")));
+    assert_eq!(saved(&path)[0].rule.level, Level::More);
+    press(&mut rt, &rule(0, "on"));
+    assert!(!saved(&path)[0].on);
+    assert!(rules.running().is_empty(), "off: no meeting runs it");
+
+    // A second rule, then the first removed: the second stays.
+    press(&mut rt, keys::RULE_ADD);
+    type_text(&mut rt, "Deadline");
+    press(&mut rt, &rule(1, "when"));
+    type_text(&mut rt, "someone names a date");
+    press(&mut rt, &rule(0, "remove"));
+    assert_eq!(
+        saved(&path),
+        [OwnRule {
+            rule: Rule::new("Deadline", "someone names a date", Level::Normal),
+            on: true
+        }]
+    );
+    let first: Vec<(String, String)> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.path
+                .ends_with(&format!("{}/value/input", rule(0, "name")))
+        })
+        .filter_map(|e| Some((e.label?, e.text?)))
+        .collect();
+    assert_eq!(
+        first,
+        [("Deadline name".to_string(), "Deadline".to_string())],
+        "the second rule is now the first"
+    );
+    assert!(rt.find(&rule(1, "name")).is_none());
+}
+
+mod engines {
+    //! Speech and speakers: picks through scripted input, on a stand-in
+    //! network and disk.
+
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use attune_app::engine_choice::EngineChoices;
+    use attune_app::models::Downloads;
+    use attune_app::offscreen;
+    use attune_app::settings_window::{self, SettingsUi, keys};
+    use attune_asr::catalog::{self, Artifact, CANCELLED};
+    use attune_core::engine::EngineError;
+    use attune_core::session::{Publisher, SessionHandle};
+    use rune::Runtime;
+
+    use super::frames;
+
+    /// A network that hands out half of each file, then waits to be told
+    /// to finish (`Ok`) or fail; a disk that starts with `on_disk`.
+    struct Net {
+        downloads: Downloads,
+        _release: Sender<Result<(), String>>,
+        disk: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    fn net(choices: &EngineChoices, on_disk: &[&'static str]) -> Net {
+        let (release, finish) = mpsc::channel::<Result<(), String>>();
+        let finish = Mutex::new(finish);
+        let disk = Arc::new(Mutex::new(on_disk.to_vec()));
+        let (writing, reading, removing) = (disk.clone(), disk.clone(), disk.clone());
+        let downloads = Downloads::with(
+            choices.clone(),
+            Box::new(move |artifact: &Artifact, canceled, progress| {
+                progress(artifact.bytes / 2);
+                loop {
+                    if canceled.load(Ordering::Acquire) {
+                        return Err(EngineError(CANCELLED.into()));
+                    }
+                    match finish
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_millis(5))
+                    {
+                        Ok(result) => {
+                            result.map_err(EngineError)?;
+                            break;
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(EngineError("gone".into()));
+                        }
+                    }
+                }
+                progress(artifact.bytes);
+                writing.lock().unwrap().push(artifact.name);
+                Ok(())
+            }),
+            Box::new(move |artifact| reading.lock().unwrap().contains(&artifact.name)),
+            Box::new(move |artifact| {
+                removing
+                    .lock()
+                    .unwrap()
+                    .retain(|name| *name != artifact.name);
+                Ok(artifact.bytes)
+            }),
+        )
+        .unwrap();
+        let (settling, settled) = (choices.clone(), downloads.clone());
+        downloads.subscribe(move || settling.settle(&settled));
+        Net {
+            downloads,
+            _release: release,
+            disk,
+        }
+    }
+
+    /// Everything English's Automatic needs.
+    fn english() -> Vec<&'static str> {
+        vec![
+            catalog::PARAKEET_UNIFIED_EN.name,
+            catalog::PARAKEET_V3.name,
+            attune_diar::Checkpoint::automatic().artifact().name,
+        ]
+    }
+
+    fn window(choices: &EngineChoices, net: Option<&Net>) -> (Runtime<SettingsUi>, Publisher) {
+        let publisher = Publisher::new();
+        let (session, _commands) = SessionHandle::detached(publisher.clone());
+        let mut ui = SettingsUi::new(session)
+            .with_engines(choices.clone(), net.map(|n| n.downloads.clone()));
+        ui.show_tab(super::Tab::Models);
+        let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, true);
+        rt.poll = settings_window::spec().poll;
+        frames(&mut rt);
+        (rt, publisher)
+    }
+
+    /// Presses `key`, scrolling the window until it is in view first.
+    fn click(rt: &mut Runtime<SettingsUi>, key: &str) {
+        let height = settings_window::SIZE.1;
+        for _ in 0..40 {
+            let (_, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+            if (8.0..height - 8.0).contains(&y) {
+                break;
+            }
+            rt.wheel(260.0, 300.0, if y < 8.0 { 120.0 } else { -120.0 });
+            frames(rt);
+        }
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frames(rt);
+    }
+
+    fn text(rt: &Runtime<SettingsUi>, key: &str) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.ends_with(key))
+            .and_then(|e| e.text.or(e.label))
+    }
+
+    #[test]
+    fn speech_and_speakers_disclose_platform_automatic_models_with_model_cards() {
+        let choices = EngineChoices::default();
+        let net = net(&choices, &english());
+        let (rt, _) = window(&choices, Some(&net));
+        let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+        // Platform Automatic speech & speaker models are disclosed directly.
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with(catalog::PARAKEET_UNIFIED_EN.name))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with(catalog::PARAKEET_V3.name))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with(catalog::NEMOTRON_3_5.name))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with(catalog::WHISPER_TURBO.name))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with(attune_diar::Checkpoint::automatic().artifact().name))
+        );
+        // Every disclosed row has a Hugging Face model card link and no dropdown menu.
+        for i in 0..5 {
+            assert!(
+                rt.find(&format!("{}-card-{i}", keys::ENGINE)).is_some(),
+                "model card link for row {i}"
+            );
+            assert!(
+                rt.find(&format!("{}-button-{i}", keys::ENGINE)).is_none(),
+                "no dropdown picker for row {i}"
+            );
+        }
+        // English is downloaded, Danish is still to download.
+        assert_eq!(
+            text(&rt, &format!("{}-status-0", keys::ENGINE)).as_deref(),
+            Some("Downloaded")
+        );
+        assert!(
+            text(&rt, &format!("{}-status-2", keys::ENGINE))
+                .is_some_and(|t| t.ends_with(" to download")),
+            "Danish live shows remaining download size"
+        );
+    }
+
+    #[test]
+    fn remove_frees_a_model_nothing_uses_on_the_second_press() {
+        let choices = EngineChoices::default();
+        // The speaker model Automatic does not run here.
+        let other = attune_diar::Checkpoint::CHOICES
+            .into_iter()
+            .find(|c| *c != attune_diar::Checkpoint::automatic())
+            .unwrap()
+            .artifact();
+        let mut on_disk = english();
+        on_disk.push(other.name);
+        let net = net(&choices, &on_disk);
+        let (mut rt, _) = window(&choices, Some(&net));
+        let remove = format!("{}-{}", keys::REMOVE, other.filename);
+        let size = attune_app::engine_choice::size(other.bytes);
+        assert_eq!(text(&rt, &remove), Some(format!("Remove · {size}")));
+        click(&mut rt, &remove);
+        assert_eq!(text(&rt, &remove), Some(format!("Remove {size}?")));
+        assert!(net.disk.lock().unwrap().contains(&other.name), "armed only");
+        click(&mut rt, &remove);
+        assert!(!net.disk.lock().unwrap().contains(&other.name));
+        assert!(rt.find(&remove).is_none());
+        // What the choices use is never offered.
+        let used = format!("{}-{}", keys::REMOVE, catalog::PARAKEET_V3.filename);
+        assert!(rt.find(&used).is_none());
+    }
+}

@@ -1,0 +1,14 @@
+# A speaker remap mid-meeting (invented, no real meeting). Speaker 0 speaks,
+# speaker 1 answers, speaker 0 goes on; the diarizer then finds that 1 was 0's
+# voice all along. Later it hears a third voice, 2, and finds that 2 was 1,
+# which now resolves to 0.
+{"at": 2.2, "speaker": {"segments": {"closed": [{"speaker": 0, "start": 0.0, "end": 2.0}]}}}
+{"at": 2.4, "speech": {"final": [{"text": "Good", "start": 0.1, "end": 0.5}, {"text": "morning", "start": 0.6, "end": 1.1}, {"text": "everyone.", "start": 1.2, "end": 1.8}]}}
+{"at": 4.7, "speaker": {"segments": {"closed": [{"speaker": 1, "start": 2.5, "end": 4.5}]}}}
+{"at": 4.8, "speech": {"final": [{"text": "Thanks", "start": 2.6, "end": 3.1}, {"text": "for", "start": 3.2, "end": 3.4}, {"text": "joining.", "start": 3.5, "end": 4.3}]}}
+{"at": 6.7, "speaker": {"segments": {"closed": [{"speaker": 0, "start": 5.0, "end": 6.5}]}}}
+{"at": 6.8, "speech": {"final": [{"text": "Let's", "start": 5.1, "end": 5.5}, {"text": "start.", "start": 5.6, "end": 6.3}]}}
+{"at": 7.0, "speaker": {"remap": {"from": 1, "into": 0}}}
+{"at": 8.2, "speaker": {"segments": {"closed": [{"speaker": 2, "start": 7.0, "end": 8.0}]}}}
+{"at": 8.3, "speech": {"final": [{"text": "First", "start": 7.1, "end": 7.4}, {"text": "item.", "start": 7.5, "end": 7.9}]}}
+{"at": 9.0, "speaker": {"remap": {"from": 2, "into": 1}}}

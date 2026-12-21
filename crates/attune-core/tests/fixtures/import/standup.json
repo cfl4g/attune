@@ -1,0 +1,36 @@
+{
+  "createdAt" : "2026-11-03T09:40:00Z",
+  "duration" : 24,
+  "isProvisional" : null,
+  "language" : "da",
+  "metadata" : {
+    "location" : "",
+    "notes" : "",
+    "participants" : {
+      "Speaker 1" : "Ada"
+    },
+    "title" : "Platform standup"
+  },
+  "processingTime" : 3.5,
+  "rawText" : "God morgen. Hej.",
+  "source" : "/Users/someone/Recordings/standup.caf",
+  "turns" : [
+    {
+      "confidence" : 0.98,
+      "end" : 4.2,
+      "id" : "6E1C4F3D-8A5B-4C0D-9E2F-3A4B7D4B2A90",
+      "speaker" : "Speaker 1",
+      "start" : 0.4,
+      "text" : "God morgen."
+    },
+    {
+      "confidence" : 0.95,
+      "end" : 6,
+      "id" : "8A5B4C0D-9E2F-4A4B-7D4B-2A906E1C4F3D",
+      "speaker" : "Speaker 2",
+      "start" : 4.5,
+      "text" : "Hej."
+    }
+  ],
+  "words" : [ ]
+}

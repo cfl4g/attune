@@ -1,0 +1,78 @@
+{
+  "format": "attune-rs meeting",
+  "version": 1,
+  "id": "7d4b2a90-6e1c-4f3d-8a5b-9c0d1e2f3a4b",
+  "revision": 2,
+  "created_at": "2026-11-05T15:30:00Z",
+  "updated_at": "2026-11-05T15:31:10Z",
+  "title": "",
+  "stage": {
+    "state": "live"
+  },
+  "turns": [
+    {
+      "id": 1,
+      "speaker": 0,
+      "words": [
+        {
+          "text": "Quick",
+          "start": 0.2,
+          "end": 0.55,
+          "confidence": 0.95
+        },
+        {
+          "text": "note",
+          "start": 0.65,
+          "end": 1.0,
+          "confidence": 0.95
+        },
+        {
+          "text": "to",
+          "start": 1.1,
+          "end": 1.45,
+          "confidence": 0.95
+        },
+        {
+          "text": "self",
+          "start": 1.55,
+          "end": 1.9,
+          "confidence": 0.95
+        },
+        {
+          "text": "about",
+          "start": 2.0,
+          "end": 2.35,
+          "confidence": 0.95
+        },
+        {
+          "text": "the",
+          "start": 2.45,
+          "end": 2.8,
+          "confidence": 0.95
+        },
+        {
+          "text": "budget",
+          "start": 2.9,
+          "end": 3.25,
+          "confidence": 0.95
+        },
+        {
+          "text": "review.",
+          "start": 3.35,
+          "end": 3.7,
+          "confidence": 0.95
+        }
+      ]
+    }
+  ],
+  "speakers": {
+    "segments": [
+      {
+        "speaker": 0,
+        "start": 0.2,
+        "end": 3.8
+      }
+    ],
+    "remaps": []
+  }
+}

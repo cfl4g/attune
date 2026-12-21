@@ -1,0 +1,361 @@
+name: Release
+
+# A version tag (v1.2.3, or v1.2.3-rc.1 for a prerelease) builds and packages
+# Attune on GitHub Actions for macOS (DMG), Linux (tar.gz), and Windows (MSI),
+# then publishes all artifacts to the GitHub release (and optionally to
+# ATTUNE_RELEASES_REPO for in-app update checks).
+#
+# Secrets and variables (AGENTS.md, "Cutting a release"):
+#
+#   SIGNING_CERT_P12, SIGNING_CERT_PASSWORD   (optional with
+#       ATTUNE_ALLOW_UNSIGNED_RELEASE=true) base64 .p12 with the macOS signing
+#       identity and its password. Unset: the macOS app is signed ad hoc.
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   (optional with
+#       ATTUNE_ALLOW_UNSIGNED_RELEASE=true) macOS notarization credentials.
+#   RELEASES_REPO_TOKEN (secret), ATTUNE_RELEASES_REPO (variable, owner/name)
+#       (optional) also publish to that public GitHub repository, and stamp it
+#       into the macOS app as the repository its update check reads.
+#   ATTUNE_ALLOW_UNSIGNED_RELEASE (variable, "true")   opt in to publishing an
+#       unsigned or unnotarized macOS release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.SIGNING_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN != '' }}
+      RELEASES_REPO: ${{ vars.ATTUNE_RELEASES_REPO }}
+      ALLOW_UNSIGNED: ${{ vars.ATTUNE_ALLOW_UNSIGNED_RELEASE == 'true' }}
+    steps:
+      - name: Signing paths
+        run: |
+          {
+            echo "SIGNING_KEYCHAIN=$RUNNER_TEMP/signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.keychain-db"
+            echo "SIGNING_CERT_FILE=$RUNNER_TEMP/signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p12"
+            echo "ORIGINAL_KEYCHAINS_FILE=$RUNNER_TEMP/original-keychains-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v1-release-macos
+
+      - name: Check the tag names the app's version
+        run: |
+          . scripts/app-identity.sh
+          root=$GITHUB_WORKSPACE
+          version=$(attune_build_environment "$root" && attune_version "$root")
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not read the app's version from Cargo.toml."
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not name the app's version, $version (Cargo.toml's workspace version)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The tagged commit $GITHUB_SHA is not on origin/main. Merge to main before tagging a release."
+            exit 1
+          fi
+          echo "Releasing Attune $version"
+          echo "ATTUNE_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
+      - name: Check signing and release configuration
+        run: |
+          if [[ "$HAS_NOTARY" == true && "$HAS_SIGNING_CERT" != true ]]; then
+            echo "::error::APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD are set, but SIGNING_CERT_P12 is not."
+            exit 1
+          fi
+          if [[ "$HAS_SIGNING_CERT" != true || "$HAS_NOTARY" != true ]]; then
+            if [[ "$ALLOW_UNSIGNED" != true ]]; then
+              echo "::error::Refusing to publish an unsigned or unnotarized macOS release. Set repository variable ATTUNE_ALLOW_UNSIGNED_RELEASE=true to opt in explicitly."
+              exit 1
+            fi
+            echo "::notice::ATTUNE_ALLOW_UNSIGNED_RELEASE=true: proceeding without full signing/notarization."
+          fi
+          if [[ "$HAS_RELEASES_TOKEN" == true && -n "$RELEASES_REPO" ]]; then
+            echo "ATTUNE_RELEASES_REPO=$RELEASES_REPO" >> "$GITHUB_ENV"
+          elif [[ -z "$RELEASES_REPO" ]]; then
+            echo "ATTUNE_RELEASES_REPO=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build unsigned app bundle
+        run: ATTUNE_BUILD_ONLY=1 scripts/build-app.sh
+
+      - name: Signing keychain
+        if: env.HAS_SIGNING_CERT == 'true'
+        env:
+          CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          trap 'rm -f "$SIGNING_CERT_FILE"' EXIT
+          original_default=$(security default-keychain -d user | tr -d '"' | xargs)
+          echo "ORIGINAL_KEYCHAIN=$original_default" >> "$GITHUB_ENV"
+          keychains=()
+          : > "$ORIGINAL_KEYCHAINS_FILE"
+          while IFS= read -r line; do
+            kc=$(tr -d '"' <<<"$line" | xargs)
+            if [[ -n "$kc" ]]; then
+              keychains+=("$kc")
+              printf '%s\n' "$kc" >> "$ORIGINAL_KEYCHAINS_FILE"
+            fi
+          done < <(security list-keychains -d user)
+          if [[ -f "$SIGNING_KEYCHAIN" ]]; then
+            security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || rm -f "$SIGNING_KEYCHAIN"
+          fi
+          keychain_password=$(openssl rand -hex 16)
+          security create-keychain -p "$keychain_password" "$SIGNING_KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$SIGNING_KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$SIGNING_KEYCHAIN"
+          printf '%s' "$CERT_P12" | base64 --decode > "$SIGNING_CERT_FILE"
+          security import "$SIGNING_CERT_FILE" -k "$SIGNING_KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$SIGNING_KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$SIGNING_KEYCHAIN" "${keychains[@]}"
+          security default-keychain -d user -s "$SIGNING_KEYCHAIN"
+          if [[ -n "$APPLE_TEAM_ID" ]]; then
+            identities=$(security find-identity -v -p codesigning "$SIGNING_KEYCHAIN" \
+              | sed -n 's/^ *[0-9][0-9]*) [0-9A-F]\{40\} "\([^"]*\)".*/\1/p')
+            identity=$(grep -E "^Developer ID Application: .*\\(${APPLE_TEAM_ID}\\)\$" <<<"$identities" | head -n 1 || true)
+            if [[ -z "$identity" ]]; then
+              echo "::error::SIGNING_CERT_P12 holds no valid Developer ID Application identity for Team ID $APPLE_TEAM_ID."
+              exit 1
+            fi
+          else
+            # Self-signed certificates in a fresh runner keychain are not trusted
+            # by default, so omit -v when matching a non-notarized identity.
+            identities=$(security find-identity -p codesigning "$SIGNING_KEYCHAIN" \
+              | sed -n 's/^ *[0-9][0-9]*) [0-9A-F]\{40\} "\([^"]*\)".*/\1/p')
+            identity=$(head -n 1 <<<"$identities")
+            if [[ -z "$identity" ]]; then
+              echo "::error::SIGNING_CERT_P12 holds no code-signing identity."
+              exit 1
+            fi
+          fi
+          echo "Signing with: $identity"
+          echo "ATTUNE_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          if [[ "$HAS_NOTARY" == true ]]; then
+            xcrun notarytool store-credentials attune-notary \
+              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "ATTUNE_NOTARY_PROFILE=attune-notary" >> "$GITHUB_ENV"
+          fi
+
+      - name: Sign, validate and package
+        run: |
+          dmg=$(ATTUNE_SIGN_ONLY=1 scripts/package-app.sh)
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-macos
+          path: ${{ env.DMG }}
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if [[ -s "$ORIGINAL_KEYCHAINS_FILE" ]]; then
+            original_keychains=()
+            while IFS= read -r kc; do
+              if [[ -n "$kc" ]]; then
+                original_keychains+=("$kc")
+              fi
+            done < "$ORIGINAL_KEYCHAINS_FILE"
+            if [[ ${#original_keychains[@]} -gt 0 ]]; then
+              security list-keychains -d user -s "${original_keychains[@]}"
+            fi
+          fi
+          if [[ -n "${ORIGINAL_KEYCHAIN:-}" ]]; then
+            security default-keychain -d user -s "$ORIGINAL_KEYCHAIN"
+          fi
+          if [[ -f "$SIGNING_KEYCHAIN" ]]; then
+            security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || rm -f "$SIGNING_KEYCHAIN"
+          fi
+          rm -f "$SIGNING_CERT_FILE" "$ORIGINAL_KEYCHAINS_FILE"
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Native libraries and build tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl git glslc patch pkg-config \
+            libasound2-dev libfontconfig1-dev libssl-dev libvulkan-dev \
+            libwayland-dev libxkbcommon-dev
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v1-release-linux
+
+      - name: Check the tag names the app's version
+        run: |
+          pkgid=$(cargo pkgid --locked -p attune-app)
+          version="${pkgid##*[#@]}"
+          if [[ "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not name the app's version, $version."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The tagged commit $GITHUB_SHA is not on origin/main."
+            exit 1
+          fi
+
+      - name: Build and package Linux tarball
+        run: |
+          archive=$(scripts/package-linux.sh)
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-linux
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v1-release-windows
+
+      - name: Install WiX v5 CLI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$HOME\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Check the tag names the app's version
+        shell: pwsh
+        run: |
+          $pkgid = (cargo pkgid --locked -p attune-app).Trim()
+          $version = ($pkgid -split '[#@]')[-1]
+          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($tagVersion -ne $version) {
+            throw "The tag $($env:GITHUB_REF_NAME) does not name the app's version, $version."
+          }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "The tagged commit $($env:GITHUB_SHA) is not on origin/main."
+          }
+
+      - name: Build and package Windows MSI
+        shell: pwsh
+        run: |
+          $msi = (.\scripts\package-windows.ps1 | Select-Object -Last 1).Trim()
+          "MSI=$msi" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-windows
+          path: |
+            ${{ env.MSI }}
+            ${{ env.MSI }}.sha256
+
+  publish:
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASES_REPO: ${{ vars.ATTUNE_RELEASES_REPO }}
+      RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+    steps:
+      - name: Download release artifacts
+        run: |
+          mkdir -p dist-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist-assets
+
+      - name: Publish GitHub release
+        run: |
+          tag=$GITHUB_REF_NAME
+          title="Attune ${tag#v}"
+          prerelease=()
+          if [[ "$tag" == *-* ]]; then prerelease=(--prerelease); fi
+
+          shopt -s nullglob
+          files=(dist-assets/*/*)
+          if ((${#files[@]} == 0)); then
+            echo "::error::No release artifacts found to publish."
+            exit 1
+          fi
+
+          publish_repo() {
+            local repo=$1 token=$2
+            shift 2
+            local existing=""
+            if existing=$(GH_TOKEN=$token gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null); then
+              for f in "${files[@]}"; do
+                name="${f##*/}"
+                if grep -qxF -- "$name" <<<"$existing"; then
+                  echo "::notice::$repo already has release $tag with $name; left as it is."
+                else
+                  GH_TOKEN=$token gh release upload "$tag" "$f" --repo "$repo"
+                fi
+              done
+            else
+              GH_TOKEN=$token gh release create "$tag" "${files[@]}" --repo "$repo" \
+                --title "$title" ${prerelease[@]+"${prerelease[@]}"} "$@"
+            fi
+          }
+
+          publish_repo "$GITHUB_REPOSITORY" "$GH_TOKEN" --verify-tag --generate-notes
+
+          if [[ -n "${RELEASES_REPO:-}" && -n "${RELEASES_REPO_TOKEN:-}" && "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]]; then
+            notes="$RUNNER_TEMP/release-notes.md"
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$notes"
+            publish_repo "$RELEASES_REPO" "$RELEASES_REPO_TOKEN" --notes-file "$notes"
+          fi

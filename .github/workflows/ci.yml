@@ -1,0 +1,155 @@
+name: CI
+
+# Runs on the public GitHub repository across macOS, Linux, and Windows.
+# macOS and Linux run scripts/check (the same entry point as local checks and
+# Forgejo CI). Windows runs fmt, clippy, workspace build, unit/integration
+# tests, and a headless --snap render check. Actions are pinned by commit SHA.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  NEXTEST_PROFILE: ci
+  # Goldens fail rather than skip without a GPU adapter.
+  ATTUNE_REQUIRE_GPU: "1"
+  # The speech model's tests run the real model (Metal on macOS, CPU on Linux)
+  # and fail rather than skip without it.
+  ATTUNE_REQUIRE_MODEL: "1"
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v1-portable-ggml
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/attune-models
+          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
+      - name: Speech models
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+        run: cargo run --locked -p attune-asr --example fetch-model
+      - run: scripts/check
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+          # GitHub's macos-26 runner is a VM without hardware Metal acceleration;
+          # Forgejo's host-mode macOS runner keeps running these tests.
+          ATTUNE_SKIP_METAL_TESTS: "1"
+      - name: Upload renders that missed their goldens
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: golden-actual-macos
+          path: crates/attune-app/tests/golden/*.actual.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: junit-macos
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Native libraries and build tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl pkg-config zstd \
+            libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers \
+            libasound2-dev libssl-dev
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v1-portable-ggml
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/attune-models
+          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
+      - name: Speech models
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+        run: cargo run --locked -p attune-asr --example fetch-model
+      - run: scripts/check
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+      - name: Upload renders that missed their goldens
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: golden-actual-linux
+          path: crates/attune-app/tests/golden/*.actual.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: junit-linux
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v1-portable-ggml
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build binaries
+        run: cargo build --locked -p attune-cli -p attune-app
+      - name: Run Windows tests
+        env:
+          RUST_MIN_STACK: "8388608"
+          ATTUNE_REQUIRE_MODEL: "0"
+        run: |
+          cargo test --locked -p attune-core -p attune-audio -p attune-agents -p attune-cli
+          cargo test --locked -p attune-app --lib --test shell --test screen
+      - name: Headless UI render smoke check
+        shell: pwsh
+        run: |
+          target\debug\attune-app.exe --list-scenes | Out-Null
+          target\debug\attune-app.exe --snap "$env:RUNNER_TEMP\recording.png" --scene recording
+          if (-not (Test-Path "$env:RUNNER_TEMP\recording.png")) { throw "recording.png was not created" }

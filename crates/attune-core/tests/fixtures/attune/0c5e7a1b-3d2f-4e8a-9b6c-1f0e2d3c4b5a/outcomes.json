@@ -1,0 +1,25 @@
+{
+  "format": "attune-rs outcomes",
+  "version": 1,
+  "brief": {
+    "meeting_type": "general",
+    "open_loops": [
+      {"id": "L1", "kind": "question", "text": "Which supplier do we call first?", "raised": [14.0]}
+    ]
+  },
+  "progress": {
+    "state": "written",
+    "outcomes": [
+      {"kind": "Action item", "title": "Draft the café opening budget", "owner": "{P2}", "due": "before the supplier call", "evidence": [5.0]},
+      {"kind": "Decision", "title": "Open the café next month", "evidence": [0.5]},
+      {"kind": "Open question", "title": "Which supplier do we call first?", "evidence": [14.0]}
+    ],
+    "summary": [
+      {"title": "Overview", "body": {"written": "{P1} and {P2} planned the café opening for next month."}},
+      {"title": "Key takeaways", "body": {"written": "- {P2} drafts the budget [00:05]\n- The supplier call is on Tuesday [00:14]"}},
+      {"title": "Decisions", "body": {"outcomes": "Decision"}},
+      {"title": "Action items", "body": {"outcomes": "Action item"}},
+      {"title": "Open questions", "body": {"outcomes": "Open question"}}
+    ]
+  }
+}

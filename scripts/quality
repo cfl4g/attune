@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# The quality check (crates/attune-quality), full run: every test meeting
+# played at real-time pace through the real capture and speech engine, a
+# fresh process per run under /usr/bin/time, runs one after another; then
+# each run scored with every speaker configuration whose labels are there,
+# and a summary per meeting and overall. CI runs a short, deterministic
+# version at burst pace (crates/attune-quality/tests/gate.rs).
+#
+#   scripts/quality [runs]          3 runs by default
+#
+#   ATTUNE_QUALITY_MEETINGS=<dir>   the meetings: one folder each with
+#       microphone.wav, for a call system.wav, and reference.tsv. Default
+#       target/quality/meetings, written on first use by
+#       bench/quality/make_meetings.py (macOS `say`). The AMI excerpt comes
+#       from bench/quality/ami_excerpt.py.
+#   ATTUNE_QUALITY_SPEAKERS=<dir>   recorded speaker events,
+#       <meeting>/<engine>-<input>-<run>.jsonl with a .cost.json beside
+#       each (bench/quality/run_engines.sh, then speakers.py all). Without
+#       it only the speech is scored.
+#   ATTUNE_QUALITY_ONLY="a b"       only these meetings.
+#   ATTUNE_QUALITY_DIARIZER=model:policy   also run attune-diar's live
+#       diarizer with that backend and label policy in the same pass
+#       (attune_diar::MODELS, POLICIES): over the mixed stream, and on a
+#       call's two tracks inside the app's speaker worker (the "app"
+#       configuration).
+#   ATTUNE_QUALITY_CAPTURES="tracks"   how to listen to a call: "mixed",
+#       "tracks" or both (the default). A meeting without system audio is
+#       always listened to once, as one stream.
+#   ATTUNE_QUALITY_PACE=burst   feed the files to the engines as fast as
+#       they answer instead of playing them at real-time pace (`attune-quality
+#       listen --pace`): no packet missed, delays in audio time, the same on
+#       any machine. For the real recordings (bench/recordings): hours of
+#       audio, judged on their labels and words, not on this machine's speed.
+#
+# A call is listened to as two tracks (what the app does) and mixed into one
+# stream. Results go to target/quality: each run's
+# recorded speech events, scores.jsonl (one line per meeting, configuration
+# and run) and summary.md (median and range over runs). A run already on
+# disk is kept, so an interrupted series continues; delete target/quality to
+# start over. Run it with nothing else busy: the load average is logged.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+runs="${1:-3}"
+out="target/quality"
+meetings="${ATTUNE_QUALITY_MEETINGS:-$out/meetings}"
+mkdir -p "$out"
+
+if [[ ! -d "$meetings" ]]; then
+    python3 -I bench/quality/make_meetings.py --out "$meetings" >&2
+fi
+
+cargo build --locked --release -p attune-quality >&2
+quality="target/release/attune-quality"
+
+timed() { # <dir> <command...>: the command's stdout to <dir>/stats.json
+    local dir="$1"
+    shift
+    if [[ "$(uname)" == "Darwin" ]]; then
+        /usr/bin/time -l "$@" > "$dir/stats.partial" 2> "$dir/time.txt"
+    else
+        /usr/bin/time -v "$@" > "$dir/stats.partial" 2> "$dir/time.txt"
+    fi
+    mv "$dir/stats.partial" "$dir/stats.json"
+}
+
+for dir in "$meetings"/*/; do
+    meeting="$(basename "$dir")"
+    [[ -f "$dir/reference.tsv" ]] || continue
+    if [[ -n "${ATTUNE_QUALITY_ONLY:-}" && " $ATTUNE_QUALITY_ONLY " != *" $meeting "* ]]; then
+        continue
+    fi
+    captures=(mixed)
+    if [[ -f "$dir/system.wav" ]]; then
+        read -r -a captures <<< "${ATTUNE_QUALITY_CAPTURES:-mixed tracks}"
+    fi
+    for run in $(seq "$runs"); do
+        for capture in "${captures[@]}"; do
+            pass="$out/$meeting/$capture-$run"
+            [[ -f "$pass/stats.json" ]] && continue
+            mkdir -p "$pass"
+            echo "$meeting $capture run $run of $runs (load $(sysctl -n vm.loadavg 2>/dev/null || cut -d' ' -f1-3 /proc/loadavg))" >&2
+            uptime >> "$out/load.log"
+            speakers=()
+            [[ -n "${ATTUNE_QUALITY_DIARIZER:-}" ]] && speakers=(--speakers "$ATTUNE_QUALITY_DIARIZER")
+            timed "$pass" "$quality" listen "$dir" --capture "$capture" --out "$pass" \
+                --pace "${ATTUNE_QUALITY_PACE:-real-time}" ${speakers[@]+"${speakers[@]}"}
+        done
+    done
+done
+
+python3 -I bench/quality/summary.py "$quality" "$meetings" "$out" "${ATTUNE_QUALITY_SPEAKERS:-}" "$runs"

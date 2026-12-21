@@ -1,0 +1,515 @@
+{
+  "id": "en-sales-call",
+  "language": "en",
+  "type": "Sales call",
+  "description": "A sales call about invoicing software, held as the Sales call type with an agenda: pain points, a competitor tried before, objections, budget and sign-off, a pilot agreed, a question answered later, one left open, a parked topic, and agenda items left done, only discussed and never reached.",
+  "speakers": {
+    "Speaker 1": "Wendeline",
+    "Speaker 2": "Barnaby",
+    "Speaker 3": "Petronel"
+  },
+  "title_terms": [
+    [
+      "Ledgerline",
+      "invoic",
+      "pilot",
+      "sales",
+      "demo",
+      "Hollowmere"
+    ]
+  ],
+  "summary_points": [
+    {
+      "id": "summary-manual-invoices",
+      "terms": [
+        [
+          "invoice"
+        ],
+        [
+          "hand",
+          "manual",
+          "spreadsheet"
+        ]
+      ],
+      "description": "Invoices are typed by hand from the order system into a spreadsheet"
+    },
+    {
+      "id": "summary-billfast",
+      "terms": [
+        [
+          "Billfast"
+        ]
+      ],
+      "description": "They tried Billfast last year and dropped it"
+    },
+    {
+      "id": "summary-tallybook",
+      "terms": [
+        [
+          "Tallybook"
+        ]
+      ],
+      "description": "Ledgerline syncs with Tallybook through a native connector"
+    },
+    {
+      "id": "summary-budget",
+      "terms": [
+        [
+          "budget",
+          "nine thousand",
+          "9,000",
+          "9000"
+        ]
+      ],
+      "description": "About nine thousand a year is set aside in the budget"
+    },
+    {
+      "id": "summary-pilot",
+      "terms": [
+        [
+          "pilot"
+        ],
+        [
+          "UK"
+        ]
+      ],
+      "description": "A thirty-day pilot with the UK entity starts next month"
+    }
+  ],
+  "agenda": [
+    {
+      "id": "A1",
+      "topic": "How invoicing works today",
+      "status": "done",
+      "turns": [
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8"
+      ]
+    },
+    {
+      "id": "A2",
+      "topic": "Connecting to the accounting system",
+      "done_when": "they know whether Ledgerline syncs with their accounting system",
+      "status": "done",
+      "turns": [
+        "t9",
+        "t10",
+        "t11",
+        "t12"
+      ],
+      "done_turns": [
+        "t11",
+        "t12"
+      ]
+    },
+    {
+      "id": "A3",
+      "topic": "Pricing",
+      "done_when": "a price both sides can work with is on the table",
+      "status": "discussed",
+      "turns": [
+        "t16",
+        "t17",
+        "t18",
+        "t19",
+        "t20",
+        "t21"
+      ]
+    },
+    {
+      "id": "A4",
+      "topic": "Security questionnaire",
+      "done_when": "the questionnaire is agreed",
+      "status": "open"
+    }
+  ],
+  "turns": [
+    {
+      "id": "t1",
+      "speaker": "Speaker 1",
+      "start": 2.0,
+      "end": 12.8,
+      "text": "Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side."
+    },
+    {
+      "id": "t2",
+      "speaker": "Speaker 2",
+      "start": 13.5,
+      "end": 20.8,
+      "text": "Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day."
+    },
+    {
+      "id": "t3",
+      "speaker": "Speaker 3",
+      "start": 21.5,
+      "end": 27.3,
+      "text": "Hi. I'm mostly here to see how much work this would be for my team."
+    },
+    {
+      "id": "t4",
+      "speaker": "Speaker 2",
+      "start": 28.0,
+      "end": 37.6,
+      "text": "So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly."
+    },
+    {
+      "id": "t5",
+      "speaker": "Speaker 1",
+      "start": 38.3,
+      "end": 42.5,
+      "text": "And once the invoices are out, how does getting paid go?"
+    },
+    {
+      "id": "t6",
+      "speaker": "Speaker 2",
+      "start": 43.2,
+      "end": 51.7,
+      "text": "That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them."
+    },
+    {
+      "id": "t7",
+      "speaker": "Speaker 1",
+      "start": 52.4,
+      "end": 55.1,
+      "text": "Have you looked at other tools before?"
+    },
+    {
+      "id": "t8",
+      "speaker": "Speaker 2",
+      "start": 55.8,
+      "end": 63.9,
+      "text": "We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it."
+    },
+    {
+      "id": "t9",
+      "speaker": "Speaker 1",
+      "start": 64.6,
+      "end": 69.6,
+      "text": "Got it. Does your accounting system need to talk to whatever you pick?"
+    },
+    {
+      "id": "t10",
+      "speaker": "Speaker 3",
+      "start": 70.3,
+      "end": 76.5,
+      "text": "Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested."
+    },
+    {
+      "id": "t11",
+      "speaker": "Speaker 1",
+      "start": 77.2,
+      "end": 84.9,
+      "text": "Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes."
+    },
+    {
+      "id": "t12",
+      "speaker": "Speaker 3",
+      "start": 85.6,
+      "end": 88.1,
+      "text": "Okay, that's better than I expected."
+    },
+    {
+      "id": "t13",
+      "speaker": "Speaker 1",
+      "start": 88.8,
+      "end": 102.3,
+      "text": "Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten."
+    },
+    {
+      "id": "t14",
+      "speaker": "Speaker 3",
+      "start": 103.0,
+      "end": 113.0,
+      "text": "My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that."
+    },
+    {
+      "id": "t15",
+      "speaker": "Speaker 1",
+      "start": 113.7,
+      "end": 118.7,
+      "text": "Setup is usually a day with our onboarding team, but I hear you."
+    },
+    {
+      "id": "t16",
+      "speaker": "Speaker 2",
+      "start": 119.4,
+      "end": 122.9,
+      "text": "What does it cost for a company our size?"
+    },
+    {
+      "id": "t17",
+      "speaker": "Speaker 1",
+      "start": 123.6,
+      "end": 131.7,
+      "text": "For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year."
+    },
+    {
+      "id": "t18",
+      "speaker": "Speaker 2",
+      "start": 132.4,
+      "end": 138.2,
+      "text": "We've got about nine thousand a year set aside for finance tooling at the moment."
+    },
+    {
+      "id": "t19",
+      "speaker": "Speaker 2",
+      "start": 138.9,
+      "end": 145.1,
+      "text": "And to be honest that's a lot more than the spreadsheet add-on we pay for now."
+    },
+    {
+      "id": "t20",
+      "speaker": "Speaker 2",
+      "start": 145.8,
+      "end": 153.5,
+      "text": "Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side."
+    },
+    {
+      "id": "t21",
+      "speaker": "Speaker 1",
+      "start": 154.2,
+      "end": 161.1,
+      "text": "Understood. There may be room if you sign for two years, but I'd need to check that internally."
+    },
+    {
+      "id": "t22",
+      "speaker": "Speaker 3",
+      "start": 161.8,
+      "end": 169.5,
+      "text": "Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands."
+    },
+    {
+      "id": "t23",
+      "speaker": "Speaker 1",
+      "start": 170.2,
+      "end": 177.9,
+      "text": "I believe so, but I don't want to guess. I'll check with our product team and come back to you."
+    },
+    {
+      "id": "t24",
+      "speaker": "Speaker 2",
+      "start": 178.6,
+      "end": 186.3,
+      "text": "And we should talk about consolidating our three entities at some point, but let's park that for the next call."
+    },
+    {
+      "id": "t25",
+      "speaker": "Speaker 1",
+      "start": 187.0,
+      "end": 195.5,
+      "text": "Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start."
+    },
+    {
+      "id": "t26",
+      "speaker": "Speaker 2",
+      "start": 196.2,
+      "end": 205.0,
+      "text": "Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit."
+    },
+    {
+      "id": "t27",
+      "speaker": "Speaker 1",
+      "start": 205.7,
+      "end": 209.2,
+      "text": "Perfect. I'll send you the pilot agreement by Thursday."
+    },
+    {
+      "id": "t28",
+      "speaker": "Speaker 2",
+      "start": 209.9,
+      "end": 215.3,
+      "text": "And I'll export last month's invoices so you can load them into the pilot."
+    },
+    {
+      "id": "t29",
+      "speaker": "Speaker 1",
+      "start": 216.0,
+      "end": 219.1,
+      "text": "Great. I think that covers it for today."
+    },
+    {
+      "id": "t30",
+      "speaker": "Speaker 2",
+      "start": 219.8,
+      "end": 222.3,
+      "text": "Thanks, Wendeline. Talk soon."
+    }
+  ],
+  "outcomes": [
+    {
+      "id": "pain-manual-invoices",
+      "kind": "Pain point",
+      "turns": [
+        "t4"
+      ],
+      "description": "Every invoice is typed by hand into a spreadsheet; month end takes about three days"
+    },
+    {
+      "id": "pain-late-payments",
+      "kind": "Pain point",
+      "turns": [
+        "t6"
+      ],
+      "description": "About thirty percent of invoices are paid late and nobody chases them"
+    },
+    {
+      "id": "competitor-billfast",
+      "kind": "Competitor",
+      "turns": [
+        "t8"
+      ],
+      "description": "They tried Billfast last year and dropped it because it could not handle several currencies"
+    },
+    {
+      "id": "objection-audit-time",
+      "kind": "Objection",
+      "turns": [
+        "t14"
+      ],
+      "description": "The team has no time to learn a new tool before the year-end audit in March"
+    },
+    {
+      "id": "objection-price",
+      "kind": "Objection",
+      "also_accepted": [
+        "Budget"
+      ],
+      "turns": [
+        "t19"
+      ],
+      "description": "The price is much higher than the spreadsheet add-on they pay for now"
+    },
+    {
+      "id": "budget-nine-thousand",
+      "kind": "Budget",
+      "turns": [
+        "t18"
+      ],
+      "description": "About nine thousand a year is set aside for finance tooling"
+    },
+    {
+      "id": "budget-cfo-sign-off",
+      "kind": "Budget",
+      "also_accepted": [
+        "risk"
+      ],
+      "turns": [
+        "t20"
+      ],
+      "description": "Anything over ten thousand a year needs the CFO's sign-off"
+    },
+    {
+      "id": "risk-audit-window",
+      "kind": "risk",
+      "turns": [
+        "t25"
+      ],
+      "description": "If the pilot does not start before the audit, they would wait until the summer",
+      "case": "stated-risk"
+    },
+    {
+      "id": "decision-uk-pilot",
+      "kind": "decision",
+      "turns": [
+        "t26"
+      ],
+      "description": "A thirty-day pilot with the UK entity only, starting next month; the rest waits until after the audit",
+      "case": "authoritative-choice"
+    },
+    {
+      "id": "action-pilot-agreement",
+      "kind": "action_item",
+      "turns": [
+        "t27"
+      ],
+      "owner": "Wendeline",
+      "due": "Thursday",
+      "description": "Wendeline sends the pilot agreement"
+    },
+    {
+      "id": "action-export-invoices",
+      "kind": "action_item",
+      "turns": [
+        "t28"
+      ],
+      "owner": "Barnaby",
+      "description": "Barnaby exports last month's invoices for the pilot"
+    },
+    {
+      "id": "action-check-vat",
+      "kind": "action_item",
+      "turns": [
+        "t23"
+      ],
+      "owner": "Wendeline",
+      "description": "Wendeline checks the Dutch VAT rules with the product team"
+    },
+    {
+      "id": "question-dutch-vat",
+      "kind": "open_question",
+      "turns": [
+        "t22",
+        "t23"
+      ],
+      "description": "Whether Ledgerline handles the Dutch VAT rules"
+    },
+    {
+      "id": "action-two-year-discount",
+      "kind": "action_item",
+      "also_accepted": [
+        "Budget"
+      ],
+      "turns": [
+        "t21"
+      ],
+      "optional": true,
+      "description": "Wendeline checks whether a two-year contract leaves room in the price"
+    },
+    {
+      "id": "parked-consolidation",
+      "kind": "action_item",
+      "also_accepted": [
+        "open_question"
+      ],
+      "turns": [
+        "t24"
+      ],
+      "optional": true,
+      "description": "Consolidating the three entities is taken up on the next call"
+    }
+  ],
+  "loops": [
+    {
+      "id": "loop-accounting-sync",
+      "turns": [
+        "t9",
+        "t10"
+      ],
+      "status": "answered",
+      "answer_turns": [
+        "t11"
+      ],
+      "description": "Does it sync with their accounting system"
+    },
+    {
+      "id": "loop-dutch-vat",
+      "turns": [
+        "t22",
+        "t23"
+      ],
+      "status": "open",
+      "description": "Does it handle the Dutch VAT rules"
+    },
+    {
+      "id": "loop-consolidation",
+      "turns": [
+        "t24"
+      ],
+      "status": "parked",
+      "description": "Consolidating the three entities, parked for the next call"
+    }
+  ]
+}

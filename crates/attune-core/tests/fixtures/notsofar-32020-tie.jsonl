@@ -1,0 +1,43 @@
+# A real cut: the recognizer's and the speaker engine's events (four-voice
+# streaming Sortformer, low-latency preset) from 250 s to 258 s of NOTSOFAR-1
+# meeting MTG_32020 (eval set, single distant microphone; CC BY 4.0), in the
+# order they were decided. Two voices' open segments (0 and 3) start and end
+# together over "professional environment. It's"; at 256.95 s speaker 3's
+# closes while 0's stays open.
+{"at":250.216524,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":246.56,"end":249.6}]}}}
+{"at":250.52,"speech":{"final":[{"text":"meeting","start":249.18,"end":249.26,"confidence":0.9992962},{"text":"that","start":249.34,"end":249.58,"confidence":0.99874353},{"text":"they","start":249.66,"end":249.74,"confidence":0.9992536},{"text":"regret","start":249.74,"end":249.92,"confidence":0.998857}]}}
+{"at":250.52,"speech":{"partial":[]}}
+{"at":250.695623,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":246.56,"end":250.08}]}}}
+{"at":251.175869,"speaker":{"segments":{"closed":[{"speaker":0,"start":246.56,"end":250.16}],"open":[]}}}
+{"at":251.658825,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":250.56,"end":251.04}]}}}
+{"at":252.139348,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":250.56,"end":251.52}]}}}
+{"at":252.2,"speech":{"partial":[{"text":"Okay,","start":250.62,"end":252.0,"confidence":0.9607704}]}}
+{"at":252.62026,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":250.56,"end":252.0}]}}}
+{"at":252.76,"speech":{"final":[{"text":"Okay,","start":250.62,"end":251.64,"confidence":0.9607704},{"text":"what","start":251.64,"end":251.72,"confidence":0.9979663},{"text":"happens","start":251.72,"end":252.0,"confidence":0.9996608}]}}
+{"at":252.76,"speech":{"partial":[{"text":"then","start":252.12,"end":252.2,"confidence":0.99491274}]}}
+{"at":253.100085,"speaker":{"segments":{"closed":[{"speaker":0,"start":250.56,"end":252.16}],"open":[]}}}
+{"at":253.32,"speech":{"partial":[{"text":"then?","start":252.12,"end":252.2,"confidence":0.9639706}]}}
+{"at":253.583573,"speaker":{"segments":{"closed":[],"open":[{"speaker":1,"start":252.8,"end":252.96}]}}}
+{"at":254.062443,"speaker":{"segments":{"closed":[],"open":[{"speaker":1,"start":252.8,"end":253.44}]}}}
+{"at":254.44,"speech":{"final":[{"text":"then?","start":252.12,"end":252.2,"confidence":0.9639706}]}}
+{"at":254.44,"speech":{"partial":[{"text":"Okay,","start":253.2,"end":254.44,"confidence":0.94107085}]}}
+{"at":254.54225,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":253.52,"end":253.92},{"speaker":1,"start":252.8,"end":253.92},{"speaker":3,"start":253.52,"end":253.92}]}}}
+{"at":255.0,"speech":{"final":[{"text":"Okay,","start":253.2,"end":253.96,"confidence":0.94107085},{"text":"it's","start":253.96,"end":254.12,"confidence":0.96383613},{"text":"a","start":254.12,"end":254.2,"confidence":0.99483013}]}}
+{"at":255.0,"speech":{"partial":[{"text":"profession","start":254.2,"end":255.0,"confidence":0.9815514}]}}
+{"at":255.021656,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":253.52,"end":254.4},{"speaker":1,"start":252.8,"end":254.4},{"speaker":3,"start":253.52,"end":254.4}]}}}
+{"at":255.50631,"speaker":{"segments":{"closed":[{"speaker":1,"start":252.8,"end":254.4}],"open":[{"speaker":0,"start":253.52,"end":254.88},{"speaker":3,"start":253.52,"end":254.88}]}}}
+{"at":255.56,"speech":{"final":[{"text":"professional","start":254.2,"end":254.76,"confidence":0.98076504}]}}
+{"at":255.56,"speech":{"partial":[{"text":"environment","start":254.76,"end":255.56,"confidence":0.9990703}]}}
+{"at":255.982507,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":253.52,"end":255.36},{"speaker":3,"start":253.52,"end":255.36}]}}}
+{"at":256.12,"speech":{"final":[{"text":"environment.","start":254.76,"end":255.48,"confidence":0.9869467}]}}
+{"at":256.12,"speech":{"partial":[{"text":"It","start":255.48,"end":256.12,"confidence":0.9296051}]}}
+{"at":256.466146,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":253.52,"end":255.84},{"speaker":3,"start":253.52,"end":255.84}]}}}
+{"at":256.68,"speech":{"final":[{"text":"It's","start":255.48,"end":255.64,"confidence":0.97529775}]}}
+{"at":256.68,"speech":{"partial":[{"text":"recorded","start":255.64,"end":256.46,"confidence":0.9580133}]}}
+{"at":256.947983,"speaker":{"segments":{"closed":[{"speaker":3,"start":253.52,"end":255.92}],"open":[{"speaker":0,"start":253.52,"end":256.32}]}}}
+{"at":257.24,"speech":{"final":[{"text":"recorded.","start":255.64,"end":256.44,"confidence":0.94259125}]}}
+{"at":257.24,"speech":{"partial":[{"text":"Well","start":256.44,"end":256.62,"confidence":0.9847939}]}}
+{"at":257.428141,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":253.52,"end":256.8}]}}}
+{"at":257.8,"speech":{"final":[{"text":"Well,","start":256.44,"end":256.62,"confidence":0.97158295},{"text":"it's","start":256.72,"end":257.0,"confidence":0.99432105},{"text":"a","start":257.0,"end":257.08,"confidence":0.99921703}]}}
+{"at":257.8,"speech":{"partial":[{"text":"professional","start":257.08,"end":257.8,"confidence":0.9832843}]}}
+{"at":257.913073,"speaker":{"segments":{"closed":[],"open":[{"speaker":0,"start":253.52,"end":257.28}]}}}

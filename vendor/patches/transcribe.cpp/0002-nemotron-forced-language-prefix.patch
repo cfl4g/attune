@@ -1,0 +1,207 @@
+diff --git a/bindings/rust/sys/src/transcribe_sys.rs b/bindings/rust/sys/src/transcribe_sys.rs
+index e1db0c9..80d2f42 100644
+--- a/bindings/rust/sys/src/transcribe_sys.rs
++++ b/bindings/rust/sys/src/transcribe_sys.rs
+@@ -1526,6 +1526,7 @@ unsafe extern "C" {
+ pub struct transcribe_parakeet_stream_ext {
+     pub ext: transcribe_ext,
+     pub att_context_right: i32,
++    pub forced_language_prefix: i32,
+ }
+ #[allow(clippy::unnecessary_operation, clippy::identity_op)]
+ const _: () = {
+@@ -1537,6 +1538,8 @@ const _: () = {
+         [::std::mem::offset_of!(transcribe_parakeet_stream_ext, ext) - 0usize];
+     ["Offset of field: transcribe_parakeet_stream_ext::att_context_right"]
+         [::std::mem::offset_of!(transcribe_parakeet_stream_ext, att_context_right) - 16usize];
++    ["Offset of field: transcribe_parakeet_stream_ext::forced_language_prefix"]
++        [::std::mem::offset_of!(transcribe_parakeet_stream_ext, forced_language_prefix) - 20usize];
+ };
+ unsafe extern "C" {
+     pub fn transcribe_parakeet_stream_ext_init(ext: *mut transcribe_parakeet_stream_ext);
+diff --git a/include/transcribe/parakeet.h b/include/transcribe/parakeet.h
+index 057b165..72c77d4 100644
+--- a/include/transcribe/parakeet.h
++++ b/include/transcribe/parakeet.h
+@@ -61,6 +61,15 @@ extern "C" {
+ struct transcribe_parakeet_stream_ext {
+     struct transcribe_ext ext;
+     int32_t               att_context_right;
++    /*
++     * Attune patch (forced language prefix). Non-zero with an explicit
++     * language: the RNN-T predictor starts as if it had just emitted that
++     * language's tag ("<da-DK>"), as FluidAudio's forced prefix does, so the
++     * decoder holds the language. 0 (the default): the language is only the
++     * encoder's prompt. Fits the struct's former padding; its size is
++     * unchanged.
++     */
++    int32_t forced_language_prefix;
+ };
+ 
+ /* Fills ext.size/kind and att_context_right = -1 (model default). */
+diff --git a/src/arch/parakeet/decoder.cpp b/src/arch/parakeet/decoder.cpp
+index 47cb14c..7876fac 100644
+--- a/src/arch/parakeet/decoder.cpp
++++ b/src/arch/parakeet/decoder.cpp
+@@ -1586,6 +1586,40 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
+     return TRANSCRIBE_OK;
+ }
+ 
++transcribe_status seed_rnnt_predictor(const HostDecoderWeights & w,
++                                      const std::vector<int> &   prefix,
++                                      int                        n_threads,
++                                      LstmState &                state_io,
++                                      int &                      last_token_io) {
++    if (prefix.empty()) {
++        return TRANSCRIBE_OK;
++    }
++    if (w.head_kind != HostHeadKind::RNNT) {
++        return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
++    const int n_layers = static_cast<int>(w.predictor.lstm.size());
++    const int H        = w.predictor.pred_hidden;
++    if (prefix.size() > 1) {
++        PredGraph pg;
++        build_pred_graph(pg, w.predictor, resolve_decode_threads(n_threads));
++        if (!pg.ready) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: predictor graph build failed");
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++        LstmState          next_state;
++        std::vector<float> scratch_x;
++        next_state.reset(n_layers, H);
++        for (size_t i = 0; i + 1 < prefix.size(); ++i) {
++            if (predictor_step_ggml(w.predictor, pg, prefix[i], state_io, next_state, scratch_x) == nullptr) {
++                return TRANSCRIBE_ERR_BACKEND;
++            }
++            std::swap(state_io, next_state);
++        }
++    }
++    last_token_io = prefix.back();
++    return TRANSCRIBE_OK;
++}
++
+ // CTC greedy decode.
+ //
+ // Per-frame: logits[t] = W @ enc[t] + b -> log_softmax -> argmax.
+diff --git a/src/arch/parakeet/decoder.h b/src/arch/parakeet/decoder.h
+index 92c58d1..55d1090 100644
+--- a/src/arch/parakeet/decoder.h
++++ b/src/arch/parakeet/decoder.h
+@@ -293,6 +293,16 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
+                                                std::vector<TdtToken> &    out_tokens,
+                                                DecodeCapture *            capture = nullptr);
+ 
++// Attune patch (forced language prefix). Feeds every token of `prefix` but
++// the last through the predictor from state_io, and leaves the last as
++// last_token_io for the next decode step to consume, as if the decoder had
++// emitted them. -1 is the start-of-sequence input (zero embedding).
++transcribe_status seed_rnnt_predictor(const HostDecoderWeights & w,
++                                      const std::vector<int> &   prefix,
++                                      int                        n_threads,
++                                      LstmState &                state_io,
++                                      int &                      last_token_io);
++
+ // capture: when non-null, filled (offline) or appended to (streaming) for
+ // vocabulary rescoring; see DecodeCapture.
+ 
+diff --git a/src/arch/parakeet/model.cpp b/src/arch/parakeet/model.cpp
+index e8120ba..5d7cf7d 100644
+--- a/src/arch/parakeet/model.cpp
++++ b/src/arch/parakeet/model.cpp
+@@ -172,6 +172,32 @@ int32_t resolve_prompt_id(const ParakeetHParams & hp, const char * language_hint
+     return -1;
+ }
+ 
++// Attune patch (forced language prefix). The vocabulary id of the
++// language tag "<ll-RR>" for an explicit language hint, or -1: no hint, no
++// prompt table, or no such tag. The hint may be the locale ("da-DK") or its
++// short alias ("da"); both resolve to one prompt slot, whose locale names
++// the tag.
++int32_t forced_prefix_token(const ParakeetModel * pm, const char * language_hint) {
++    if (language_hint == nullptr || *language_hint == '\0') {
++        return -1;
++    }
++    const ParakeetHParams & hp  = pm->hparams;
++    const int32_t           pid = resolve_prompt_id(hp, language_hint);
++    if (pid < 0) {
++        return -1;
++    }
++    for (size_t i = 0; i < hp.prompt_dictionary_locales.size(); ++i) {
++        const std::string & locale = hp.prompt_dictionary_locales[i];
++        if (hp.prompt_dictionary_indices[i] == pid && locale.find('-') != std::string::npos) {
++            const int id = pm->tok.find("<" + locale + ">");
++            if (id >= 0) {
++                return id;
++            }
++        }
++    }
++    return -1;
++}
++
+ // Fill a [num_prompts, T_enc, 1, n_batch] buffer with a one-hot at
+ // column prompt_id of each utterance, replicated across T_enc (one id
+ // per utterance in prompt_ids). Host-side replication keeps the in-graph
+@@ -3586,6 +3612,39 @@ transcribe_status stream_begin(transcribe_session *             session,
+     }
+     zero_streaming_caches(pc);
+     reset_streaming_decoder_state(pc, pm);
++    // Attune patch (forced language prefix): asked for
++    // (transcribe_parakeet_stream_ext.forced_language_prefix) with an
++    // explicit language, the RNN-T predictor starts as if it had just emitted
++    // that language's tag, so the decoder holds to the language instead of
++    // drifting into a neighbour (Danish into Swedish, Norwegian or German).
++    // The encoder prompt above is only a hint. This is FluidAudio's forced
++    // prefix, as FluidAudio applies it to a Danish stream; there
++    // (FluidAudio's Core ML Nemotron),
++    // StreamingNemotronMultilingualAsrManager.applyForcedPrefixIfNeeded runs
++    // the decoder once on the tag from the reset state and keeps the tag as
++    // the last token, which the next step consumes again. On FLEURS Danish at
++    // 560 ms chunks: 21 of 930 sentences with Swedish, Norwegian or German
++    // words against 44 without, at 32.3 % word errors against 29.9 %, and the
++    // first word about 0.27 s later (median). Seeding the tag once, from the
++    // reset state, held the language better (14) but dropped the start of
++    // many sentences (38.5 %); after the start symbol it held it less (36,
++    // 31.0 %).
++    {
++        const auto *  px  = stream_params != nullptr && stream_params->family != nullptr ?
++                                reinterpret_cast<const transcribe_parakeet_stream_ext *>(stream_params->family) :
++                                nullptr;
++        const int32_t tag = (px != nullptr && px->forced_language_prefix != 0) ?
++                                forced_prefix_token(pm, run_params->language) :
++                                -1;
++        if (tag >= 0) {
++            if (const transcribe_status st =
++                    seed_rnnt_predictor(pm->host_decoder, { tag, tag }, pc->n_threads, pc->stream_dec_state.lstm_state,
++                                        pc->stream_dec_state.prev_token_id);
++                st != TRANSCRIBE_OK) {
++                return st;
++            }
++        }
++    }
+ 
+     // Resolve chunking geometry (NeMo's setup_streaming_params):
+     //   chunk_size_subsequent = subsampling_factor * (1 + R)
+diff --git a/bindings/rust/transcribe-cpp/src/family.rs b/bindings/rust/transcribe-cpp/src/family.rs
+index 368b1a8..8569f57 100644
+--- a/bindings/rust/transcribe-cpp/src/family.rs
++++ b/bindings/rust/transcribe-cpp/src/family.rs
+@@ -78,6 +78,10 @@ pub struct MoonshineStreamingOptions {
+ )]
+ pub struct ParakeetStreamOptions {
+     pub att_context_right: Option<i32>,
++    /// Attune patch: with a language set, start the decoder as if it had
++    /// just emitted that language's tag, so it holds the language (fewer
++    /// words of a neighbouring language, more words dropped at the start).
++    pub forced_language_prefix: bool,
+ }
+ 
+ /// Parakeet chunked-attention buffered streaming knobs (stream slot).
+@@ -340,6 +344,7 @@ impl StreamExtension {
+                 let mut e: sys::transcribe_parakeet_stream_ext = unsafe { std::mem::zeroed() };
+                 unsafe { sys::transcribe_parakeet_stream_ext_init(&mut e) };
+                 set(&mut e.att_context_right, o.att_context_right);
++                e.forced_language_prefix = i32::from(o.forced_language_prefix);
+                 StreamExtRaw::ParakeetStream(Box::new(e))
+             }
+             StreamExtension::ParakeetBuffered(o) => {

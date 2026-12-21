@@ -1,0 +1,12 @@
+# Corrections of committed words (invented, no real meeting). One speaker says
+# "Status ALPHA ready."; the recognizer then corrects ALPHA to BRAVO (the same
+# length), to BRAVO CHARLIE (two words over the same time), back to one word
+# over both (DELTA), and finally "ready." to "done." over a longer span.
+{"at": 0.6, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 0.6}]}}}
+{"at": 0.8, "speech": {"partial": [{"text": "Status", "start": 0.1, "end": 0.5}]}}
+{"at": 1.6, "speech": {"final": [{"text": "Status", "start": 0.1, "end": 0.5}, {"text": "ALPHA", "start": 0.6, "end": 1.0}, {"text": "ready.", "start": 1.1, "end": 1.4}]}}
+{"at": 1.8, "speaker": {"segments": {"closed": [{"speaker": 0, "start": 0.0, "end": 1.5}]}}}
+{"at": 2.0, "speech": {"final": [{"text": "BRAVO", "start": 0.6, "end": 1.0}]}}
+{"at": 2.4, "speech": {"final": [{"text": "BRAVO", "start": 0.6, "end": 0.8}, {"text": "CHARLIE", "start": 0.8, "end": 1.0}]}}
+{"at": 2.8, "speech": {"final": [{"text": "DELTA", "start": 0.6, "end": 1.0}]}}
+{"at": 3.2, "speech": {"final": [{"text": "done.", "start": 1.05, "end": 1.45}]}}

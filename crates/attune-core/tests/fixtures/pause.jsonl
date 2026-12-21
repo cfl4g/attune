@@ -1,0 +1,6 @@
+# Pauses by one speaker (invented, no real meeting). A pause of exactly 3 s
+# keeps the passage; a pause of 3.5 s starts a new one.
+{"at": 0.5, "speaker": {"segments": {"closed": [{"speaker": 0, "start": 0.0, "end": 13.0}]}}}
+{"at": 2.3, "speech": {"final": [{"text": "First", "start": 0.0, "end": 0.8}, {"text": "point.", "start": 0.9, "end": 2.0}]}}
+{"at": 7.3, "speech": {"final": [{"text": "Second", "start": 5.0, "end": 5.8}, {"text": "point.", "start": 5.9, "end": 7.0}]}}
+{"at": 12.8, "speech": {"final": [{"text": "Third", "start": 10.5, "end": 11.3}, {"text": "point.", "start": 11.4, "end": 12.5}]}}

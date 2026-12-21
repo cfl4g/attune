@@ -1,0 +1,124 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index a904026..2de3ebd 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4349,8 +4349,10 @@ private:
+ 
+                     bool do_checkpoint = params_base.n_ctx_checkpoints > 0;
+ 
+-                    // make checkpoints only for completion tasks
+-                    do_checkpoint = do_checkpoint && slot.task->type == SERVER_TASK_TYPE_COMPLETION;
++                    // make checkpoints for completion tasks, and at the shared state prefix of decision tasks
++                    const bool is_decision_shared =
++                            slot.task->type == SERVER_TASK_TYPE_DECISION && slot.task->n_tokens_shared > 0;
++                    do_checkpoint = do_checkpoint && (slot.task->type == SERVER_TASK_TYPE_COMPLETION || is_decision_shared);
+ 
+                     // make a checkpoint of the parts of the memory that cannot be rolled back.
+                     // checkpoints are created only if:
+@@ -4427,8 +4429,8 @@ private:
+                             break; // end of text chunk
+                         }
+ 
+-                        // stop at the end of the shared prefix, the children are started from this state
+-                        if (wait_shared && slot.prompt.n_tokens() == slot.task->n_tokens_shared) {
++                        // stop at the end of the shared prefix so children start from it and a decision checkpoint can be saved
++                        if ((wait_shared || (do_checkpoint && is_decision_shared && batch.size() > n_tokens_prev)) && slot.prompt.n_tokens() == slot.task->n_tokens_shared) {
+                             break;
+                         }
+ 
+@@ -4471,12 +4473,26 @@ private:
+                             }
+                         }
+ 
++                        // periodic checkpoints inside the shared state prefix of decision tasks so a
++                        // mutable tail (e.g. updated map after an append-only transcript) still reuses earlier state
++                        if (do_checkpoint && is_decision_shared &&
++                            slot.prompt.n_tokens() < slot.task->n_tokens_shared &&
++                            batch.size() > n_tokens_prev) {
++                            const auto pos = slot.prompt.n_tokens();
++                            const auto & checkpoints = slot.prompt.checkpoints;
++                            if (checkpoints.empty()
++                                    ? (pos >= params_base.checkpoint_min_step)
++                                    : (pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step)) {
++                                break;
++                            }
++                        }
++
+                         // process the last few tokens of the prompt separately in order to allow for a checkpoint to be created.
+                         // create checkpoints that many tokens before the end of the prompt:
+                         //  - 4 + n_ubatch
+                         //  - 4
+                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
+-                        if (do_checkpoint) {
++                        if (do_checkpoint && !is_decision_shared) {
+                             static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
+ 
+                             bool should_break = false;
+@@ -4502,6 +4518,8 @@ private:
+ 
+                     const bool is_user_start = spans.is_user_start(n_tokens_start);
+                     const bool is_last_user_message = n_tokens_start == last_user_pos;
++                    const bool is_decision_boundary = is_decision_shared && n_tokens_start == slot.task->n_tokens_shared;
++                    const bool is_decision_prefix_cp = is_decision_shared && n_tokens_start > 0 && n_tokens_start <= slot.task->n_tokens_shared;
+ 
+                     // entire prompt has been processed
+                     if (slot.prompt.n_tokens() == slot.task->n_tokens()) {
+@@ -4524,11 +4542,16 @@ private:
+                     } else {
+                         // skip ordinary mid-prompt checkpoints, unless the batch starts a user
+                         // message or we are near the end of the prompt
+-                        if (!is_user_start && !near_prompt_end) {
++                        if (!is_user_start && !near_prompt_end && !is_decision_prefix_cp) {
+                             do_checkpoint = false;
+                         }
+                     }
+ 
++                    // for decision tasks, only checkpoint inside or at the end of the shared state prefix
++                    if (is_decision_shared && !is_decision_prefix_cp) {
++                        do_checkpoint = false;
++                    }
++
+                     const auto pos_min = llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), slot.id);
+                     const auto pos_max = llama_memory_seq_pos_max(llama_get_memory(ctx_tgt), slot.id);
+ 
+@@ -4544,7 +4567,7 @@ private:
+                     // no need to create checkpoints that are too close together, unless it's the last user message
+                     do_checkpoint = do_checkpoint && (
+                             slot.prompt.checkpoints.empty() ||
+-                            is_last_user_message || near_prompt_end ||
++                            is_last_user_message || near_prompt_end || is_decision_boundary ||
+                             n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
+                     SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
+ 
+diff --git a/tools/server/server-decision.cpp b/tools/server/server-decision.cpp
+index 32eeec3..450f346 100644
+--- a/tools/server/server-decision.cpp
++++ b/tools/server/server-decision.cpp
+@@ -1819,6 +1819,17 @@ json server_decision_context::format_answer(const server_decision_question & que
+ std::vector<server_task> server_decision_group_tasks(std::vector<server_task> && tasks, size_t n_slots) {
+     n_slots = std::max(n_slots, (size_t) 1);
+ 
++    // Compute the state prefix shared across all questions of this request even when n_slots == 1,
++    // so the server can save a context checkpoint at the end of the shared state prefix.
++    size_t n_shared_all = 0;
++    if (tasks.size() >= 2) {
++        n_shared_all = tasks[0].tokens.size() - 1;
++        for (size_t j = 1; j < tasks.size(); j++) {
++            n_shared_all = std::min(n_shared_all, tasks[0].tokens.get_common_prefix(tasks[j].tokens));
++            n_shared_all = std::min({n_shared_all, tasks[j].tokens.size() - 1, (size_t) tasks[0].decision.pos_first(), (size_t) tasks[j].decision.pos_first()});
++        }
++    }
++
+     std::vector<server_task> groups;
+     for (size_t i = 0; i < tasks.size(); i += n_slots) {
+         const size_t end = std::min(tasks.size(), i + n_slots);
+@@ -1833,6 +1844,9 @@ std::vector<server_task> server_decision_group_tasks(std::vector<server_task> &&
+ 
+         if (end - i < 2 || n_shared == 0) {
+             for (size_t j = i; j < end; j++) {
++                if (n_shared_all > 0 && j == 0) {
++                    tasks[j].n_tokens_shared = n_shared_all;
++                }
+                 groups.push_back(std::move(tasks[j]));
+             }
+             continue;

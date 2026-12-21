@@ -1,0 +1,26 @@
+# A long monologue (invented, no real meeting). One speaker says ten
+# sentences of 5 s with 1 s pauses: each pause starts a new turn (over
+# 0.6 s) but not a new passage (under 3 s), so passages split only when one
+# would run past 30 s.
+{"at": 0.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 0.5}]}}}
+{"at": 5.3, "speech": {"final": [{"text": "Point", "start": 0.0, "end": 2.4}, {"text": "one.", "start": 2.5, "end": 5.0}]}}
+{"at": 5.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 5.0}]}}}
+{"at": 11.3, "speech": {"final": [{"text": "Point", "start": 6.0, "end": 8.4}, {"text": "two.", "start": 8.5, "end": 11.0}]}}
+{"at": 11.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 11.0}]}}}
+{"at": 17.3, "speech": {"final": [{"text": "Point", "start": 12.0, "end": 14.4}, {"text": "three.", "start": 14.5, "end": 17.0}]}}
+{"at": 17.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 17.0}]}}}
+{"at": 23.3, "speech": {"final": [{"text": "Point", "start": 18.0, "end": 20.4}, {"text": "four.", "start": 20.5, "end": 23.0}]}}
+{"at": 23.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 23.0}]}}}
+{"at": 29.3, "speech": {"final": [{"text": "Point", "start": 24.0, "end": 26.4}, {"text": "five.", "start": 26.5, "end": 29.0}]}}
+{"at": 29.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 29.0}]}}}
+{"at": 35.3, "speech": {"final": [{"text": "Point", "start": 30.0, "end": 32.4}, {"text": "six.", "start": 32.5, "end": 35.0}]}}
+{"at": 35.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 35.0}]}}}
+{"at": 41.3, "speech": {"final": [{"text": "Point", "start": 36.0, "end": 38.4}, {"text": "seven.", "start": 38.5, "end": 41.0}]}}
+{"at": 41.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 41.0}]}}}
+{"at": 47.3, "speech": {"final": [{"text": "Point", "start": 42.0, "end": 44.4}, {"text": "eight.", "start": 44.5, "end": 47.0}]}}
+{"at": 47.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 47.0}]}}}
+{"at": 53.3, "speech": {"final": [{"text": "Point", "start": 48.0, "end": 50.4}, {"text": "nine.", "start": 50.5, "end": 53.0}]}}
+{"at": 53.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 53.0}]}}}
+{"at": 59.3, "speech": {"final": [{"text": "Point", "start": 54.0, "end": 56.4}, {"text": "ten.", "start": 56.5, "end": 59.0}]}}
+{"at": 59.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 59.0}]}}}
+{"at": 60.0, "speaker": {"segments": {"closed": [{"speaker": 0, "start": 0.0, "end": 59.0}]}}}

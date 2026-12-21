@@ -1,0 +1,6 @@
+# The toolchain Rune pins at the rev in Cargo.toml (rune's own rust-toolchain.toml).
+# Change both together.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

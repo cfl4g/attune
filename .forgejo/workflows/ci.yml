@@ -1,0 +1,134 @@
+name: CI
+
+# Both jobs run scripts/check, the same entry point as a local check, so CI
+# and a laptop never disagree. macOS runs everything on the host-mode Mac
+# runner; Linux builds and tests every crate with the macOS-only modules
+# compiled out, so nothing Mac-specific leaks into the core. Actions are
+# pinned by commit SHA.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  NEXTEST_PROFILE: ci
+  # Goldens fail rather than skip without a GPU adapter.
+  ATTUNE_REQUIRE_GPU: "1"
+  # The speech model's tests run the real model (Metal on macOS, the CPU on
+  # Linux) and fail rather than skip without it.
+  ATTUNE_REQUIRE_MODEL: "1"
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Host-mode runner: provide rustup, cmake, cargo-nextest and cargo-deny
+      # from Nix without modifying the user's home directory or cargo cache.
+      - name: Toolchain and build tools (Nix)
+        run: |
+          nix shell nixpkgs#rustup nixpkgs#cmake nixpkgs#cargo-nextest nixpkgs#cargo-deny -c bash -c '
+            printf "%s\n" \
+              "$(dirname "$(command -v rustup)")" \
+              "$(dirname "$(command -v cmake)")" \
+              "$(dirname "$(command -v cargo-nextest)")" \
+              "$(dirname "$(command -v cargo-deny)")"
+          ' >> "$GITHUB_PATH"
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Speech models
+        run: |
+          models_dir="$HOME/Library/Caches/attune-ci/models"
+          mkdir -p "$models_dir"
+          echo "ATTUNE_MODELS_DIR=$models_dir" >> "$GITHUB_ENV"
+          ATTUNE_MODELS_DIR="$models_dir" cargo run --locked -p attune-asr --example fetch-model
+      - run: scripts/check
+      - name: Upload renders that missed their goldens
+        if: failure()
+        uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+        with:
+          name: golden-actual-macos
+          path: crates/attune-app/tests/golden/*.actual.png
+          if-no-files-found: ignore
+      - uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+        if: always()
+        with:
+          name: junit-macos
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  linux:
+    runs-on: debian-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Rune's README ("Linux"): xkbcommon and wayland to build; Mesa's
+      # software Vulkan (lavapipe) renders the goldens without a GPU. cpal
+      # (attune-audio's microphone) builds against ALSA. OpenSSL for the
+      # speech model download's TLS (native-tls, as Hex). cmake builds
+      # transcribe.cpp.
+      - name: Native libraries and build tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl pkg-config zstd \
+            libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers \
+            libasound2-dev libssl-dev
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install
+      - uses: https://github.com/Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          # v1: transcribe.cpp builds portable (.cargo/config.toml). Caches
+          # from before were tuned to the CPU that built them and must
+          # never be restored on another runner.
+          prefix-key: v1-portable-ggml
+      - uses: https://github.com/taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/attune-models
+          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
+      - name: Speech models
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+        run: cargo run --locked -p attune-asr --example fetch-model
+      - run: scripts/check
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+      - name: Upload renders that missed their goldens
+        if: failure()
+        uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+        with:
+          name: golden-actual-linux
+          path: crates/attune-app/tests/golden/*.actual.png
+          if-no-files-found: ignore
+      - uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+        if: always()
+        with:
+          name: junit-linux
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore

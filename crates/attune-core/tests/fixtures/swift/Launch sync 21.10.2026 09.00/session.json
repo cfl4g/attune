@@ -1,0 +1,97 @@
+{
+  "claims" : [
+
+  ],
+  "corrections" : [
+    {
+      "participantID" : "2B1D4C7E-0A9F-4E63-9D1B-6C5A8F3E2D10",
+      "text" : "Can we move the launch to Thursday?",
+      "turnID" : "B3E1A6F2-5C4D-4B8A-9E7F-1D2C3B4A5E60"
+    }
+  ],
+  "createdAt" : "2026-10-21T09:00:00Z",
+  "id" : "6F9619FF-8B86-4011-B42D-00C04FC964FF",
+  "language" : "en",
+  "lifecycle" : "ready",
+  "metadata" : {
+    "location" : "",
+    "notes" : "",
+    "participants" : {
+
+    },
+    "title" : "Launch sync"
+  },
+  "notes" : [
+
+  ],
+  "outcomes" : [
+
+  ],
+  "participants" : [
+    {
+      "displayName" : "Ada",
+      "id" : "1A0C3B6D-9F8E-4D52-8C0A-5B4F7E2D1C09",
+      "mergedReferences" : [
+
+      ],
+      "reference" : 1,
+      "sourceLabels" : [
+        "Speaker 1"
+      ]
+    },
+    {
+      "displayName" : "Grace",
+      "id" : "2B1D4C7E-0A9F-4E63-9D1B-6C5A8F3E2D10",
+      "mergedReferences" : [
+
+      ],
+      "reference" : 2,
+      "sourceLabels" : [
+        "Speaker 2"
+      ]
+    }
+  ],
+  "rawTurns" : [
+    {
+      "confidence" : 0.9,
+      "end" : 15.5,
+      "id" : "C4F2B7A3-6D5E-4C9B-8F0A-2E3D4C5B6F71",
+      "speaker" : "Speaker 3",
+      "start" : 12,
+      "text" : "Thursday works for the café team."
+    },
+    {
+      "confidence" : 0.9,
+      "end" : 4.2,
+      "id" : "A2D0F5E1-4B3C-4A79-8D6E-0C1B2A3F4D59",
+      "speaker" : "Speaker 1",
+      "start" : 0.5,
+      "text" : "Good morning, everyone."
+    },
+    {
+      "confidence" : 0.8,
+      "end" : 9,
+      "id" : "B3E1A6F2-5C4D-4B8A-9E7F-1D2C3B4A5E60",
+      "speaker" : "Speaker 1",
+      "start" : 5,
+      "text" : "Can we move the lunch to Thursday?"
+    },
+    {
+      "confidence" : 0.95,
+      "end" : 21,
+      "speaker" : "Speaker 2",
+      "start" : 20,
+      "text" : "Agreed."
+    }
+  ],
+  "recordingFilename" : "recording.caf",
+  "revision" : 7,
+  "schemaVersion" : 3,
+  "summaries" : [
+
+  ],
+  "updatedAt" : "2026-10-21T09:30:00Z",
+  "watchResults" : [
+
+  ]
+}

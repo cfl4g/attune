@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- The hardened
+         runtime only loads libraries signed with the same Team ID as the executable, and
+         an ad-hoc signature has none, so llama-server could not load its own libraries.
+         This exemption applies to llama-server alone, never to the app. -->
+    <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>

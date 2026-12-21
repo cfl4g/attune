@@ -1,0 +1,27 @@
+[package]
+name = "attune-quality"
+description = "The quality check: plays synthetic and public-dataset meetings through the real capture, speech engine and ledger, and scores the transcript and its speaker labels."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "attune-quality"
+path = "src/main.rs"
+
+[dependencies]
+attune-asr.workspace = true
+attune-audio.workspace = true
+attune-core.workspace = true
+attune-diar.workspace = true
+hound.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

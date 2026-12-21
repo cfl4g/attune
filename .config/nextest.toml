@@ -1,0 +1,86 @@
+# Copied from Hex's .config/nextest.toml (anomalyco/hex@e8cbeb9), adapted.
+# Each test runs in its own process. A test still running after
+# `period * terminate-after` is killed and reported by name as TIMEOUT.
+[profile.default]
+slow-timeout = { period = "15s", terminate-after = 2 }
+status-level = "slow"
+final-status-level = "fail"
+failure-output = "final"
+fail-fast = false
+
+[profile.default.junit]
+path = "junit.xml"
+
+[test-groups]
+gpu = { max-threads = 2 }
+# One real model at a time: a speech model loads about 700 MB and the
+# language model about 5 GB, each runs on the GPU, and several at once
+# starve the real-time capture tests.
+model = { max-threads = 1 }
+
+# Rune scenes and goldens render on the GPU (software Vulkan on Linux CI).
+# The frame probe scrolls a 2,000-passage transcript.
+[[profile.default.overrides]]
+filter = "test(/scene|golden|screen|probe|replay|input/)"
+test-group = "gpu"
+slow-timeout = { period = "30s", terminate-after = 2 }
+
+# The real speech models (the live models, and Parakeet v3 and Whisper for
+# the final pass, also through `attune transcribe`): loading and
+# prewarming one, then running a clip, on the CPU (Linux) takes longer than a
+# unit test.
+[[profile.default.overrides]]
+filter = "binary_id(attune-asr::model) | binary_id(attune-asr::danish) | (binary_id(attune-cli::cli) & test(cli_transcribe_runs))"
+test-group = "model"
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# The real speaker model (Sortformer): load, prewarm, then a 17 s clip live
+# and offline; on the CPU (Linux) its low-latency check runs about real time.
+[[profile.default.overrides]]
+filter = "binary_id(attune-diar::sortformer)"
+test-group = "model"
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# The real language model, when it is installed (skipped otherwise): loading
+# Gemma 4 E4B and four requests.
+[[profile.default.overrides]]
+filter = "binary_id(attune-agents::real_model)"
+test-group = "model"
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# The live app end to end and the quality check's tests: the real speech
+# model loads, then a 17 s fixture plays (the quality gate feeds it as fast
+# as the model takes it; the live test and the real-time smoke test play it
+# at real-time pace). One at a time, with the other real models.
+[[profile.default.overrides]]
+filter = "binary_id(attune-app::live) | binary_id(attune-quality::gate) | binary_id(attune-quality::realtime)"
+test-group = "model"
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# CI runners are slower and render on software Vulkan.
+[profile.ci]
+slow-timeout = { period = "60s", terminate-after = 2 }
+failure-output = "immediate-final"
+
+[[profile.ci.overrides]]
+filter = "test(/scene|golden|screen|probe|replay|input/)"
+test-group = "gpu"
+slow-timeout = { period = "120s", terminate-after = 2 }
+
+[[profile.ci.overrides]]
+filter = "binary_id(attune-app::live) | binary_id(attune-quality::gate) | binary_id(attune-quality::realtime)"
+test-group = "model"
+slow-timeout = { period = "120s", terminate-after = 4 }
+
+[profile.ci.junit]
+path = "junit.xml"
+
+[[profile.ci.overrides]]
+filter = "binary_id(attune-asr::model) | binary_id(attune-asr::danish) | (binary_id(attune-cli::cli) & test(cli_transcribe_runs))"
+test-group = "model"
+slow-timeout = { period = "120s", terminate-after = 4 }
+
+[[profile.ci.overrides]]
+filter = "binary_id(attune-diar::sortformer)"
+test-group = "model"
+slow-timeout = { period = "120s", terminate-after = 4 }

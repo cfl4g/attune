@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# The timeline press probe (issue #42): how soon a press on a topic's piece
+# of the timeline moves the transcript, and how smoothly it rolls there, in
+# a window on a real display (macOS).
+#
+#   scripts/jump-probe
+#
+# Two runs, each a window of its own that logs every frame
+# (target/jump-probe/):
+# - saved: the saved probe's meeting of 2,000 passages, opened at its end
+#   (`attune-app --saved-probe OUT SECONDS`), nothing else moving;
+# - live: the meeting probe (the real capture and speech engine playing the
+#   synthetic meeting behind 2,000 passages, `--meeting-probe OUT SECONDS`).
+# In each, scripts/post-input.swift presses the "Vendor contract" lane's
+# piece, far up the meeting, and holds still. Per press it reports, from the
+# frame log: the input to the refresh of the first frame that moved the
+# transcript, whether a frame was drawn between them (a wait), the first
+# frame's move, how many frames it rolled for, the refreshes missed while it
+# rolled, and the load average. Don't use the mouse while it runs.
+# Synthetic audio only.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+out="target/jump-probe"
+mkdir -p "$out"
+[[ "$(uname)" == "Darwin" ]] || { echo "jump-probe: macOS only" >&2; exit 2; }
+
+meeting="target/meeting-probe/meeting"
+if [[ ! -f "$meeting/meeting.wav" ]]; then
+    python3 -I scripts/synthetic-meeting.py --minutes 2 --seed 7 --out "$meeting" >&2
+fi
+cargo build --locked --profile perf -p attune-app >&2
+swiftc -O scripts/post-input.swift -o "$out/post-input" >&2
+
+# The "Vendor contract" lane's piece in the window's 1080 x 700 content.
+press=(click 662 555)
+
+report() {
+    python3 -I - "$1" <<'EOF'
+import json, statistics, sys
+lines = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+frames = lines[1:]
+targets = [f["target_ms"] for f in frames if "target_ms" in f]
+period = statistics.median(b - a for a, b in zip(targets, targets[1:])) if len(targets) > 2 else 1000 / 120
+# Each new input, then the first frame whose transcript left where it was
+# by more than 500 points toward the start: the press's jump. Of a press's
+# inputs (down, up), the last before the jump counts.
+inputs = []
+for i, f in enumerate(frames):
+    inp = f.get("input_ms")
+    if inp is not None and (not inputs or inputs[-1][1] != inp):
+        inputs.append((i, inp))
+done = -1
+for n, (i, inp) in enumerate(inputs):
+    if i <= done:
+        continue
+    before = next((g["offset"] for g in reversed(frames[:i]) if g.get("offset") is not None), frames[i].get("offset"))
+    moved = next((j for j in range(i, len(frames)) if frames[j].get("offset") is not None
+                  and before - frames[j]["offset"] > 500), None)
+    if moved is None:
+        continue
+    later = inputs[n + 1] if n + 1 < len(inputs) else None
+    first = frames[moved]
+    if later and later[0] <= moved and later[1] < first.get("started_ms", first["t"]):
+        continue
+    end = moved
+    while end + 1 < len(frames) and abs(frames[end + 1].get("offset", 0) - frames[end].get("offset", 0)) > 0.01:
+        end += 1
+    done = end
+    glide = frames[moved:end + 1]
+    gaps = [b.get("target_ms", b["t"]) - a.get("target_ms", a["t"]) for a, b in zip(glide, glide[1:])]
+    missed = sum(round(g / period) - 1 for g in gaps if g > 1.5 * period)
+    waited = sum(1 for g in frames[:moved] if g.get("started_ms", g["t"]) > inp)
+    print(f"  press: input to the first moving frame's refresh {first.get('target_ms', first['t']) - inp:.1f} ms, "
+          f"frames drawn before it {waited}; first frame moved {before - first['offset']:.0f} pt; "
+          f"rolled {len(glide)} frames ({len(glide) * period:.0f} ms), missed refreshes {missed}, "
+          f"worst gap {max(gaps, default=0):.1f} ms at {1000 / period:.0f} Hz")
+if done < 0:
+    print("  press: the transcript never moved")
+EOF
+}
+
+echo "saved meeting (load $(sysctl -n vm.loadavg))"
+target/perf/attune-app --saved-probe "$out/saved.jsonl" 10 2> "$out/saved.err" &
+app=$!
+sleep 3
+"$out/post-input" "$app" 700 wait 2 "${press[@]}" wait 3 > "$out/saved-input.txt"
+wait "$app"
+report "$out/saved.jsonl"
+
+echo "live meeting (load $(sysctl -n vm.loadavg))"
+ATTUNE_AUDIO_FIXTURE="$PWD/$meeting/meeting.wav" target/perf/attune-app \
+    --meeting-probe "$out/live.jsonl" 25 2> "$out/live.err" &
+app=$!
+# The model loads and warms, then the history and first words arrive.
+sleep 8
+"$out/post-input" "$app" 700 wait 8 "${press[@]}" wait 6 > "$out/live-input.txt"
+wait "$app"
+report "$out/live.jsonl"
+echo "load after $(sysctl -n vm.loadavg)"

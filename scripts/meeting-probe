@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# The meeting-pace probe: smoothness and responsiveness with the real
+# engines running, at the pace a meeting goes (macOS, on a real display).
+#
+#   scripts/meeting-probe            one run
+#   scripts/meeting-probe 5          five runs, one after another
+#   TRACE=1 scripts/meeting-probe    also Rune's native trace (present times);
+#                                    writing it costs the main thread
+#                                    while many rows move, so runs without
+#                                    it are the ones to report
+#
+# Each run opens the app on the synthetic meeting (scripts/synthetic-meeting.py,
+# 2 minutes, through ATTUNE_AUDIO_FIXTURE at real-time pace) with the real
+# capture, speech engine and ledger, behind 2,000 passages of invented
+# history (`attune-app --meeting-probe`). Then scripts/post-input.swift acts
+# as the person: it brings the window forward and, three times, flings the
+# transcript up about 16 screens in two strokes, scrolls back a little,
+# clicks Jump to latest and watches the latest words come in. It posts only
+# while the app's window is the one under the pointer, and puts the pointer
+# back after each click. Don't use the mouse while it runs.
+#
+# Per run it reports, from the app's frame log (and Rune's trace with TRACE=1):
+# - missed refreshes while scrolling, gliding back, and following the
+#   latest words (rows appearing, drafts settling, the meter), from the
+#   display link's targets: the window draws every refresh while it records
+#   (the meter and the recording dot), so a gap is a missed deadline;
+# - with TRACE=1, the presented-frame report (Metal's present times);
+# - input to first movement (the app's `probe::InputLatency`): whether each
+#   scroll or click moved the transcript in the first frame begun after it,
+#   and how long until that frame's refresh;
+# - speech onset to words on screen, per sentence (manifest.tsv), while the
+#   transcript followed: from when the sentence was played to the refresh of
+#   the first frame showing a word of it;
+# - the load average before and after, which bounds what the run can show.
+# Files go to target/meeting-probe/. Synthetic audio only.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+runs="${1:-1}"
+out="target/meeting-probe"
+mkdir -p "$out"
+[[ "$(uname)" == "Darwin" ]] || { echo "meeting-probe: macOS only" >&2; exit 2; }
+
+if [[ ! -f "$out/meeting/meeting.wav" ]]; then
+    python3 -I scripts/synthetic-meeting.py --minutes 2 --seed 7 --out "$out/meeting" >&2
+fi
+cargo build --locked --profile perf -p attune-app >&2
+swiftc -O scripts/post-input.swift -o "$out/post-input" >&2
+
+# The person, about 40 s from the first live words. Points are in the
+# window's 900 x 640 content: the transcript's middle, and Jump to latest
+# 16 points above the transcript's bottom edge.
+round=(scroll 450 320 80 50 wait 1.0 scroll 450 320 80 50 wait 1.0
+       scroll 450 320 -40 12 wait 1.0 click 450 577 wait 6)
+person=(wait 6 "${round[@]}" "${round[@]}" "${round[@]}")
+
+: > "$out/runs.jsonl"
+for run in $(seq "$runs"); do
+    echo "run $run of $runs" >&2
+    load_before="$(sysctl -n vm.loadavg)"
+    trace=()
+    [[ -n "${TRACE:-}" ]] && trace=(--native --trace "$out/trace-$run.jsonl")
+    ATTUNE_AUDIO_FIXTURE="$PWD/$out/meeting/meeting.wav" target/perf/attune-app \
+        ${trace[@]+"${trace[@]}"} --meeting-probe "$out/frames-$run.jsonl" 45 2> "$out/app-$run.err" &
+    app=$!
+    # The model loads and warms, then the history and first words arrive.
+    sleep 8
+    "$out/post-input" "$app" 640 "${person[@]}" > "$out/input-$run.txt"
+    wait "$app"
+    load_after="$(sysctl -n vm.loadavg)"
+    presented=""
+    [[ -n "${TRACE:-}" ]] && presented="$(target/perf/frame-report "$out/trace-$run.jsonl" 2>&1 | tail -1)"
+    # The app's own input latency (probe::InputLatency).
+    input="$(grep -o 'frame probe: [0-9]* movements started by input.*' "$out/app-$run.err" || true)"
+    python3 -I - "$out/frames-$run.jsonl" "$out/meeting/manifest.tsv" \
+        "$load_before" "$load_after" "$presented" "$input" >> "$out/runs.jsonl" <<'EOF'
+import csv, json, re, statistics, sys
+frames_path, manifest_path, load_before, load_after, presented, input_line = sys.argv[1:]
+lines = [json.loads(line) for line in open(frames_path) if line.strip()]
+frames = lines[1:]
+# The display's rate from the frames themselves: the reported one can be a
+# slower display's (as `Report::from_frames` infers it).
+targets = [f["target_ms"] for f in frames if "target_ms" in f]
+period = statistics.median(b - a for a, b in zip(targets, targets[1:]))
+hz = round(1000.0 / period)
+period = 1000.0 / hz
+# Phases by input: scrolling within 0.5 s of a wheel or click input and while
+# the offset moves after one; following otherwise.
+def phase(i):
+    f = frames[i]
+    inp = f.get("input_ms")
+    if inp is not None and f["t"] - inp < 500:
+        return "input"
+    moving = i > 0 and abs(f.get("offset", 0) - frames[i - 1].get("offset", 0)) > 0.5
+    return "gliding" if moving and inp is not None and f["t"] - inp < 3000 else "following"
+misses = {"input": [0, 0], "gliding": [0, 0], "following": [0, 0]}
+worst = {k: 0.0 for k in misses}
+for i in range(1, len(frames)):
+    a, b = frames[i - 1].get("target_ms"), frames[i].get("target_ms")
+    if a is None or b is None or not frames[i].get("recording"):
+        continue
+    gap = b - a
+    p = phase(i)
+    misses[p][1] += 1
+    worst[p] = max(worst[p], gap)
+    if gap > 1.5 * period:
+        misses[p][0] += round(gap / period) - 1
+# Input to first movement, as the app measured it.
+found = re.search(r"(\d+) movements started by input, (\d+) on the next frame;.* p50 ([0-9.]+) ms, worst ([0-9.]+) ms", input_line)
+moves, next_frame, input_p50, input_max = (
+    (int(found[1]), int(found[2]), float(found[3]), float(found[4])) if found else (0, 0, None, None)
+)
+# Speech onset to words on screen.
+zero = next((f.get("started_ms", f["t"]) for f in frames if f.get("recording")), None)
+words = []
+for row in csv.DictReader(open(manifest_path), delimiter="\t"):
+    onset = float(row["start"])
+    shown = next((f for f in frames if f.get("words_s") is not None and f["words_s"] > onset + 0.02), None)
+    if zero is None or shown is None:
+        continue
+    # Count it only if the transcript followed from the onset to then.
+    played = zero + onset * 1000
+    window = [f for f in frames if played <= f["t"] <= shown["t"]]
+    if window and all(f.get("words_s") is not None for f in window):
+        words.append(shown.get("target_ms", shown["t"]) - played)
+print(json.dumps({
+    "hz": hz, "frames": len(frames), "load_before": load_before, "load_after": load_after,
+    "missed": {k: v[0] for k, v in misses.items()}, "intervals": {k: v[1] for k, v in misses.items()},
+    "worst_ms": {k: round(v, 2) for k, v in worst.items()},
+    "input_moves": int(moves), "input_next_frame": int(next_frame),
+    "input_ms_p50": input_p50, "input_ms_max": input_max,
+    "words_sentences": len(words),
+    "words_ms_p50": round(statistics.median(words)) if words else None,
+    "words_ms_min": round(min(words)) if words else None,
+    "words_ms_max": round(max(words)) if words else None,
+    "presented": presented,
+}))
+EOF
+    tail -1 "$out/runs.jsonl" >&2
+done
+
+python3 -I - "$out/runs.jsonl" <<'EOF'
+import json, statistics, sys
+runs = [json.loads(line) for line in open(sys.argv[1])]
+def spread(values):
+    values = [v for v in values if v is not None]
+    return f"median {statistics.median(values)} range {min(values)} to {max(values)}" if values else "none"
+print(f"{len(runs)} runs at {runs[0]['hz']:.0f} Hz")
+for key in ["input", "gliding", "following"]:
+    print(f"  missed refreshes {key:9} {spread([r['missed'][key] for r in runs])} "
+          f"(of {spread([r['intervals'][key] for r in runs])} intervals; worst gap {spread([r['worst_ms'][key] for r in runs])} ms)")
+print(f"  input moved on next frame: {sum(r['input_next_frame'] for r in runs)} of {sum(r['input_moves'] for r in runs)}; "
+      f"input to refresh p50 {spread([r['input_ms_p50'] for r in runs])} ms, max {spread([r['input_ms_max'] for r in runs])} ms")
+print(f"  speech onset to words on screen: p50 {spread([r['words_ms_p50'] for r in runs])} ms, "
+      f"min {spread([r['words_ms_min'] for r in runs])}, max {spread([r['words_ms_max'] for r in runs])} "
+      f"({spread([r['words_sentences'] for r in runs])} sentences)")
+for r in runs:
+    print(f"  load {r['load_before']} -> {r['load_after']}" + (f"; presented: {r['presented']}" if r["presented"] else ""))
+EOF

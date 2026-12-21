@@ -1,0 +1,14 @@
+# Copied from Hex's clippy.toml (anomalyco/hex@e8cbeb9), adapted:
+# tests may unwrap, expect, panic and dbg; production code may not (see the
+# workspace lints in Cargo.toml).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+disallowed-methods = [
+  { path = "std::env::var", reason = "read the environment in attune_core::config at startup" },
+  { path = "std::env::var_os", reason = "read the environment in attune_core::config at startup" },
+  { path = "std::env::vars", reason = "read the environment in attune_core::config at startup" },
+  { path = "std::time::SystemTime::now", reason = "use an injected attune_core::clock::Clock, so timing logic is testable" },
+  { path = "std::time::Instant::now", reason = "use an injected attune_core::clock::Clock, so timing logic is testable" },
+]

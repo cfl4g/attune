@@ -1,0 +1,11 @@
+# Overlapping speech (invented, no real meeting). Speaker 0 is finishing as
+# speaker 1 starts: their segments overlap from 2.5 s to 3.0 s. Each word goes
+# to the speaker whose segment covers more of it; a draft word both cover waits
+# for its final word. The open segments label speaker 1's words while they
+# speak; the closed segments arrive later, the later one first.
+{"at": 2.0, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 2.0}]}}}
+{"at": 2.4, "speech": {"final": [{"text": "We", "start": 0.2, "end": 0.5}, {"text": "ship", "start": 0.6, "end": 1.0}, {"text": "on", "start": 1.1, "end": 1.3}, {"text": "Friday", "start": 1.4, "end": 2.3}]}}
+{"at": 3.4, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 3.0}, {"speaker": 1, "start": 2.5, "end": 3.4}]}}}
+{"at": 3.5, "speech": {"partial": [{"text": "right", "start": 2.4, "end": 2.9}, {"text": "so", "start": 2.7, "end": 3.3}]}}
+{"at": 4.6, "speech": {"final": [{"text": "right", "start": 2.4, "end": 2.9}, {"text": "so", "start": 2.7, "end": 3.3}, {"text": "does", "start": 3.4, "end": 3.7}, {"text": "Monday?", "start": 3.8, "end": 4.4}]}}
+{"at": 6.2, "speaker": {"segments": {"closed": [{"speaker": 1, "start": 2.5, "end": 6.0}, {"speaker": 0, "start": 0.0, "end": 3.0}]}}}

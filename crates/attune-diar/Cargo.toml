@@ -1,0 +1,21 @@
+[package]
+name = "attune-diar"
+description = "The speaker worker: the speaker engine thread, swappable backends and label policies. Implements attune_core::engine::Diarizer and the final pass's FinalDiarizer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+attune-asr.workspace = true
+attune-core.workspace = true
+transcribe-cpp.workspace = true
+
+[dev-dependencies]
+hound.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

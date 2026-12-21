@@ -1,0 +1,1168 @@
+//! The meeting library: every saved meeting in the meetings folder (and the
+//! Swift Attune's, read only), a catalog of them, and a search over their
+//! titles, speakers, notes, current summaries and transcripts.
+//!
+//! - [`Catalog`] reads the folders. After Hex's meeting `Library`
+//!   (`src/meeting/query.rs`, anomalyco/hex@e8cbeb9): a folder is read again
+//!   only when the sizes and times of the files it is read from, or whether
+//!   its lock is held, have changed; unreadable folders are listed as
+//!   skipped, never repaired.
+//! - The search: every query word must appear in one field, ignoring case
+//!   and accents
+//!   (Hex's `fold`); up to five hits per meeting, newest meeting first.
+//! - Projects ([`crate::projects`]): Attune's own, which the person
+//!   makes, renames, edits and deletes here ([`Library::create_project`],
+//!   [`Library::save_project`], [`Library::delete_project`]), and the Swift
+//!   Attune's, read beside its sessions and never written; each meeting
+//!   says which it belongs to, and an Attune meeting is filed in one
+//!   here ([`Library::file`]). The next meeting in a project shows the
+//!   action items the one before left open
+//!   ([`LibrarySnapshot::carried_over`]).
+//! - [`Library`] is the `attune-library` thread. It rescans when asked and
+//!   at an interval, and publishes [`LibrarySnapshot`]s the way the session
+//!   publishes its state ([`crate::publish`]). Each snapshot holds every
+//!   meeting as read ([`LibrarySnapshot::open`]), so the window shows one
+//!   without reading the disk. The person's speaker edits are saved on this
+//!   thread too ([`Library::edit`]), and so are their outcome edits
+//!   ([`Library::edit_outcome`]), their summary edits and restores
+//!   ([`Library::edit_summary`]), and their notes, added, rewritten and
+//!   deleted ([`Library::add_note`], [`Library::edit_note`]); the edited
+//!   meeting is published as saved. A meeting moved to the Trash
+//!   ([`Library::trash`]) leaves the next publication. This core has no
+//!   platform code to watch the folders with, so it
+//!   compares file stamps on a timer, and the app asks for a rescan
+//!   whenever it saves.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+use crate::clock::Clock;
+use crate::correction::TranscriptEdit;
+use crate::date::Timestamp;
+use crate::meeting::{Origin, SavedMeeting, Status};
+use crate::notes::{Note, NoteEdit};
+use crate::outcomes::{
+    MeetingOutcomes, Outcome, OutcomeEdit, OutcomeKind, Progress, SectionBody, SummaryEdit,
+};
+use crate::projects;
+pub use crate::projects::Project;
+use crate::publish::{Publisher, Snapshot};
+use crate::speakers::with_names;
+use crate::store::{self, MeetingDetails, MeetingStore, SpeakerEdit};
+use crate::swift;
+use crate::time::StreamTime;
+use crate::transcript::{MeetingId, Passage, PassageId};
+
+/// Hits listed per meeting.
+pub const HITS_PER_MEETING: usize = 5;
+
+/// One meeting as a list shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeetingSummary {
+    pub id: MeetingId,
+    pub origin: Origin,
+    pub folder: PathBuf,
+    pub title: String,
+    pub created_at: Timestamp,
+    pub duration: StreamTime,
+    pub status: Status,
+    /// The voices' names, in the order they first speak.
+    pub speakers: Vec<String>,
+    pub passages: usize,
+    /// The [`Project`] it is filed in (a Swift meeting's `projectID`).
+    pub project: Option<uuid::Uuid>,
+    pub pinned: bool,
+    pub archived: bool,
+}
+
+/// Every project the library knows, by name: Attune's own (in
+/// `meetings`' projects folder) and the Swift Attune's (`Projects` beside
+/// its sessions folder `swift`). A project in both is Attune's.
+fn read_projects(meetings: &Path, swift: Option<&Path>) -> Vec<Project> {
+    let mut found = projects::read(&meetings.join(projects::FOLDER), Origin::Attune);
+    let theirs = swift
+        .and_then(Path::parent)
+        .map(|parent| projects::read(&parent.join("Projects"), Origin::Swift))
+        .unwrap_or_default();
+    for project in theirs {
+        if !found.iter().any(|p| p.id == project.id) {
+            found.push(project);
+        }
+    }
+    projects::sort(&mut found);
+    found
+}
+
+impl MeetingSummary {
+    pub fn display_title(&self) -> &str {
+        if self.title.is_empty() {
+            "Untitled meeting"
+        } else {
+            &self.title
+        }
+    }
+}
+
+/// A folder that could not be read as a meeting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skipped {
+    pub folder: PathBuf,
+    pub reason: String,
+}
+
+/// Where a hit is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    Title,
+    Speakers,
+    Passage {
+        id: PassageId,
+        start: StreamTime,
+        speaker: String,
+    },
+    /// One of the person's notes: its time, and the passage there (none
+    /// for a note added after the meeting).
+    Note {
+        at: Option<StreamTime>,
+        passage: Option<PassageId>,
+    },
+    /// A section of the current summary, by its title.
+    Summary {
+        section: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub field: Field,
+    /// About 120 characters around the first query word.
+    pub snippet: String,
+}
+
+/// One meeting that matched, with where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchResult {
+    pub meeting: MeetingId,
+    pub hits: Vec<Hit>,
+}
+
+/// A meeting as it was read, its passages, and its searchable text folded
+/// once when it is read. The library keeps every meeting it lists, so
+/// opening one, searching it or exporting it reads nothing from disk.
+#[derive(Debug)]
+struct Entry {
+    meeting: Arc<SavedMeeting>,
+    passages: Arc<[Passage]>,
+    title: String,
+    speakers: (String, String),
+    /// Each passage's "speaker text", folded, by index in `passages`.
+    folded: Vec<String>,
+    /// Each note's words, folded, by index in the meeting's notes.
+    notes: Vec<String>,
+    /// Each section of the current summary the model wrote or the person
+    /// edited, once the outcomes are written: its title, its text with
+    /// voices named, and that text folded.
+    summary: Vec<(String, String, String)>,
+}
+
+impl Entry {
+    fn new(meeting: SavedMeeting) -> Self {
+        let speakers = speakers_of(&meeting).join(", ");
+        let passages: Arc<[Passage]> = meeting.passages().into();
+        let folded = passages
+            .iter()
+            .map(|passage| {
+                let speaker = meeting.speaker_name(passage.speaker);
+                fold(&format!("{speaker} {}", passage.text()))
+            })
+            .collect();
+        let summary = match (&meeting.progress, meeting.summary()) {
+            (Some(Progress::Written(_)), Some(current)) => current
+                .sections
+                .iter()
+                .filter_map(|section| match &section.body {
+                    SectionBody::Written(text) => {
+                        let named = with_names(text, |s| meeting.speaker_name(Some(s)));
+                        let folded = fold(&named);
+                        Some((section.title.clone(), named, folded))
+                    }
+                    SectionBody::Outcomes(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Entry {
+            summary,
+            title: fold(&meeting.title),
+            notes: meeting.notes.iter().map(|note| fold(&note.text)).collect(),
+            speakers: (speakers.clone(), fold(&speakers)),
+            meeting: Arc::new(meeting),
+            passages,
+            folded,
+        }
+    }
+}
+
+/// A meeting the library has read, to show: shared with the library, never
+/// edited, replaced by a new one when its folder changes.
+#[derive(Clone, Debug)]
+pub struct OpenMeeting {
+    pub meeting: Arc<SavedMeeting>,
+    /// `meeting.passages()`, grouped once when it was read.
+    pub passages: Arc<[Passage]>,
+}
+
+impl OpenMeeting {
+    /// Whether `other` is the same reading of the same meeting.
+    pub fn same(&self, other: &OpenMeeting) -> bool {
+        Arc::ptr_eq(&self.meeting, &other.meeting)
+    }
+}
+
+/// The action items the meeting before one in its project left open, to
+/// show on the next: they stay in that
+/// meeting, where marking one done saves it.
+#[derive(Clone, Debug)]
+pub struct CarriedOver {
+    /// The project's meeting before.
+    pub meeting: Arc<SavedMeeting>,
+    /// Its action items neither done nor removed, in its order.
+    pub items: Vec<Outcome>,
+}
+
+/// An edit the library could not save.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedEdit {
+    /// Which edit, counting from 1 the edits the library was asked for: a
+    /// second failure of the same edit is news, though it reads the same.
+    pub edit: u64,
+    /// The meeting edited; `None` for a project's edit.
+    pub meeting: Option<MeetingId>,
+    pub reason: String,
+}
+
+/// The failure of edit number `edit`, if it failed.
+fn failure(
+    edit: u64,
+    meeting: Option<MeetingId>,
+    saved: Result<(), store::StoreError>,
+) -> Option<FailedEdit> {
+    saved.err().map(|error| FailedEdit {
+        edit,
+        meeting,
+        reason: error.to_string(),
+    })
+}
+
+/// The library at a moment: immutable, shared, replaced whole on change.
+#[derive(Clone, Debug, Default)]
+pub struct LibrarySnapshot {
+    /// Increases by one each time a changed snapshot is published.
+    pub revision: u64,
+    /// The first scan has finished.
+    pub loaded: bool,
+    /// Newest first.
+    pub meetings: Arc<[MeetingSummary]>,
+    pub skipped: Arc<[Skipped]>,
+    /// Every project, Attune's and the Swift Attune's, by name.
+    pub projects: Arc<[Project]>,
+    /// The last edit (a speaker's, a project, a filing) that could not be
+    /// saved, until one is.
+    pub failed_edit: Option<FailedEdit>,
+    /// Each entry is shared with the catalog's cache and replaced only when
+    /// its folder changed, so comparing pointers compares content.
+    index: Arc<HashMap<MeetingId, Arc<Entry>>>,
+}
+
+impl Snapshot for LibrarySnapshot {
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+    fn set_revision(&mut self, revision: u64) {
+        self.revision = revision;
+    }
+    fn same_content(&self, other: &Self) -> bool {
+        self.loaded == other.loaded
+            && self.meetings == other.meetings
+            && self.skipped == other.skipped
+            && self.projects == other.projects
+            && self.failed_edit == other.failed_edit
+            && self.index.len() == other.index.len()
+            && self.index.iter().all(|(id, entry)| {
+                other
+                    .index
+                    .get(id)
+                    .is_some_and(|theirs| Arc::ptr_eq(entry, theirs))
+            })
+    }
+}
+
+impl LibrarySnapshot {
+    pub fn meeting(&self, id: MeetingId) -> Option<&MeetingSummary> {
+        self.meetings.iter().find(|m| m.id == id)
+    }
+
+    /// The meeting as the library read it, to show or export.
+    pub fn open(&self, id: MeetingId) -> Option<OpenMeeting> {
+        self.index.get(&id).map(|entry| OpenMeeting {
+            meeting: entry.meeting.clone(),
+            passages: entry.passages.clone(),
+        })
+    }
+
+    /// What meeting `id`'s project's earlier meetings came to, for the
+    /// local model ([`projects::brief`]); `None` when it is in no project,
+    /// or its project has nothing to say yet.
+    pub fn project_brief(&self, id: MeetingId) -> Option<String> {
+        let meeting = self.index.get(&id)?;
+        let project_id = meeting.meeting.project?;
+        let project = self.projects.iter().find(|p| p.id == project_id)?;
+        let members: Vec<&SavedMeeting> = self
+            .meetings
+            .iter()
+            .filter(|m| m.project == Some(project_id) && m.id != id)
+            .filter_map(|m| self.index.get(&m.id))
+            .map(|entry| entry.meeting.as_ref())
+            .collect();
+        projects::brief(project, &members, meeting.meeting.created_at)
+    }
+
+    /// The action items left open by the meeting that came before meeting
+    /// `id` in its project: the
+    /// latest one that started earlier, if it left any open. `None` when
+    /// `id` is in no project, is first in it, or the one before left
+    /// nothing open; an older meeting's are not looked for.
+    pub fn carried_over(&self, id: MeetingId) -> Option<CarriedOver> {
+        let meeting = self.meeting(id)?;
+        let project = meeting.project?;
+        self.projects.iter().find(|p| p.id == project)?;
+        let before = self
+            .meetings
+            .iter()
+            .filter(|m| m.project == Some(project) && m.id != id)
+            .filter(|m| m.created_at < meeting.created_at)
+            .max_by_key(|m| m.created_at)?;
+        let previous = self.index.get(&before.id)?.meeting.clone();
+        let items: Vec<Outcome> = match &previous.progress {
+            Some(Progress::Written(written)) => written
+                .shown()
+                .filter(|o| o.kind == OutcomeKind::ActionItem && !o.done)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        (!items.is_empty()).then_some(CarriedOver {
+            meeting: previous,
+            items,
+        })
+    }
+
+    /// A meeting by its full ID or a unique prefix of at least six
+    /// characters (Hex's `Library::meeting`).
+    pub fn find(&self, text: &str) -> Result<&MeetingSummary, String> {
+        let text = text.trim().to_lowercase();
+        if let Some(meeting) = self.meetings.iter().find(|m| m.id.0.to_string() == text) {
+            return Ok(meeting);
+        }
+        let matches: Vec<&MeetingSummary> = self
+            .meetings
+            .iter()
+            .filter(|m| text.len() >= 6 && m.id.0.to_string().starts_with(&text))
+            .collect();
+        match matches.as_slice() {
+            [meeting] => Ok(meeting),
+            [] => Err(format!(
+                "no meeting has the ID {text:?}; `attune list` shows them"
+            )),
+            many => Err(format!(
+                "{text:?} starts {} meetings' IDs; give more of it",
+                many.len()
+            )),
+        }
+    }
+
+    /// Meetings where every word of `query` appears in one field, newest
+    /// first, with up to [`HITS_PER_MEETING`] hits each.
+    pub fn search(&self, query: &str) -> Vec<SearchResult> {
+        let folded = fold(query);
+        let words: Vec<&str> = folded.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let matches = |text: &str| words.iter().all(|word| text.contains(word));
+        let mut results = Vec::new();
+        for meeting in self.meetings.iter() {
+            let Some(entry) = self.index.get(&meeting.id) else {
+                continue;
+            };
+            let hit = |field: Field, text: &str| Hit {
+                field,
+                snippet: snippet(text, words[0]),
+            };
+            let mut hits = Vec::new();
+            if matches(&entry.title) {
+                hits.push(hit(Field::Title, &entry.meeting.title));
+            }
+            if matches(&entry.speakers.1) {
+                hits.push(hit(Field::Speakers, &entry.speakers.0));
+            }
+            // The person's own words before what was said.
+            for (note, folded) in entry.meeting.notes.iter().zip(&entry.notes) {
+                if hits.len() == HITS_PER_MEETING {
+                    break;
+                }
+                if matches(folded) {
+                    let passage = note.at.and_then(|at| {
+                        entry
+                            .passages
+                            .iter()
+                            .find(|p| p.end > at)
+                            .or(entry.passages.last())
+                            .map(|p| p.id)
+                    });
+                    hits.push(hit(
+                        Field::Note {
+                            at: note.at,
+                            passage,
+                        },
+                        &note.text,
+                    ));
+                }
+            }
+            // What the meeting came to, before each word of it.
+            for (title, text, folded) in &entry.summary {
+                if hits.len() == HITS_PER_MEETING {
+                    break;
+                }
+                if matches(folded) {
+                    let field = Field::Summary {
+                        section: title.clone(),
+                    };
+                    hits.push(hit(field, text));
+                }
+            }
+            for (passage, folded) in entry.passages.iter().zip(&entry.folded) {
+                if hits.len() == HITS_PER_MEETING {
+                    break;
+                }
+                if matches(folded) {
+                    let field = Field::Passage {
+                        id: passage.id,
+                        start: passage.start,
+                        speaker: entry.meeting.speaker_name(passage.speaker),
+                    };
+                    hits.push(hit(field, &passage.text()));
+                }
+            }
+            if !hits.is_empty() {
+                results.push(SearchResult {
+                    meeting: meeting.id,
+                    hits,
+                });
+            }
+        }
+        results
+    }
+}
+
+/// Lowercase, accents removed (NFKD without combining marks): Hex's `fold`.
+pub fn fold(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for character in text.chars() {
+        for lower in character.to_lowercase() {
+            folded.extend(lower.nfkd().filter(|c| !is_combining_mark(*c)));
+        }
+    }
+    folded
+}
+
+/// About 120 characters of `text` around the first match of the folded
+/// `word`. When folding changed the
+/// text's length, positions don't line up, so it shows the start instead.
+fn snippet(text: &str, word: &str) -> String {
+    const RADIUS: usize = 60;
+    let chars: Vec<char> = text.chars().collect();
+    let folded: Vec<char> = fold(text).chars().collect();
+    let needle: Vec<char> = word.chars().collect();
+    let found = (folded.len() == chars.len())
+        .then(|| {
+            folded
+                .windows(needle.len().max(1))
+                .position(|window| window == needle.as_slice())
+        })
+        .flatten();
+    let Some(at) = found else {
+        return chars.iter().take(RADIUS * 2).collect();
+    };
+    let start = at.saturating_sub(RADIUS);
+    let end = (at + needle.len() + RADIUS).min(chars.len());
+    let slice: String = chars[start..end].iter().collect();
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.push_str(slice.trim());
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
+}
+
+fn speakers_of(meeting: &SavedMeeting) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for turn in &meeting.turns {
+        if seen.insert(turn.speaker) {
+            names.push(meeting.speaker_name(turn.speaker));
+        }
+    }
+    names
+}
+
+/// The folders the library reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Roots {
+    /// Attune meetings ([`store::MeetingStore::root`]).
+    pub meetings: PathBuf,
+    /// The Swift Attune's sessions folder, read only; `None` to skip it.
+    pub swift: Option<PathBuf>,
+}
+
+/// The sizes and times of what a folder is read from, and whether a writer
+/// holds it: a folder whose fingerprint is unchanged is not read again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Fingerprint {
+    files: Vec<Option<(u64, Option<SystemTime>)>>,
+    in_progress: bool,
+}
+
+fn stamp(path: &Path) -> Option<(u64, Option<SystemTime>)> {
+    fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.len(), metadata.modified().ok()))
+}
+
+const FOLDER_FILES: &[&str] = &[
+    store::DOCUMENT,
+    store::TOPICS,
+    store::OUTCOMES,
+    store::ALERTS,
+    store::NOTES,
+    store::BIOMETRICS,
+    store::SENTIMENT,
+    swift::DOCUMENT,
+];
+
+/// `overlay` is where Attune keeps a Swift meeting's outcomes, once the
+/// folder has been read as one.
+fn fingerprint(folder: &Path, overlay: Option<&Path>) -> Fingerprint {
+    let mut files: Vec<_> = FOLDER_FILES
+        .iter()
+        .map(|name| stamp(&folder.join(name)))
+        .collect();
+    files.extend(overlay.map(|o| stamp(&o.join(store::OUTCOMES))));
+    Fingerprint {
+        files,
+        in_progress: store::in_progress(folder) || swift::in_progress(folder),
+    }
+}
+
+/// What a folder was read as last time.
+type Cached = (Fingerprint, Result<(MeetingSummary, Arc<Entry>), String>);
+
+/// Reads the meetings folders into a [`LibrarySnapshot`], rereading only
+/// folders that changed since the last scan.
+pub struct Catalog {
+    roots: Roots,
+    cache: HashMap<PathBuf, Cached>,
+}
+
+impl Catalog {
+    pub fn new(roots: Roots) -> Self {
+        Catalog {
+            roots,
+            cache: HashMap::new(),
+        }
+    }
+
+    pub fn roots(&self) -> &Roots {
+        &self.roots
+    }
+
+    /// Every readable meeting, newest first, and what could not be read.
+    pub fn scan(&mut self) -> LibrarySnapshot {
+        let mut folders = Vec::new();
+        for root in std::iter::once(&self.roots.meetings).chain(&self.roots.swift) {
+            // A folder that does not exist yet holds no meetings.
+            let Ok(entries) = fs::read_dir(root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let folder = entry.path();
+                let hidden = entry.file_name().to_string_lossy().starts_with('.');
+                if !hidden && folder.is_dir() {
+                    folders.push(folder);
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut meetings = Vec::new();
+        let mut index = HashMap::new();
+        let mut skipped = Vec::new();
+        for folder in folders {
+            seen.insert(folder.clone());
+            let overlay = |read: &Result<(MeetingSummary, Arc<Entry>), String>| {
+                read.as_ref()
+                    .ok()
+                    .filter(|(summary, _)| summary.origin == Origin::Swift)
+                    .map(|(summary, _)| self.roots.meetings.join(summary.id.0.to_string()))
+            };
+            let cached = self.cache.get(&folder);
+            let mut print = fingerprint(
+                &folder,
+                cached.and_then(|(_, read)| overlay(read)).as_deref(),
+            );
+            let fresh = !matches!(cached, Some((cached, _)) if *cached == print);
+            if fresh {
+                let Some(read) = SavedMeeting::open(&folder) else {
+                    self.cache.remove(&folder);
+                    continue;
+                };
+                let mut overlay_stamp = None;
+                let read = read.map(|meeting| {
+                    // A Swift meeting's outcomes that Attune wrote take
+                    // the place of the Swift app's.
+                    let meeting = match meeting.origin {
+                        Origin::Swift => {
+                            let own = self.roots.meetings.join(meeting.id.0.to_string());
+                            // Stat before reading so a concurrent write is caught on the next scan.
+                            overlay_stamp = Some(stamp(&own.join(store::OUTCOMES)));
+                            meeting.with_outcomes(store::read_outcomes(&own))
+                        }
+                        Origin::Attune => meeting,
+                    };
+                    (summarize(&meeting), Arc::new(Entry::new(meeting)))
+                });
+                // Keep the pre-read folder fingerprint so a concurrent write during
+                // SavedMeeting::open() is detected on the next scan instead of
+                // caching stale data under the newer fingerprint.
+                print.files.truncate(FOLDER_FILES.len());
+                if let Some(overlay_stamp) = overlay_stamp {
+                    print.files.push(overlay_stamp);
+                }
+                self.cache.insert(folder.clone(), (print, read));
+            }
+            match self.cache.get(&folder).map(|(_, read)| read) {
+                Some(Ok((summary, entry))) => {
+                    // Two packages with one ID (a copy made in Finder): the
+                    // Attune one wins over a Swift one, else the first.
+                    let duplicate = index.contains_key(&summary.id);
+                    if duplicate {
+                        let kept: Option<&MeetingSummary> = meetings
+                            .iter()
+                            .find(|m: &&MeetingSummary| m.id == summary.id);
+                        if kept.is_some_and(|k| k.origin == Origin::Attune)
+                            || summary.origin == Origin::Swift
+                        {
+                            continue;
+                        }
+                        meetings.retain(|m: &MeetingSummary| m.id != summary.id);
+                    }
+                    meetings.push(summary.clone());
+                    index.insert(summary.id, entry.clone());
+                }
+                Some(Err(reason)) => skipped.push(Skipped {
+                    folder: folder.clone(),
+                    reason: reason.clone(),
+                }),
+                None => {}
+            }
+        }
+        self.cache.retain(|folder, _| seen.contains(folder));
+        skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
+        LibrarySnapshot {
+            skipped: skipped.into(),
+            projects: read_projects(&self.roots.meetings, self.roots.swift.as_deref()).into(),
+            ..assemble(meetings, index)
+        }
+    }
+}
+
+/// A loaded snapshot of these meetings, newest first.
+fn assemble(
+    mut meetings: Vec<MeetingSummary>,
+    index: HashMap<MeetingId, Arc<Entry>>,
+) -> LibrarySnapshot {
+    meetings.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| a.id.0.cmp(&b.id.0))
+    });
+    LibrarySnapshot {
+        revision: 0,
+        loaded: true,
+        meetings: meetings.into(),
+        skipped: Arc::default(),
+        projects: Arc::default(),
+        failed_edit: None,
+        index: Arc::new(index),
+    }
+}
+
+impl LibrarySnapshot {
+    /// The snapshot a scan of folders holding these meetings would make:
+    /// for scenes and tests that show a library without folders.
+    pub fn of(meetings: Vec<SavedMeeting>) -> LibrarySnapshot {
+        let mut summaries = Vec::new();
+        let mut index = HashMap::new();
+        for meeting in meetings {
+            summaries.push(summarize(&meeting));
+            index.insert(meeting.id, Arc::new(Entry::new(meeting)));
+        }
+        assemble(summaries, index)
+    }
+}
+
+fn summarize(meeting: &SavedMeeting) -> MeetingSummary {
+    MeetingSummary {
+        id: meeting.id,
+        origin: meeting.origin,
+        folder: meeting.folder.clone(),
+        title: meeting.title.clone(),
+        created_at: meeting.created_at,
+        duration: meeting.duration(),
+        status: meeting.status.clone(),
+        speakers: speakers_of(meeting),
+        passages: meeting.passages().len(),
+        project: meeting.project,
+        pinned: meeting.pinned,
+        archived: meeting.archived,
+    }
+}
+
+enum Request {
+    Refresh(Option<Sender<()>>),
+    Edit(MeetingId, SpeakerEdit),
+    Correct(MeetingId, TranscriptEdit),
+    EditOutcome(Box<OutcomeRequest>),
+    EditSummary(Box<SummaryRequest>),
+    File(MeetingId, Option<uuid::Uuid>),
+    Title(MeetingId, String),
+    Details(MeetingId, MeetingDetails),
+    Pin(MeetingId, bool),
+    Archive(MeetingId, bool),
+    SaveProject(Project),
+    DeleteProject(uuid::Uuid),
+    AddNote(MeetingId, Note),
+    EditNote(MeetingId, Note, NoteEdit),
+    Trash(MeetingId, store::Trash),
+    Shutdown,
+}
+
+/// An outcome edit for the library's thread.
+struct OutcomeRequest {
+    meeting: MeetingId,
+    unsaved: Option<MeetingOutcomes>,
+    seen: Outcome,
+    edit: OutcomeEdit,
+}
+
+/// A summary edit for the library's thread.
+struct SummaryRequest {
+    meeting: MeetingId,
+    unsaved: Option<MeetingOutcomes>,
+    seen: usize,
+    edit: SummaryEdit,
+}
+
+/// Sends `Shutdown` when the last handle is dropped.
+struct Guard(Sender<Request>);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        // The thread may have ended already.
+        self.0.send(Request::Shutdown).ok();
+    }
+}
+
+/// The `attune-library` thread. Cloning shares it; dropping the last handle
+/// stops it.
+#[derive(Clone)]
+pub struct Library {
+    requests: Sender<Request>,
+    publisher: Publisher<LibrarySnapshot>,
+    _guard: Arc<Guard>,
+}
+
+impl Library {
+    /// Starts the thread: it scans at once, then whenever asked and every
+    /// `interval`. `clock` dates the edits it saves.
+    pub fn spawn(
+        roots: Roots,
+        interval: Duration,
+        clock: Arc<dyn Clock>,
+    ) -> std::io::Result<Library> {
+        let (requests, inbox) = mpsc::channel();
+        let publisher = Publisher::new();
+        let publishing = publisher.clone();
+        let store = MeetingStore::new(&roots.meetings);
+        let mut catalog = Catalog::new(roots);
+        thread::Builder::new()
+            .name("attune-library".into())
+            .spawn(move || {
+                let mut failed = None;
+                let mut edits = 0;
+                let mut refreshed: Vec<Sender<()>> = Vec::new();
+                let mut next = inbox.recv_timeout(Duration::ZERO);
+                loop {
+                    // Each burst of requests is carried out in order, then
+                    // scanned once.
+                    loop {
+                        match next {
+                            Ok(Request::Refresh(done)) => {
+                                if let Some(done) = done {
+                                    refreshed.push(done);
+                                }
+                            }
+                            Ok(Request::Edit(meeting, edit)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.edit_speakers(meeting, &edit, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::Correct(meeting, edit)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.edit_transcript(meeting, &edit, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::EditOutcome(request)) => {
+                                let OutcomeRequest {
+                                    meeting,
+                                    unsaved,
+                                    seen,
+                                    edit,
+                                } = *request;
+                                edits += 1;
+                                let saved = store
+                                    .update_outcomes(meeting, unsaved, |outcomes| {
+                                        let mut outcomes = outcomes?;
+                                        outcomes.edit(&seen, &edit).then_some(outcomes)
+                                    })
+                                    .and_then(|found| {
+                                        found.then_some(()).ok_or(store::StoreError::NoSuchOutcome)
+                                    });
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::EditSummary(request)) => {
+                                let SummaryRequest {
+                                    meeting,
+                                    unsaved,
+                                    seen,
+                                    edit,
+                                } = *request;
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store
+                                    .update_outcomes(meeting, unsaved, |outcomes| {
+                                        let mut outcomes = outcomes?;
+                                        outcomes.edit_summary(seen, &edit, now).then_some(outcomes)
+                                    })
+                                    .and_then(|found| {
+                                        found.then_some(()).ok_or(store::StoreError::SummaryChanged)
+                                    });
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::File(meeting, project)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.file_in_project(meeting, project, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::Title(meeting, title)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.set_title(meeting, &title, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::Details(meeting, details)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.set_details(meeting, &details, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::Pin(meeting, pinned)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.set_pinned(meeting, pinned, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::Archive(meeting, archived)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.set_archived(meeting, archived, now);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::SaveProject(project)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = match project.origin {
+                                    Origin::Attune => {
+                                        projects::save(&store.projects_folder(), &project, now)
+                                    }
+                                    Origin::Swift => Err(store::StoreError::ReadOnly),
+                                };
+                                failed = failure(edits, None, saved);
+                            }
+                            Ok(Request::DeleteProject(id)) => {
+                                edits += 1;
+                                // Only Attune's folder is looked in: a
+                                // Swift project's file is never there.
+                                let deleted = projects::delete(&store.projects_folder(), id);
+                                failed = failure(edits, None, deleted);
+                            }
+                            Ok(Request::AddNote(meeting, note)) => {
+                                edits += 1;
+                                let saved = store.add_note(meeting, note);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::EditNote(meeting, seen, edit)) => {
+                                edits += 1;
+                                let saved = store.edit_note(meeting, &seen, &edit);
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::Trash(meeting, trash)) => {
+                                edits += 1;
+                                let moved = store.trash(meeting, trash.as_ref());
+                                failed = failure(edits, Some(meeting), moved);
+                            }
+                            Ok(Request::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
+                            Err(RecvTimeoutError::Timeout) => break,
+                        }
+                        next = inbox.recv_timeout(Duration::ZERO);
+                    }
+                    publishing.publish(LibrarySnapshot {
+                        failed_edit: failed.clone(),
+                        ..catalog.scan()
+                    });
+                    for done in refreshed.drain(..) {
+                        done.send(()).ok();
+                    }
+                    next = inbox.recv_timeout(interval);
+                    if let Err(RecvTimeoutError::Timeout) = next {
+                        // The interval's rescan.
+                        next = Ok(Request::Refresh(None));
+                    }
+                }
+            })?;
+        Ok(Library {
+            requests: requests.clone(),
+            publisher,
+            _guard: Arc::new(Guard(requests)),
+        })
+    }
+
+    pub fn publisher(&self) -> &Publisher<LibrarySnapshot> {
+        &self.publisher
+    }
+
+    /// Rescans soon, without waiting for the interval: after a save.
+    pub fn refresh(&self) {
+        // A stopped library has nothing to refresh.
+        self.requests.send(Request::Refresh(None)).ok();
+    }
+
+    /// Rescans now and waits until that scan has finished, whether or not
+    /// anything changed to publish.
+    pub fn refresh_and_wait(&self) {
+        let (done, waited) = mpsc::channel();
+        if self.requests.send(Request::Refresh(Some(done))).is_ok() {
+            waited.recv().ok();
+        }
+    }
+
+    /// Files an Attune meeting in `project` (`None` takes it out of its
+    /// project) on the library's thread ([`MeetingStore::file_in_project`]),
+    /// then publishes it as saved, or [`LibrarySnapshot::failed_edit`]. A
+    /// Swift meeting is never written, so it cannot be filed.
+    pub fn file(&self, meeting: MeetingId, project: Option<uuid::Uuid>) {
+        // A stopped library files nothing.
+        self.requests.send(Request::File(meeting, project)).ok();
+    }
+
+    /// Titles an Attune meeting `title` on the library's thread
+    /// ([`MeetingStore::set_title`]), as the person accepts the suggested
+    /// title, then publishes it as saved, or
+    /// [`LibrarySnapshot::failed_edit`]. A read-only meeting is never
+    /// written.
+    pub fn set_title(&self, meeting: MeetingId, title: &str) {
+        // A stopped library titles nothing.
+        self.requests
+            .send(Request::Title(meeting, title.to_string()))
+            .ok();
+    }
+
+    /// Sets an Attune meeting's title, location and context on the library's
+    /// thread ([`MeetingStore::set_details`]), then publishes it as saved, or
+    /// [`LibrarySnapshot::failed_edit`]. A read-only meeting is never
+    /// written.
+    pub fn set_details(&self, meeting: MeetingId, details: MeetingDetails) {
+        // A stopped library edits nothing.
+        self.requests.send(Request::Details(meeting, details)).ok();
+    }
+
+    /// Pins or unpins an Attune meeting on the library's thread
+    /// ([`MeetingStore::set_pinned`]). Pinning an archived meeting unarchives
+    /// it. A read-only meeting is never written.
+    pub fn set_pinned(&self, meeting: MeetingId, pinned: bool) {
+        self.requests.send(Request::Pin(meeting, pinned)).ok();
+    }
+
+    /// Archives or unarchives an Attune meeting on the library's thread
+    /// ([`MeetingStore::set_archived`]). Archiving a pinned meeting unpins it.
+    /// A read-only meeting is never written.
+    pub fn set_archived(&self, meeting: MeetingId, archived: bool) {
+        self.requests.send(Request::Archive(meeting, archived)).ok();
+    }
+
+    /// Makes a project named `name` (trimmed) and returns its ID at once;
+    /// the library saves it on its thread and publishes it. An empty name
+    /// makes nothing.
+    pub fn create_project(&self, name: &str) -> Option<uuid::Uuid> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let project = Project {
+            id: uuid::Uuid::new_v4(),
+            name: name.to_string(),
+            instructions: String::new(),
+            terms: Default::default(),
+            defaults: None,
+            origin: Origin::Attune,
+        };
+        let id = project.id;
+        // A stopped library makes nothing.
+        self.requests.send(Request::SaveProject(project)).ok();
+        Some(id)
+    }
+
+    /// Saves Attune's `project` whole on the library's thread: a new
+    /// name (trimmed), instructions or capture defaults
+    /// ([`projects::save`]), then publishes it, or
+    /// [`LibrarySnapshot::failed_edit`]. A Swift project is read only: it
+    /// is refused, its file untouched.
+    pub fn save_project(&self, project: Project) {
+        // A stopped library saves nothing; the project stays as it was.
+        self.requests.send(Request::SaveProject(project)).ok();
+    }
+
+    /// Deletes Attune's project `id` on the library's thread, and only
+    /// the project: its meetings stay, in no
+    /// project. A Swift project is never deleted; asking fails as for a
+    /// project not there.
+    pub fn delete_project(&self, id: uuid::Uuid) {
+        // A stopped library deletes nothing.
+        self.requests.send(Request::DeleteProject(id)).ok();
+    }
+
+    /// Marks done, removes or rewrites `seen`, one of `meeting`'s outcomes
+    /// as the window showed it, on the library's thread
+    /// ([`MeetingStore::update_outcomes`]), then publishes the meeting as
+    /// saved, or [`LibrarySnapshot::failed_edit`] when that outcome is no
+    /// longer there. A Swift meeting's package is never written: its
+    /// outcomes, with the edit, are saved beside the meetings, as the
+    /// outcomes Attune writes for it are.
+    pub fn edit_outcome(&self, meeting: &SavedMeeting, seen: Outcome, edit: OutcomeEdit) {
+        // A stopped library edits nothing; the outcome stays as it was.
+        self.requests
+            .send(Request::EditOutcome(Box::new(OutcomeRequest {
+                meeting: meeting.id,
+                unsaved: meeting.swift_outcomes(),
+                seen,
+                edit,
+            })))
+            .ok();
+    }
+
+    /// Edits a section of `meeting`'s current summary, or makes an earlier
+    /// version current again, as a new version
+    /// ([`MeetingOutcomes::edit_summary`]), on the library's thread; `seen`
+    /// is the version current when the person made it. Then publishes the
+    /// meeting as saved, or [`LibrarySnapshot::failed_edit`] when the
+    /// summary was written again meanwhile. A Swift meeting's package is
+    /// never written: its outcomes and summaries go beside the meetings,
+    /// as an outcome edit's do.
+    pub fn edit_summary(&self, meeting: &SavedMeeting, seen: usize, edit: SummaryEdit) {
+        // A stopped library edits nothing; the summary stays as it was.
+        self.requests
+            .send(Request::EditSummary(Box::new(SummaryRequest {
+                meeting: meeting.id,
+                unsaved: meeting.swift_outcomes(),
+                seen,
+                edit,
+            })))
+            .ok();
+    }
+
+    /// Adds `note` to meeting `id`'s notes on the library's thread
+    /// ([`MeetingStore::add_note`]), then publishes the meeting with it, or
+    /// [`LibrarySnapshot::failed_edit`]. The window adds them to the
+    /// meeting it records, which the library lists while it records, and
+    /// to a saved one; a Swift meeting is never written.
+    pub fn add_note(&self, meeting: MeetingId, note: Note) {
+        // A stopped library adds nothing.
+        self.requests.send(Request::AddNote(meeting, note)).ok();
+    }
+
+    /// Rewrites or deletes `seen`, one of `meeting`'s notes as the window
+    /// showed it, on the library's thread ([`MeetingStore::edit_note`]),
+    /// then publishes the meeting as saved, or
+    /// [`LibrarySnapshot::failed_edit`] when that note is no longer there.
+    /// Requests are carried out in the order sent, so a second edit sent
+    /// before the first is published finds its note too.
+    pub fn edit_note(&self, meeting: MeetingId, seen: Note, edit: NoteEdit) {
+        // A stopped library edits nothing; the note stays as it was.
+        self.requests
+            .send(Request::EditNote(meeting, seen, edit))
+            .ok();
+    }
+
+    /// Moves Attune meeting `meeting`'s package to the Trash with
+    /// `trash` on the library's thread ([`MeetingStore::trash`]), then
+    /// publishes the library without it (out of Recents, its project and
+    /// search), or [`LibrarySnapshot::failed_edit`] with why it stays: it
+    /// records, is continued or is being finished. A read-only meeting is
+    /// never moved; asking fails as for a meeting not there.
+    pub fn trash(&self, meeting: MeetingId, trash: store::Trash) {
+        // A stopped library moves nothing.
+        self.requests.send(Request::Trash(meeting, trash)).ok();
+    }
+
+    /// Renames or merges a saved meeting's voices on the library's thread
+    /// ([`MeetingStore::edit_speakers`]), then publishes the meeting as
+    /// saved, or [`LibrarySnapshot::failed_edit`] with why it was not.
+    pub fn edit(&self, meeting: MeetingId, edit: SpeakerEdit) {
+        // A stopped library edits nothing; the meeting stays as it was.
+        self.requests.send(Request::Edit(meeting, edit)).ok();
+    }
+
+    /// Corrects a saved meeting's transcript on the library's thread
+    /// ([`MeetingStore::edit_transcript`]): a passage's words, its voice,
+    /// or a correction undone. Then publishes the meeting as saved, or
+    /// [`LibrarySnapshot::failed_edit`] with why it was not. Requests are
+    /// carried out in the order sent, so an undo sent right after its
+    /// correction finds the passage the correction left.
+    pub fn correct(&self, meeting: MeetingId, edit: TranscriptEdit) {
+        // A stopped library corrects nothing; the meeting stays as it was.
+        self.requests.send(Request::Correct(meeting, edit)).ok();
+    }
+}

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# The one check, locally and in CI (adapted from Hex's scripts/check,
+# anomalyco/hex@e8cbeb9).
+#
+#   scripts/check                fmt, clippy, every test, cargo-deny, and on
+#                                macOS the app bundle (scripts/test-app-identity.sh)
+#   scripts/check replay golden  fmt, then only the tests matching the filters
+#
+# Tests run through cargo-nextest (.config/nextest.toml): each test is its own
+# process, and one that hangs is killed and reported by name. Without
+# cargo-nextest it falls back to `cargo test` and says so. NEXTEST_PROFILE=ci
+# selects CI's profile (longer timeouts).
+#
+# Exit codes: 10 fmt, 11 clippy, 12 tests, 13 cargo-deny, 14 crate boundaries,
+# 15 app bundle.
+set -uo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+stage() {
+    printf '\n==> %s\n' "$1"
+}
+
+stage "fmt"
+cargo fmt --all --check || exit 10
+
+# A dependency rule, not a behaviour test: the core and the engine crates
+# stay free of UI and platform crates, so they build and test anywhere.
+stage "crate boundaries"
+for crate in attune-core attune-asr attune-diar attune-agents attune-cli; do
+    tree="$(cargo tree --locked -p "$crate" -e normal --prefix none)" || exit 14
+    leaked="$(grep -E '^(rune|winit|wgpu|objc2|block2)[ -]' <<<"$tree" | sed 's/ (\*)$//' | sort -u)"
+    if [[ -n "$leaked" ]]; then
+        echo "$crate depends on UI or platform crates:" >&2
+        echo "$leaked" >&2
+        exit 14
+    fi
+done
+
+if [[ $# -eq 0 ]]; then
+    stage "clippy"
+    cargo clippy --locked --workspace --all-targets -- -D warnings || exit 11
+fi
+
+if command -v cargo-nextest >/dev/null 2>&1; then
+    stage "test (nextest${1:+: $*})"
+    cargo nextest run --locked --workspace --no-tests=warn "$@" || exit 12
+else
+    stage "test (cargo test${1:+: $*})"
+    echo "cargo-nextest is not installed, so a hung test stalls the run without" >&2
+    echo "a name. Install it with: brew install cargo-nextest" >&2
+    if [[ $# -eq 0 ]]; then
+        cargo test --locked --workspace || exit 12
+    else
+        for filter in "$@"; do
+            cargo test --locked --workspace -- "$filter" || exit 12
+        done
+    fi
+fi
+
+if [[ $# -eq 0 ]]; then
+    if command -v cargo-deny >/dev/null 2>&1; then
+        stage "cargo-deny"
+        cargo deny --locked check || exit 13
+    elif [[ -n "${CI:-}" ]]; then
+        echo "cargo-deny is required in CI" >&2
+        exit 13
+    else
+        stage "cargo-deny (skipped)"
+        echo "cargo-deny is not installed; CI runs it. Install it with:" >&2
+        echo "  brew install cargo-deny" >&2
+    fi
+fi
+
+# The app bundle: built ad-hoc from the tests' debug build, then its
+# identity, usage strings, entitlements and signature checked.
+if [[ $# -eq 0 && "$(uname -s)" == Darwin ]]; then
+    stage "app bundle"
+    ATTUNE_BUILD_PROFILE=dev scripts/test-app-identity.sh || exit 15
+fi

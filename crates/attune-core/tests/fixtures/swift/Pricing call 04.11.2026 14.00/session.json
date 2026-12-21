@@ -1,0 +1,335 @@
+{
+  "agenda" : [
+    {
+      "doneWhen" : "a price is agreed",
+      "id" : "A1",
+      "topic" : "Price"
+    }
+  ],
+  "claims" : [
+
+  ],
+  "corrections" : [
+
+  ],
+  "createdAt" : "2026-11-04T14:00:00Z",
+  "evidenceReplacements" : {
+    "E0000000-0000-4000-8000-0000000000A5" : "D0000000-0000-4000-8000-000000000005"
+  },
+  "id" : "7A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+  "language" : "en",
+  "lifecycle" : "ready",
+  "liveMap" : {
+    "agenda" : [
+      {
+        "discussedTurnIDs" : [
+          "D0000000-0000-4000-8000-000000000001",
+          "D0000000-0000-4000-8000-000000000002"
+        ],
+        "doneTurnIDs" : [
+
+        ],
+        "id" : "A1"
+      }
+    ],
+    "loops" : [
+      {
+        "closingTurnIDs" : [
+
+        ],
+        "id" : "L1",
+        "isUserEdited" : false,
+        "kind" : "question",
+        "status" : "open",
+        "text" : "Who signs off on the budget for {P4}?",
+        "turnIDs" : [
+          "D0000000-0000-4000-8000-000000000002"
+        ]
+      },
+      {
+        "closingTurnIDs" : [
+
+        ],
+        "id" : "L2",
+        "isUserEdited" : false,
+        "kind" : "parked",
+        "status" : "parked",
+        "text" : "Security review",
+        "turnIDs" : [
+          "D0000000-0000-4000-8000-000000000006"
+        ]
+      },
+      {
+        "closingTurnIDs" : [
+          "D0000000-0000-4000-8000-000000000005"
+        ],
+        "id" : "L3",
+        "isUserEdited" : false,
+        "kind" : "question",
+        "outcome" : "Ada sends it",
+        "status" : "closed",
+        "text" : "Who sends the contract?",
+        "turnIDs" : [
+          "D0000000-0000-4000-8000-000000000004"
+        ]
+      }
+    ],
+    "themes" : [
+      {
+        "id" : "T1",
+        "theme" : "{P4} wants the price under budget",
+        "turnIDs" : [
+          "D0000000-0000-4000-8000-000000000002"
+        ]
+      }
+    ],
+    "topics" : [
+      {
+        "id" : "pricing",
+        "label" : "Pricing",
+        "summary" : "{P1} quoted nine thousand; {P4} found it high.",
+        "turnIDs" : [
+          "D0000000-0000-4000-8000-000000000001",
+          "D0000000-0000-4000-8000-000000000002",
+          "D0000000-0000-4000-8000-000000000006"
+        ]
+      },
+      {
+        "id" : "pilot",
+        "label" : "Pilot",
+        "turnIDs" : [
+          "D0000000-0000-4000-8000-000000000003",
+          "D0000000-0000-4000-8000-000000000004",
+          "E0000000-0000-4000-8000-0000000000A5"
+        ]
+      }
+    ]
+  },
+  "meetingType" : {
+    "alertWhen" : [
+
+    ],
+    "id" : "8D4F6B2A-7E13-4C95-B0D8-5A2C9E1F6B44",
+    "isBuiltIn" : true,
+    "locksPrivacyMode" : false,
+    "lookFor" : [
+
+    ],
+    "name" : "Sales call",
+    "summarySections" : [
+
+    ],
+    "terms" : [
+
+    ]
+  },
+  "metadata" : {
+    "location" : "",
+    "notes" : "",
+    "participants" : {
+
+    },
+    "title" : "Pricing call"
+  },
+  "notes" : [
+
+  ],
+  "outcomes" : [
+    {
+      "confidence" : 1,
+      "createdAt" : "2026-11-04T14:45:00Z",
+      "dueDate" : "by Friday",
+      "evidenceTurnIDs" : [
+        "E0000000-0000-4000-8000-0000000000A5"
+      ],
+      "id" : "F0000000-0000-4000-8000-000000000001",
+      "isDone" : true,
+      "isRemoved" : false,
+      "isUserEdited" : false,
+      "kind" : "Action item",
+      "owner" : "{P1}",
+      "suggestedTitle" : "Send {P2} the contract",
+      "title" : "Send {P2} the contract"
+    },
+    {
+      "confidence" : 1,
+      "createdAt" : "2026-11-04T14:45:00Z",
+      "evidenceTurnIDs" : [
+        "D0000000-0000-4000-8000-000000000003"
+      ],
+      "id" : "F0000000-0000-4000-8000-000000000002",
+      "kind" : "Decision",
+      "owner" : "{P1}",
+      "isUserEdited" : true,
+      "suggestedTitle" : "Start with a pilot",
+      "title" : "Start with a pilot for one team"
+    },
+    {
+      "confidence" : 1,
+      "createdAt" : "2026-11-04T14:45:00Z",
+      "evidenceTurnIDs" : [
+        "D0000000-0000-4000-8000-000000000006"
+      ],
+      "id" : "F0000000-0000-4000-8000-000000000003",
+      "isRemoved" : true,
+      "kind" : "Risk / blocker",
+      "suggestedTitle" : "Removed by the person",
+      "title" : "Removed by the person"
+    },
+    {
+      "confidence" : 1,
+      "createdAt" : "2026-11-04T14:45:00Z",
+      "evidenceTurnIDs" : [
+        "00000000-0000-4000-8000-00000000DEAD"
+      ],
+      "id" : "F0000000-0000-4000-8000-000000000004",
+      "kind" : "Open question",
+      "suggestedTitle" : "Cites a turn that is gone",
+      "title" : "Cites a turn that is gone"
+    },
+    {
+      "confidence" : 1,
+      "createdAt" : "2026-11-04T14:45:00Z",
+      "evidenceTurnIDs" : [
+        "D0000000-0000-4000-8000-000000000006"
+      ],
+      "id" : "F0000000-0000-4000-8000-000000000005",
+      "kind" : "Objection",
+      "suggestedTitle" : "Security review first",
+      "title" : "Security review first"
+    }
+  ],
+  "participants" : [
+    {
+      "displayName" : "Ada",
+      "id" : "1A0C3B6D-9F8E-4D52-8C0A-5B4F7E2D1C09",
+      "mergedReferences" : [
+
+      ],
+      "reference" : 1,
+      "sourceLabels" : [
+        "Speaker 1"
+      ]
+    },
+    {
+      "displayName" : "Grace",
+      "id" : "2B1D4C7E-0A9F-4E63-9D1B-6C5A8F3E2D10",
+      "mergedReferences" : [
+        4
+      ],
+      "reference" : 2,
+      "sourceLabels" : [
+        "Speaker 2"
+      ]
+    },
+    {
+      "displayName" : "Lin",
+      "id" : "3C2E5D8F-1B0A-4F74-A02C-7D6F9E4D3C21",
+      "mergedReferences" : [
+
+      ],
+      "reference" : 3,
+      "sourceLabels" : [
+        "Speaker 3"
+      ]
+    }
+  ],
+  "projectID" : "9B8A7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D",
+  "rawTurns" : [
+    {
+      "confidence" : 0.9,
+      "end" : 6,
+      "id" : "D0000000-0000-4000-8000-000000000001",
+      "speaker" : "Speaker 1",
+      "start" : 0,
+      "text" : "Um, so the the price is nine thousand a year."
+    },
+    {
+      "confidence" : 0.9,
+      "end" : 12,
+      "id" : "D0000000-0000-4000-8000-000000000002",
+      "speaker" : "Speaker 2",
+      "start" : 6,
+      "text" : "That is more than we budgeted, uh, for this year."
+    },
+    {
+      "confidence" : 0.9,
+      "end" : 20,
+      "id" : "D0000000-0000-4000-8000-000000000003",
+      "speaker" : "Speaker 1",
+      "start" : 12,
+      "text" : "We can start with a pilot for one team."
+    },
+    {
+      "confidence" : 0.9,
+      "end" : 27,
+      "id" : "D0000000-0000-4000-8000-000000000004",
+      "speaker" : "Speaker 2",
+      "start" : 20,
+      "text" : "Who sends the contract?"
+    },
+    {
+      "confidence" : 0.9,
+      "end" : 33,
+      "id" : "D0000000-0000-4000-8000-000000000005",
+      "speaker" : "Speaker 1",
+      "start" : 27,
+      "text" : "I will send it by Friday."
+    },
+    {
+      "confidence" : 0.9,
+      "end" : 40,
+      "id" : "D0000000-0000-4000-8000-000000000006",
+      "speaker" : "Speaker 2",
+      "start" : 33,
+      "text" : "The security review is still open."
+    }
+  ],
+  "recordingFilename" : "recording.caf",
+  "revision" : 12,
+  "schemaVersion" : 3,
+  "summaries" : [
+    {
+      "content" : "An older summary.",
+      "coveredThrough" : 40,
+      "createdAt" : "2026-11-04T14:44:00Z",
+      "id" : "C0000000-0000-4000-8000-000000000001",
+      "isUserEdited" : false,
+      "revision" : 10,
+      "templateID" : "6F1C2D0B-8A51-4E0B-9B57-3E0F2B6C4A10",
+      "templateName" : "General"
+    },
+    {
+      "content" : "A short call about price.\n\n## Overview\n{P1} and {P3} went through the price with {P2}.\n\n## Extra\nAdded by the model.\n\n## 2. Key takeaways:\n- Start with a pilot",
+      "coveredThrough" : 40,
+      "createdAt" : "2026-11-04T14:46:00Z",
+      "id" : "C0000000-0000-4000-8000-000000000002",
+      "isUserEdited" : false,
+      "layout" : [
+        {
+          "id" : "C1000000-0000-4000-8000-000000000001",
+          "instructions" : "",
+          "title" : "Overview"
+        },
+        {
+          "id" : "C1000000-0000-4000-8000-000000000002",
+          "instructions" : "",
+          "title" : "Key takeaways"
+        },
+        {
+          "id" : "C1000000-0000-4000-8000-000000000003",
+          "instructions" : "",
+          "outcomeKind" : "Action item",
+          "title" : "Action items"
+        }
+      ],
+      "revision" : 12,
+      "templateID" : "6F1C2D0B-8A51-4E0B-9B57-3E0F2B6C4A10",
+      "templateName" : "General"
+    }
+  ],
+  "updatedAt" : "2026-11-04T14:46:00Z",
+  "watchResults" : [
+
+  ]
+}

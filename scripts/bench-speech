@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The speech benchmark: the synthetic meeting played at real-time pace
+# through the live recognizer (crates/attune-asr/examples/speech-bench.rs),
+# several runs one after another, each a fresh process, with its memory.
+#
+#   scripts/bench-speech            3 runs of the 2-minute synthetic meeting
+#   scripts/bench-speech 5          5 runs
+#   ATTUNE_AUDIO_FIXTURE=x.wav scripts/bench-speech   another 16 kHz WAV
+#   ATTUNE_AUDIO_FIXTURE=da.wav scripts/bench-speech 3 da
+#                                   the Danish live model on Danish speech
+#
+# Without ATTUNE_AUDIO_FIXTURE it writes the meeting with
+# scripts/synthetic-meeting.py (macOS `say`; seed 7, 2 minutes). The first
+# run downloads the model if needed, and its prepare_ms is a cold load.
+# Results go to target/bench-speech/runs.jsonl, one line per run, and a
+# summary (median and range) is printed. Run it with nothing else busy.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+runs="${1:-3}"
+language="${2:-en}"
+if [[ "$language" != en && -z "${ATTUNE_AUDIO_FIXTURE:-}" ]]; then
+    echo "bench-speech: the synthetic meeting is English; set ATTUNE_AUDIO_FIXTURE to $language speech" >&2
+    exit 2
+fi
+out="target/bench-speech"
+mkdir -p "$out"
+
+if [[ -z "${ATTUNE_AUDIO_FIXTURE:-}" ]]; then
+    python3 -I scripts/synthetic-meeting.py --minutes 2 --seed 7 --out "$out/meeting" >&2
+    export ATTUNE_AUDIO_FIXTURE="$PWD/$out/meeting/meeting.wav"
+fi
+
+cargo build --locked --release -p attune-asr --example speech-bench >&2
+bench="target/release/examples/speech-bench"
+
+: > "$out/runs.jsonl"
+for run in $(seq "$runs"); do
+    echo "run $run of $runs" >&2
+    if [[ "$(uname)" == "Darwin" ]]; then
+        /usr/bin/time -l "$bench" --language "$language" > "$out/run.json" 2> "$out/time.txt"
+        rss=$(awk '/maximum resident set size/ {print $1}' "$out/time.txt")
+        footprint=$(awk '/peak memory footprint/ {print $1}' "$out/time.txt")
+    else
+        /usr/bin/time -v "$bench" --language "$language" > "$out/run.json" 2> "$out/time.txt"
+        rss=$(( $(awk -F: '/Maximum resident set size/ {print $2}' "$out/time.txt") * 1024 ))
+        footprint=""
+    fi
+    python3 -I -c '
+import json, sys
+run = json.load(open(sys.argv[1]))
+run["max_rss_mib"] = round(int(sys.argv[2]) / 2**20, 1)
+if sys.argv[3]:
+    run["peak_footprint_mib"] = round(int(sys.argv[3]) / 2**20, 1)
+print(json.dumps(run))
+' "$out/run.json" "$rss" "${footprint:-}" >> "$out/runs.jsonl"
+done
+
+python3 -I -c '
+import json, statistics, sys
+runs = [json.loads(line) for line in open(sys.argv[1])]
+audio, onset = runs[0]["audio_s"], runs[0]["onset_s"]
+print(f"{len(runs)} runs of {audio} s; speech onset at {onset} s")
+for key, unit in [("first_words_ms", "ms"), ("inference_ms", "ms"), ("realtime_factor", "x"),
+                  ("prepare_ms", "ms"), ("max_rss_mib", "MiB"), ("peak_footprint_mib", "MiB"),
+                  ("words", ""), ("missed_packets", "")]:
+    values = [run[key] for run in runs if run.get(key) is not None]
+    if values:
+        print(f"  {key:20} median {statistics.median(values):>10} {unit:4} range {min(values)} to {max(values)}")
+' "$out/runs.jsonl"

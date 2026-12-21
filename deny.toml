@@ -1,0 +1,66 @@
+# cargo-deny: licences, security advisories, duplicate versions and where
+# crates come from. scripts/check runs `cargo deny --locked check`; CI too.
+# Beyond Hex, which has no cargo-deny.
+
+[graph]
+# The platforms we ship or build in CI.
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Any RustSec vulnerability, unsound or yanked crate fails the check.
+# Add an `ignore` entry only with the advisory ID and why it cannot apply.
+yanked = "deny"
+# An unmaintained crate fails only when we depend on it directly. Rune's
+# Linux D-Bus support brings in `zvariant` (RUSTSEC unmaintained notice),
+# which we cannot replace from here.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Permissive licences, plus MPL-2.0 (file-level copyleft: changes to those
+# files must be shared, nothing else), which Rune's audio decoders use.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+# Mozilla's root certificates as data, which ureq's `native-tls` feature
+# always bundles (the model download, as Hex's). CDLA-Permissive-2.0 is a
+# permissive licence for data; allowed for this one crate only.
+exceptions = [
+  { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[licenses.private]
+# Attune's own crates are unpublished.
+ignore = true
+
+[bans]
+# Rune pulls two generations of several crates (objc2 0.5 and 0.6, zbus 5
+# and 6, ...), which we cannot fix from here, so duplicates warn rather than
+# fail. Check the warnings when adding a dependency: prefer the version the
+# tree already has.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Rune, pinned by rev in Cargo.toml. transcribe.cpp is vendored
+# (vendor/transcribe.cpp), so it is a path dependency.
+allow-git = [
+  "https://github.com/anomalyco/rune.git",
+]

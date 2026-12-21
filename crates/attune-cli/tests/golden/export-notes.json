@@ -1,0 +1,52 @@
+{
+  "id": "0c5e7a1b-3d2f-4e8a-9b6c-1f0e2d3c4b5a",
+  "title": "Planning",
+  "created_at": "2026-11-02T10:00:00Z",
+  "duration": 16.6,
+  "status": "final",
+  "saved_by": "attune",
+  "notice": "Machine-generated transcript (Attune speech recognition)",
+  "notes": [
+    {
+      "at": 7.6,
+      "text": "Budget draft due Friday"
+    },
+    {
+      "at": 16.6,
+      "text": "Ask the supplier about delivery dates"
+    },
+    {
+      "text": "Share the floor plan"
+    }
+  ],
+  "passages": [
+    {
+      "id": 1,
+      "speaker": "Speaker 1",
+      "start": 0.5,
+      "end": 4.0,
+      "text": "Let's plan the café opening for next month."
+    },
+    {
+      "id": 2,
+      "speaker": "Speaker 2",
+      "start": 5.0,
+      "end": 7.6,
+      "text": "Sounds good. I'll draft the budget."
+    },
+    {
+      "id": 3,
+      "speaker": "Speaker 1",
+      "start": 9.5,
+      "end": 10.3,
+      "text": "Great, thanks."
+    },
+    {
+      "id": 4,
+      "speaker": "Speaker 2",
+      "start": 14.0,
+      "end": 16.6,
+      "text": "The supplier call is on Tuesday."
+    }
+  ]
+}

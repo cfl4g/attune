@@ -1,0 +1,26 @@
+[package]
+name = "attune-agents"
+description = "The local model runtime: the built-in language models, the llama-server that serves them, and a client for its OpenAI-compatible API on this machine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+attune-core.workspace = true
+# The pinned, resumable model download the speech models use (`catalog`).
+attune-asr.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+# A scripted stand-in for llama-server that the tests start as the real child
+# (tests/support/fake_llama_server.rs). Never part of the app.
+[[bin]]
+name = "fake-llama-server"
+path = "tests/support/fake_llama_server.rs"
+test = false
+doc = false
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "tcpp-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Danish ASR benchmark runner on transcribe.cpp (offline, streaming, VAD onsets)"
+
+[dependencies]
+# The transcribe.cpp rev Hex pins (0.4.1 plus its Metal/Vulkan patches).
+transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "2778ae4bf5ca5f394d129a39467f4ad9552dc34f", default-features = false }
+clap = { version = "4.5", features = ["derive"] }
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = ["metal"]
+metal = ["transcribe-cpp/metal"]
+vulkan = ["transcribe-cpp/vulkan"]
+
+[profile.release]
+debug = false

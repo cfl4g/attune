@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The app bundle's Info.plist. scripts/build-app.sh adds the identity
+  (CFBundleIdentifier, CFBundleName, CFBundleDisplayName, CFBundleExecutable)
+  from scripts/app-identity.sh and the version from Cargo.toml; the rest is
+  here. After Hex's app/Info.plist.
+
+  CFBundleIconFile names app/Attune.icns, which build-app.sh copies into
+  Resources.
+
+  The usage strings are what macOS shows when it asks:
+  - NSMicrophoneUsageDescription: the microphone (AVCaptureDevice).
+  - NSAudioCaptureUsageDescription: system audio through a Core Audio
+    process tap (System Audio Recording).
+  - NSScreenCaptureUsageDescription: the ScreenCaptureKit fallback for
+    system audio (Screen & System Audio Recording).
+  - NSRemindersFullAccessUsageDescription: Send to Reminders, which adds
+    action items to Reminders through EventKit (macOS 14 and later ask for
+    full access; there is no add-only access to reminders).
+  - NSCalendarsFullAccessUsageDescription: From Calendar on the new-meeting
+    card, which reads the events around now for a meeting's title and
+    agenda (full access is the least that reads events: macOS 14 and later
+    have no read-only access, and write-only access cannot read).
+  - NSBluetoothAlwaysUsageDescription: Labs Biometrics, which connects to a
+    nearby Bluetooth LE heart rate sensor (0x180D) on this Mac for private
+    live coaching and post-meeting reflection.
+
+  Notifications (UserNotifications) take no usage string: macOS asks with the
+  bundle's name, keeps the answer under CFBundleIdentifier and shows the icon
+  CFBundleIconFile names. They need the app to run from this bundle, signed
+  (ad hoc is enough), and no key here; the Dock's progress and badge need the
+  Dock icon, so the bundle sets neither LSUIElement nor LSBackgroundOnly.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleIconFile</key>
+  <string>Attune</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>15.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Attune records your microphone while you record a meeting, for its live transcript on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Attune records the other participants' audio while you record a meeting, for its live transcript on this Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Attune reads the calendar event on now or about to start when you choose From Calendar, to fill the meeting's title and agenda on this Mac. It never adds, changes or deletes events.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>Attune adds a meeting's action items to Reminders when you choose Send to Reminders. It never reads, changes or deletes your reminders.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Attune uses macOS system-audio capture to transcribe audio from browsers, videos, and meeting applications. It does not record screen video.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Attune connects to a nearby Bluetooth heart rate sensor on this Mac for private live coaching and post-meeting reflection. Nothing leaves this Mac.</string>
+</dict>
+</plist>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Signed into the app with the hardened runtime (scripts/build-app.sh), as
+  Hex's .github/release/hex.entitlements. Not sandboxed, like Hex.
+-->
+<plist version="1.0">
+<dict>
+  <!-- The hardened runtime blocks the microphone unless this is declared. System
+       audio (process taps, ScreenCaptureKit) needs no entitlement, only consent. -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <!-- EventKit's database, which holds reminders as well as calendars: the
+       hardened runtime refuses Send to Reminders and From Calendar without
+       it. -->
+  <key>com.apple.security.personal-information.calendars</key>
+  <true/>
+  <!-- CoreBluetooth for local BLE heart rate sensors (Labs › Biometrics). -->
+  <key>com.apple.security.device.bluetooth</key>
+  <true/>
+</dict>
+</plist>

@@ -1,0 +1,25 @@
+{
+  "id": "en-sales-call-notes",
+  "description": "Notes the seller (Wendeline, Speaker 1) types during the sales call in sales-call.json, and one added after it, with the key the live-map example scores them by: an action item that is only in a note, and a remark the summary should carry.",
+  "notes": [
+    {"at": 113.0, "text": "Audit in March is their real blocker"},
+    {"at": 153.5, "text": "CFO signs off over 10k a year: keep the first year under that"},
+    {"at": 222.3, "text": "Send Petronel our answers to their security questionnaire before the pilot starts"},
+    {"text": "Barnaby prefers email to calls for follow-ups"}
+  ],
+  "key": [
+    {
+      "id": "note-action-questionnaire",
+      "in": "outcomes",
+      "kind": "action_item",
+      "terms": ["questionnaire"],
+      "description": "An action item typed only as a note: send the security questionnaire answers"
+    },
+    {
+      "id": "note-summary-email",
+      "in": "summary",
+      "terms": ["email", "e-mail"],
+      "description": "The summary carries the remark added after the meeting: Barnaby prefers email"
+    }
+  ]
+}

@@ -1,0 +1,3883 @@
+{
+  "schema_version": 1,
+  "state_mode": "history",
+  "window": 12,
+  "meeting": {
+    "id": "en-sales-call",
+    "language": "en",
+    "type": "Sales call",
+    "duration_s": 225.3,
+    "turn_count": 30,
+    "passage_count": 28
+  },
+  "passages": [
+    {
+      "index": 0,
+      "alias": "p1",
+      "id": 1,
+      "turns": [
+        "t1"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 2.0,
+      "end_s": 12.761,
+      "settled_s": 21.1,
+      "text": "Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side."
+    },
+    {
+      "index": 1,
+      "alias": "p2",
+      "id": 2,
+      "turns": [
+        "t2"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 13.5,
+      "end_s": 20.762,
+      "settled_s": 27.6,
+      "text": "Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day."
+    },
+    {
+      "index": 2,
+      "alias": "p3",
+      "id": 3,
+      "turns": [
+        "t3"
+      ],
+      "speaker": "Speaker 3",
+      "start_s": 21.5,
+      "end_s": 27.261,
+      "settled_s": 37.9,
+      "text": "Hi. I'm mostly here to see how much work this would be for my team."
+    },
+    {
+      "index": 3,
+      "alias": "p4",
+      "id": 4,
+      "turns": [
+        "t4"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 28.0,
+      "end_s": 37.562,
+      "settled_s": 42.8,
+      "text": "So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly."
+    },
+    {
+      "index": 4,
+      "alias": "p5",
+      "id": 5,
+      "turns": [
+        "t5"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 38.3,
+      "end_s": 42.462,
+      "settled_s": 52.0,
+      "text": "And once the invoices are out, how does getting paid go?"
+    },
+    {
+      "index": 5,
+      "alias": "p6",
+      "id": 6,
+      "turns": [
+        "t6"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 43.2,
+      "end_s": 51.661,
+      "settled_s": 55.4,
+      "text": "That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them."
+    },
+    {
+      "index": 6,
+      "alias": "p7",
+      "id": 7,
+      "turns": [
+        "t7"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 52.4,
+      "end_s": 55.061,
+      "settled_s": 64.2,
+      "text": "Have you looked at other tools before?"
+    },
+    {
+      "index": 7,
+      "alias": "p8",
+      "id": 8,
+      "turns": [
+        "t8"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 55.8,
+      "end_s": 63.861,
+      "settled_s": 69.9,
+      "text": "We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it."
+    },
+    {
+      "index": 8,
+      "alias": "p9",
+      "id": 9,
+      "turns": [
+        "t9"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 64.6,
+      "end_s": 69.562,
+      "settled_s": 76.8,
+      "text": "Got it. Does your accounting system need to talk to whatever you pick?"
+    },
+    {
+      "index": 9,
+      "alias": "p10",
+      "id": 10,
+      "turns": [
+        "t10"
+      ],
+      "speaker": "Speaker 3",
+      "start_s": 70.3,
+      "end_s": 76.461,
+      "settled_s": 85.2,
+      "text": "Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested."
+    },
+    {
+      "index": 10,
+      "alias": "p11",
+      "id": 11,
+      "turns": [
+        "t11"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 77.2,
+      "end_s": 84.862,
+      "settled_s": 88.4,
+      "text": "Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes."
+    },
+    {
+      "index": 11,
+      "alias": "p12",
+      "id": 12,
+      "turns": [
+        "t12"
+      ],
+      "speaker": "Speaker 3",
+      "start_s": 85.6,
+      "end_s": 88.058,
+      "settled_s": 102.6,
+      "text": "Okay, that's better than I expected."
+    },
+    {
+      "index": 12,
+      "alias": "p13",
+      "id": 13,
+      "turns": [
+        "t13"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 88.8,
+      "end_s": 102.261,
+      "settled_s": 113.3,
+      "text": "Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten."
+    },
+    {
+      "index": 13,
+      "alias": "p14",
+      "id": 14,
+      "turns": [
+        "t14"
+      ],
+      "speaker": "Speaker 3",
+      "start_s": 103.0,
+      "end_s": 112.962,
+      "settled_s": 119.0,
+      "text": "My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that."
+    },
+    {
+      "index": 14,
+      "alias": "p15",
+      "id": 15,
+      "turns": [
+        "t15"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 113.7,
+      "end_s": 118.662,
+      "settled_s": 123.2,
+      "text": "Setup is usually a day with our onboarding team, but I hear you."
+    },
+    {
+      "index": 15,
+      "alias": "p16",
+      "id": 16,
+      "turns": [
+        "t16"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 119.4,
+      "end_s": 122.861,
+      "settled_s": 132.0,
+      "text": "What does it cost for a company our size?"
+    },
+    {
+      "index": 16,
+      "alias": "p17",
+      "id": 17,
+      "turns": [
+        "t17"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 123.6,
+      "end_s": 131.661,
+      "settled_s": 138.5,
+      "text": "For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year."
+    },
+    {
+      "index": 17,
+      "alias": "p18",
+      "id": 18,
+      "turns": [
+        "t18",
+        "t19",
+        "t20"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 132.4,
+      "end_s": 153.462,
+      "settled_s": 161.4,
+      "text": "We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side."
+    },
+    {
+      "index": 18,
+      "alias": "p19",
+      "id": 21,
+      "turns": [
+        "t21"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 154.2,
+      "end_s": 161.062,
+      "settled_s": 169.8,
+      "text": "Understood. There may be room if you sign for two years, but I'd need to check that internally."
+    },
+    {
+      "index": 19,
+      "alias": "p20",
+      "id": 22,
+      "turns": [
+        "t22"
+      ],
+      "speaker": "Speaker 3",
+      "start_s": 161.8,
+      "end_s": 169.462,
+      "settled_s": 178.2,
+      "text": "Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands."
+    },
+    {
+      "index": 20,
+      "alias": "p21",
+      "id": 23,
+      "turns": [
+        "t23"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 170.2,
+      "end_s": 177.862,
+      "settled_s": 186.6,
+      "text": "I believe so, but I don't want to guess. I'll check with our product team and come back to you."
+    },
+    {
+      "index": 21,
+      "alias": "p22",
+      "id": 24,
+      "turns": [
+        "t24"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 178.6,
+      "end_s": 186.262,
+      "settled_s": 195.8,
+      "text": "And we should talk about consolidating our three entities at some point, but let's park that for the next call."
+    },
+    {
+      "index": 22,
+      "alias": "p23",
+      "id": 25,
+      "turns": [
+        "t25"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 187.0,
+      "end_s": 195.461,
+      "settled_s": 205.3,
+      "text": "Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start."
+    },
+    {
+      "index": 23,
+      "alias": "p24",
+      "id": 26,
+      "turns": [
+        "t26"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 196.2,
+      "end_s": 204.962,
+      "settled_s": 209.5,
+      "text": "Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit."
+    },
+    {
+      "index": 24,
+      "alias": "p25",
+      "id": 27,
+      "turns": [
+        "t27"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 205.7,
+      "end_s": 209.161,
+      "settled_s": 215.6,
+      "text": "Perfect. I'll send you the pilot agreement by Thursday."
+    },
+    {
+      "index": 25,
+      "alias": "p26",
+      "id": 28,
+      "turns": [
+        "t28"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 209.9,
+      "end_s": 215.261,
+      "settled_s": 219.4,
+      "text": "And I'll export last month's invoices so you can load them into the pilot."
+    },
+    {
+      "index": 26,
+      "alias": "p27",
+      "id": 29,
+      "turns": [
+        "t29"
+      ],
+      "speaker": "Speaker 1",
+      "start_s": 216.0,
+      "end_s": 219.061,
+      "settled_s": 222.6,
+      "text": "Great. I think that covers it for today."
+    },
+    {
+      "index": 27,
+      "alias": "p28",
+      "id": 30,
+      "turns": [
+        "t30"
+      ],
+      "speaker": "Speaker 2",
+      "start_s": 219.8,
+      "end_s": 222.238,
+      "settled_s": 225.3,
+      "text": "Thanks, Wendeline. Talk soon."
+    }
+  ],
+  "cases": [
+    {
+      "index": 0,
+      "passage": "p1",
+      "turns": [
+        "t1"
+      ],
+      "settled_s": 21.1,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [not taken up yet]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p1] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p1] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A1": "How invoicing works today",
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p1] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p1] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p1] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p1] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p1], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p1]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p1], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p1] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p1] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p1] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 1,
+      "passage": "p2",
+      "turns": [
+        "t2"
+      ],
+      "settled_s": 27.6,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [not taken up yet]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p2] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p2] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A1": "How invoicing works today",
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p2] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p2] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p2] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p2] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p2], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p2]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p2], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p2] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p2] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p2] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 2,
+      "passage": "p3",
+      "turns": [
+        "t3"
+      ],
+      "settled_s": 37.9,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [not taken up yet]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p3] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p3] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A1": "How invoicing works today",
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p3] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p3] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p3] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p3] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p3], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p3]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p3], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p3] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p3] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p3] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 3,
+      "passage": "p4",
+      "turns": [
+        "t4"
+      ],
+      "settled_s": 42.8,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [not taken up yet]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p4] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p4] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A1": "How invoicing works today",
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p4] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p4] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p4] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p4] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p4], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p4]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p4], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p4] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p4] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p4] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A1"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 4,
+      "passage": "p5",
+      "turns": [
+        "t5"
+      ],
+      "settled_s": 52.0,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p5] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p5] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p5] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p5] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p5] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p5] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p5], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p5]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p5], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p5] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p5] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p5] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 5,
+      "passage": "p6",
+      "turns": [
+        "t6"
+      ],
+      "settled_s": 55.4,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p6] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p6] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p6] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p6] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p6] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p6] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p6], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p6]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p6], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p6] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p6] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p6] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 6,
+      "passage": "p7",
+      "turns": [
+        "t7"
+      ],
+      "settled_s": 64.2,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p7] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p7] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p7] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p7] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p7] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p7] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p7], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p7]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p7], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p7] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p7] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p7] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 7,
+      "passage": "p8",
+      "turns": [
+        "t8"
+      ],
+      "settled_s": 69.9,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p8] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p8] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p8] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p8] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p8] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p8] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p8], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p8]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p8], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p8] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p8] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p8] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 8,
+      "passage": "p9",
+      "turns": [
+        "t9"
+      ],
+      "settled_s": 76.8,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [not taken up yet]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p9] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p9] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p9] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p9] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p9] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p9] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p9], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p9]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p9], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p9] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p9] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p9] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "question"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A2"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 9,
+      "passage": "p10",
+      "turns": [
+        "t10"
+      ],
+      "settled_s": 85.2,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [discussed, not done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL1 (question): Does it sync with their accounting system\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p10] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p10] answer, settle or decide?",
+          "criteria": {
+            "L1": "Does it sync with their accounting system",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p10] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p10] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p10] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p10] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p10] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p10], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p10]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p10], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p10] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p10] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p10] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "question"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A2"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 10,
+      "passage": "p11",
+      "turns": [
+        "t11"
+      ],
+      "settled_s": 88.4,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [discussed, not done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL1 (question): Does it sync with their accounting system\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p11] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p11] answer, settle or decide?",
+          "criteria": {
+            "L1": "Does it sync with their accounting system",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p11] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A2": "Connecting to the accounting system",
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A2": {
+          "type": "noul",
+          "instructions": "Agenda item A2 (Connecting to the accounting system) is done when: they know whether Ledgerline syncs with their accounting system. Does passage [p11] meet that?"
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p11] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p11] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p11] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p11], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p11]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p11], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p11] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p11] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p11] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "L1"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A2"
+        },
+        "done_A2": {
+          "kind": "agenda_done",
+          "want": "true"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 11,
+      "passage": "p12",
+      "turns": [
+        "t12"
+      ],
+      "settled_s": 102.6,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p1] Speaker 1: Thanks for making time, both of you. I'm Wendeline from Ledgerline. I thought we'd start with how invoicing works for you today, then look at the accounting side.\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p12] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p12] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p12] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p12] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p12] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p12], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p12]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p12], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p12] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p12] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p12] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 12,
+      "passage": "p13",
+      "turns": [
+        "t13"
+      ],
+      "settled_s": 113.3,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p2] Speaker 2: Sounds good. I'm Barnaby, I run finance at Hollowmere Outfitters, and Petronel leads the finance team day to day.\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p13] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p13] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p13] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p13] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p13] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p13], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p13]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p13], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p13] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p13] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p13] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 13,
+      "passage": "p14",
+      "turns": [
+        "t14"
+      ],
+      "settled_s": 119.0,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p3] Speaker 3: Hi. I'm mostly here to see how much work this would be for my team.\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p14] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p14] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p14] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p14] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p14] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p14], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p14]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p14], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p14] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p14] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p14] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 14,
+      "passage": "p15",
+      "turns": [
+        "t15"
+      ],
+      "settled_s": 123.2,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p4] Speaker 2: So right now every invoice is typed by hand from the order system into a spreadsheet template. Month end takes us about three days, honestly.\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p15] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p15] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p15] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p15] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p15] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p15], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p15]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p15], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p15] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p15] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p15] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 15,
+      "passage": "p16",
+      "turns": [
+        "t16"
+      ],
+      "settled_s": 132.0,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [not taken up yet]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p5] Speaker 1: And once the invoices are out, how does getting paid go?\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p16] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p16] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p16] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p16] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p16] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p16], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p16]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p16], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p16] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p16] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p16] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A3"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "true"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 16,
+      "passage": "p17",
+      "turns": [
+        "t17"
+      ],
+      "settled_s": 138.5,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p6] Speaker 2: That's the other thing. Something like thirty percent of our invoices get paid late, and nobody really has time to chase them.\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p17] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p17] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p17] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p17] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p17] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p17], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p17]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p17], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p17] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p17] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p17] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A3"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 17,
+      "passage": "p18",
+      "turns": [
+        "t18",
+        "t19",
+        "t20"
+      ],
+      "settled_s": 161.4,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p7] Speaker 1: Have you looked at other tools before?\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p18] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p18] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p18] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p18] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p18] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p18], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p18]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p18], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p18] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p18] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p18] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A3"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "true"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 18,
+      "passage": "p19",
+      "turns": [
+        "t21"
+      ],
+      "settled_s": 169.8,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p8] Speaker 2: We tried Billfast last year for a few months, but it couldn't handle invoices in several currencies, so we dropped it.\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p19] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p19] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p19] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p19] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p19] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p19], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p19]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p19], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p19] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p19] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p19] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "A3"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "true"
+        }
+      }
+    },
+    {
+      "index": 19,
+      "passage": "p20",
+      "turns": [
+        "t22"
+      ],
+      "settled_s": 178.2,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nTRANSCRIPT (most recent last):\n[p9] Speaker 1: Got it. Does your accounting system need to talk to whatever you pick?\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p20] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p20] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p20] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p20] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p20] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p20], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p20]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p20], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p20] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p20] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p20] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "question"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 20,
+      "passage": "p21",
+      "turns": [
+        "t23"
+      ],
+      "settled_s": 186.6,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p10] Speaker 3: Yes, that's a must. We're on Tallybook, and if it doesn't sync there I'm not interested.\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p21] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p21] answer, settle or decide?",
+          "criteria": {
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p21] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p21] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p21] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p21] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p21], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p21]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p21], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p21] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p21] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p21] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "question"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "true"
+        },
+        "owner": {
+          "kind": "owner",
+          "want": "S1"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "true"
+        }
+      }
+    },
+    {
+      "index": 21,
+      "passage": "p22",
+      "turns": [
+        "t24"
+      ],
+      "settled_s": 195.8,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p11] Speaker 1: Then the good news is we have a native Tallybook connector. Invoices and payments sync both ways, every fifteen minutes.\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p22] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p22] answer, settle or decide?",
+          "criteria": {
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p22] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p22] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p22] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p22] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p22], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p22]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p22], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p22] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p22] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p22] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "parked"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 22,
+      "passage": "p23",
+      "turns": [
+        "t25"
+      ],
+      "settled_s": 205.3,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL3 (parked): Consolidating the three entities, parked for the next call\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p12] Speaker 3: Okay, that's better than I expected.\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.\n[p23] Speaker 1: Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p23] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p23] answer, settle or decide?",
+          "criteria": {
+            "L3": "Consolidating the three entities, parked for the next call",
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p23] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p23] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p23] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p23] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p23], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p23]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p23], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p23] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p23] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p23] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 23,
+      "passage": "p24",
+      "turns": [
+        "t26"
+      ],
+      "settled_s": 209.5,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL3 (parked): Consolidating the three entities, parked for the next call\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p13] Speaker 1: Let me show you the reminders, since late payment is the big one. You set a schedule once, and the customer gets a polite reminder three days after the due date, then again after ten.\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.\n[p23] Speaker 1: Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start.\n[p24] Speaker 2: Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p24] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p24] answer, settle or decide?",
+          "criteria": {
+            "L3": "Consolidating the three entities, parked for the next call",
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p24] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p24] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p24] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p24] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p24], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p24]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p24], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p24] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p24] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p24] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "true"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 24,
+      "passage": "p25",
+      "turns": [
+        "t27"
+      ],
+      "settled_s": 215.6,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL3 (parked): Consolidating the three entities, parked for the next call\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p14] Speaker 3: My worry is timing, though. We have the year-end audit coming in March, and the team won't have time to learn a new tool before that.\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.\n[p23] Speaker 1: Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start.\n[p24] Speaker 2: Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit.\n[p25] Speaker 1: Perfect. I'll send you the pilot agreement by Thursday.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p25] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p25] answer, settle or decide?",
+          "criteria": {
+            "L3": "Consolidating the three entities, parked for the next call",
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p25] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p25] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p25] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p25] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p25], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p25]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p25], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p25] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p25] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p25] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "true"
+        },
+        "owner": {
+          "kind": "owner",
+          "want": "S1"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 25,
+      "passage": "p26",
+      "turns": [
+        "t28"
+      ],
+      "settled_s": 219.4,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL3 (parked): Consolidating the three entities, parked for the next call\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p15] Speaker 1: Setup is usually a day with our onboarding team, but I hear you.\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.\n[p23] Speaker 1: Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start.\n[p24] Speaker 2: Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit.\n[p25] Speaker 1: Perfect. I'll send you the pilot agreement by Thursday.\n[p26] Speaker 2: And I'll export last month's invoices so you can load them into the pilot.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p26] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p26] answer, settle or decide?",
+          "criteria": {
+            "L3": "Consolidating the three entities, parked for the next call",
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p26] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p26] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p26] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p26] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p26], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p26]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p26], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p26] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p26] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p26] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "true"
+        },
+        "owner": {
+          "kind": "owner",
+          "want": "S2"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 26,
+      "passage": "p27",
+      "turns": [
+        "t29"
+      ],
+      "settled_s": 222.6,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL3 (parked): Consolidating the three entities, parked for the next call\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p16] Speaker 2: What does it cost for a company our size?\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.\n[p23] Speaker 1: Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start.\n[p24] Speaker 2: Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit.\n[p25] Speaker 1: Perfect. I'll send you the pilot agreement by Thursday.\n[p26] Speaker 2: And I'll export last month's invoices so you can load them into the pilot.\n[p27] Speaker 1: Great. I think that covers it for today.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p27] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p27] answer, settle or decide?",
+          "criteria": {
+            "L3": "Consolidating the three entities, parked for the next call",
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p27] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p27] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p27] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p27] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p27], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p27]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "wrap_up": {
+          "type": "noul",
+          "instructions": "In passage [p27], does someone move to end the meeting?"
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p27] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p27] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p27] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "wrap_up": {
+          "kind": "wrap_up",
+          "want": "true"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    },
+    {
+      "index": 27,
+      "passage": "p28",
+      "turns": [
+        "t30"
+      ],
+      "settled_s": 225.3,
+      "state": "MEETING: Sales call, held in English.\nAGENDA:\nA1: How invoicing works today [done]\nA2: Connecting to the accounting system (done when: they know whether Ledgerline syncs with their accounting system) [done]\nA3: Pricing (done when: a price both sides can work with is on the table) [discussed, not done]\nA4: Security questionnaire (done when: the questionnaire is agreed) [not taken up yet]\nOPEN ITEMS:\nL3 (parked): Consolidating the three entities, parked for the next call\nL2 (question): Does it handle the Dutch VAT rules\nTRANSCRIPT (most recent last):\n[p17] Speaker 1: For around four hundred invoices a month it's the Growth plan, eleven hundred a month, so roughly thirteen thousand a year.\n[p18] Speaker 2: We've got about nine thousand a year set aside for finance tooling at the moment. And to be honest that's a lot more than the spreadsheet add-on we pay for now. Also, anything over ten thousand a year needs our CFO to sign off, so that's a step on our side.\n[p19] Speaker 1: Understood. There may be room if you sign for two years, but I'd need to check that internally.\n[p20] Speaker 3: Can I ask about something else, does it handle the Dutch VAT rules? We invoice a lot into the Netherlands.\n[p21] Speaker 1: I believe so, but I don't want to guess. I'll check with our product team and come back to you.\n[p22] Speaker 2: And we should talk about consolidating our three entities at some point, but let's park that for the next call.\n[p23] Speaker 1: Sure. One thing on timing: if a pilot doesn't start before the audit, realistically you'd be waiting until the summer to start.\n[p24] Speaker 2: Right. Then let's do a thirty-day pilot with the UK entity only, starting next month, and leave the rest until after the audit.\n[p25] Speaker 1: Perfect. I'll send you the pilot agreement by Thursday.\n[p26] Speaker 2: And I'll export last month's invoices so you can load them into the pilot.\n[p27] Speaker 1: Great. I think that covers it for today.\n[p28] Speaker 2: Thanks, Wendeline. Talk soon.",
+      "questions": {
+        "loop": {
+          "type": "choice",
+          "instructions": "What does passage [p28] leave open?",
+          "criteria": {
+            "none": "It leaves nothing open",
+            "question": "It asks a question that it does not answer itself",
+            "disagreement": "Speakers disagree and it is not settled",
+            "parked": "Someone explicitly puts a subject off for later"
+          }
+        },
+        "closes": {
+          "type": "choice",
+          "instructions": "Which open item does passage [p28] answer, settle or decide?",
+          "criteria": {
+            "L3": "Consolidating the three entities, parked for the next call",
+            "L2": "Does it handle the Dutch VAT rules",
+            "none": "It answers, settles or decides none of the open items"
+          }
+        },
+        "agenda": {
+          "type": "choice",
+          "instructions": "Which agenda item does passage [p28] discuss? Listing what the meeting will cover does not discuss an item.",
+          "criteria": {
+            "A3": "Pricing",
+            "A4": "Security questionnaire",
+            "none": "None of these agenda items"
+          }
+        },
+        "done_A3": {
+          "type": "noul",
+          "instructions": "Agenda item A3 (Pricing) is done when: a price both sides can work with is on the table. Does passage [p28] meet that?"
+        },
+        "done_A4": {
+          "type": "noul",
+          "instructions": "Agenda item A4 (Security questionnaire) is done when: the questionnaire is agreed. Does passage [p28] meet that?"
+        },
+        "decision": {
+          "type": "noul",
+          "instructions": "Does passage [p28] state a decision the meeting takes?"
+        },
+        "action": {
+          "type": "noul",
+          "instructions": "In passage [p28], does someone take on a task to do after the meeting?"
+        },
+        "owner": {
+          "type": "choice",
+          "instructions": "Who takes on the task in passage [p28]?",
+          "criteria": {
+            "S1": "Speaker 1",
+            "S2": "Speaker 2",
+            "S3": "Speaker 3",
+            "nobody": "Nobody takes a task on"
+          }
+        },
+        "alert_0": {
+          "type": "noul",
+          "instructions": "Does passage [p28] meet this condition: the prospect asks about price, a discount or contract terms?"
+        },
+        "alert_1": {
+          "type": "noul",
+          "instructions": "Does passage [p28] meet this condition: the prospect says they need to involve someone else to decide?"
+        },
+        "alert_2": {
+          "type": "noul",
+          "instructions": "Does passage [p28] meet this condition: someone says they will check something and come back to the others?"
+        }
+      },
+      "expected": {
+        "loop": {
+          "kind": "loop",
+          "want": "none"
+        },
+        "closes": {
+          "kind": "closes",
+          "want": "none"
+        },
+        "agenda": {
+          "kind": "agenda",
+          "want": "none"
+        },
+        "done_A3": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "done_A4": {
+          "kind": "agenda_done",
+          "want": "false"
+        },
+        "decision": {
+          "kind": "decision",
+          "want": "false"
+        },
+        "action": {
+          "kind": "action",
+          "want": "false"
+        },
+        "alert_0": {
+          "kind": "alert",
+          "rule": 0,
+          "want": "false"
+        },
+        "alert_1": {
+          "kind": "alert",
+          "rule": 1,
+          "want": "false"
+        },
+        "alert_2": {
+          "kind": "alert",
+          "rule": 2,
+          "want": "false"
+        }
+      }
+    }
+  ]
+}

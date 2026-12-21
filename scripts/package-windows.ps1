@@ -1,0 +1,80 @@
+<#
+.SYNOPSIS
+Builds and packages the Windows x86_64 MSI installer and its SHA-256 checksum,
+and prints the MSI path:
+
+  scripts\package-windows.ps1  ->  dist\attune-<version>-windows-x86_64.msi
+                                   dist\attune-<version>-windows-x86_64.msi.sha256
+
+Requires WiX v5 CLI (`wix` on PATH; install with `dotnet tool install --global wix`).
+ATTUNE_RELEASES_REPO is intentionally unset during the build so the Windows
+binary never runs the macOS-only DMG update check.
+#>
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path -Parent $PSScriptRoot
+$manifest = Join-Path $root "Cargo.toml"
+
+$pkgid = (& cargo.exe pkgid --locked --manifest-path $manifest -p attune-app).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $pkgid) {
+    throw "Could not read attune-app's version from Cargo.toml"
+}
+$version = ($pkgid -split '[#@]')[-1]
+if (-not $version) {
+    throw "Could not parse version from pkgid: $pkgid"
+}
+# Windows Installer Package/@Version accepts numeric dot-separated components
+# only, so strip any prerelease or build suffix (such as -rc.1) for WiX while
+# keeping the full version in the output filename.
+$msiVersion = ($version -split '[-+]')[0]
+if ($msiVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
+    throw "Could not derive numeric MSI version from Cargo version: $version"
+}
+
+# Never stamp an update repository into the Windows binary: the in-app updater
+# only handles macOS DMG releases.
+Remove-Item Env:ATTUNE_RELEASES_REPO -ErrorAction SilentlyContinue
+
+$targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
+& cargo.exe build --locked --profile release -p attune-app --bin attune-app --manifest-path $manifest
+if ($LASTEXITCODE -ne 0) {
+    throw "cargo build for attune-app failed"
+}
+
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("attune-package-windows-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+$stage = Join-Path $work "stage"
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin"), (Join-Path $stage "Helpers\llama") | Out-Null
+
+try {
+    Copy-Item -Force (Join-Path $targetRoot "release\attune-app.exe") (Join-Path $stage "bin\attune-app.exe")
+
+    & (Join-Path $PSScriptRoot "bundle-llama-server.ps1") `
+        -Destination (Join-Path $stage "Helpers\llama") `
+        -Licence (Join-Path $stage "llama.cpp-LICENSE") | Out-Null
+
+    $dist = Join-Path $root "dist"
+    New-Item -ItemType Directory -Force -Path $dist | Out-Null
+    $msiName = "attune-$version-windows-x86_64.msi"
+    $msiPath = Join-Path $dist $msiName
+    $checksumPath = "$msiPath.sha256"
+
+    Remove-Item -Force -ErrorAction SilentlyContinue $msiPath, $checksumPath
+
+    & wix.exe build (Join-Path $root "app\windows\Attune.wxs") `
+        -arch x64 `
+        -sice:ICE38 `
+        -sice:ICE64 `
+        -d "Version=$msiVersion" `
+        -d "StageDir=$stage" `
+        -o $msiPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "wix build failed"
+    }
+
+    $hash = (Get-FileHash -Algorithm SHA256 -Path $msiPath).Hash.ToLowerInvariant()
+    "$hash  $msiName" | Out-File -FilePath $checksumPath -Encoding ascii -NoNewline
+
+    Write-Output $msiPath
+} finally {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
+}

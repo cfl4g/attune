@@ -1,0 +1,55 @@
+[package]
+name = "attune-app"
+description = "Attune's window (Rune) and macOS shell, the placeholder transcript screen, and the frame probe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+default-run = "attune-app"
+
+[[bin]]
+name = "attune-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "frame-report"
+path = "src/bin/frame-report.rs"
+
+[dependencies]
+attune-agents.workspace = true
+attune-asr.workspace = true
+attune-core.workspace = true
+attune-audio.workspace = true
+attune-diar.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+rune-theme-opencode.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The update check reads GitHub as the model download does.
+ureq.workspace = true
+uuid.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+dirs.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+# `renamex_np`, which swaps in an update (as Hex does).
+libc.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+pollster.workspace = true
+rfd.workspace = true
+# Posts notifications and hears their clicks (`macos/desktop.rs`).
+rune-notify.workspace = true
+
+[dev-dependencies]
+hound.workspace = true
+png.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,278 @@
+{
+  "id": "en-gitlab-key-review",
+  "language": "en",
+  "type": "General",
+  "description": "Excerpt (5 min 17 s, 31 turns) of a public GitLab Engineering Key Review recording: simplifying the wider-community MR KPI taxonomy (with one mention of GitLab at 58.58-70.66 s, t6, and a handoff request to Lily/Mac at t12), followed by a 4-day metrics update delay and Postgres replication lag / DRI ownership discussion.",
+  "alert_rules": [
+    {
+      "name": "GitLab",
+      "when": "someone mentions gitlab",
+      "level": "normal"
+    }
+  ],
+  "alerts": [
+    {
+      "rule": 0,
+      "turn": "t6",
+      "description": "Speaker 1 mentions engineers of GitLab at 69.86 s"
+    }
+  ],
+  "topics": [
+    {
+      "id": "community-mr-kpi",
+      "first_turn": "t1",
+      "description": "Simplifying the wider community MR taxonomy to a percentage-of-total-MRs KPI"
+    },
+    {
+      "id": "postgres-replication-lag",
+      "first_turn": "t15",
+      "description": "Metrics update lag and Postgres replication ownership and tuning"
+    }
+  ],
+  "turns": [
+    {
+      "id": "t1",
+      "speaker": "Speaker 1",
+      "start": 15.92,
+      "end": 21.78,
+      "text": "yeah. And the size of the orc to go and before you know it you've kind of outgrown. the wider community."
+    },
+    {
+      "id": "t2",
+      "speaker": "Speaker 2",
+      "start": 23.7,
+      "end": 53.94,
+      "text": "Yeah, and what what I'm seeing is we we created this pretty sophisticated taxonomy with prefixes and postfixes to talk about these things. But in reality we've only got two of them. And it's we keep forgetting and we have a hard time discussing this thing. So I'd rather just name them simply some two names for what they are rather than than using the taxonomy. But also like in F, I have this proposal of like, what if we just tracked as a KPI the percentage of total MRs that come from the community over time? And we would see that dropping."
+    },
+    {
+      "id": "t3",
+      "speaker": "Speaker 2",
+      "start": 54.74,
+      "end": 54.82,
+      "text": "I"
+    },
+    {
+      "id": "t4",
+      "speaker": "Speaker 1",
+      "start": 54.82,
+      "end": 57.06,
+      "text": "love that. I love that. Let's do that instead."
+    },
+    {
+      "id": "t5",
+      "speaker": "Speaker 2",
+      "start": 57.78,
+      "end": 58.1,
+      "text": "Okay."
+    },
+    {
+      "id": "t6",
+      "speaker": "Speaker 1",
+      "start": 58.58,
+      "end": 70.66,
+      "text": "But the the the the thing the thing why we have this complex thing is because you can game that. You want to game that, you just produce fewer MRs with the engineers of GitLab."
+    },
+    {
+      "id": "t7",
+      "speaker": "Speaker 1",
+      "start": 71.3,
+      "end": 75.78,
+      "text": "So if you drive that really hard and say this is your number one goal, it's very easy to achieve."
+    },
+    {
+      "id": "t8",
+      "speaker": "Speaker 2",
+      "start": 79.88,
+      "end": 91.96,
+      "text": "Yeah, so we have we have different metrics to prevent that from happening the same way that like support SLAs and SSAC kind of buttress one another. Um I think we're we're robust to that, but simplifying this would make these conversations go more."
+    },
+    {
+      "id": "t9",
+      "speaker": "Speaker 1",
+      "start": 92.52,
+      "end": 98.76,
+      "text": "If if you, as our CTO, don't even understand them, we went overboard. So I'm supportive. I did"
+    },
+    {
+      "id": "t10",
+      "speaker": "Speaker 2",
+      "start": 98.92,
+      "end": 105.8,
+      "text": "understand them, and I forgot when I was reviewing the stuff this morning. I'm like, there's a problem with this, and then you just remind me of the context. So yeah, if I can't hold it in my head."
+    },
+    {
+      "id": "t11",
+      "speaker": "Speaker 1",
+      "start": 108.68,
+      "end": 111.32,
+      "text": "It's what all our investors ask about. Let's do that."
+    },
+    {
+      "id": "t12",
+      "speaker": "Speaker 2",
+      "start": 111.64,
+      "end": 122.92,
+      "text": "Okay, cool. So um Lily, if you can work with uh Mac to make that transition, that would be great. And I'll bold the one that uh we're talking about F Roman normal three. Thanks."
+    },
+    {
+      "id": "t13",
+      "speaker": "Speaker 3",
+      "start": 123.16,
+      "end": 140.3,
+      "text": "Uh I I'm on the call. Sorry, I was a bit late. Uh uh timeline. We do have PIs on the raw number of community MRs, and we can make make the shift. Uh and wider confirming from the definition, I think wider only counts for community. And that's that's what the definition is."
+    },
+    {
+      "id": "t14",
+      "speaker": "Speaker 2",
+      "start": 142.22,
+      "end": 142.86,
+      "text": "Cool."
+    },
+    {
+      "id": "t15",
+      "speaker": "Speaker 2",
+      "start": 143.66,
+      "end": 146.94,
+      "text": "All right, so uh number six then, Christopher."
+    },
+    {
+      "id": "t16",
+      "speaker": "Speaker 5",
+      "start": 150.68,
+      "end": 170.2,
+      "text": "Sorry, I was looking up to see if I had the percentage uh graph because I think we played around with this at one point and had a draft of that, um, probably about five months back, if I can remember Lily. Um uh just an FYI, uh the month of February. If you were looking at any particular metrics, uh particularly in development at MR8. Um"
+    },
+    {
+      "id": "t17",
+      "speaker": "Speaker 5",
+      "start": 170.88,
+      "end": 179.68,
+      "text": "Uh we haven't had updates in four days. Uh there's a apparently a lag issue that's been uh problematic uh uh for the data team to basically get uh"
+    },
+    {
+      "id": "t18",
+      "speaker": "Speaker 5",
+      "start": 180.4,
+      "end": 184.8,
+      "text": "updated messages uh updated metrics and they're working on that."
+    },
+    {
+      "id": "t19",
+      "speaker": "Speaker 6",
+      "start": 186.08,
+      "end": 188.0,
+      "text": "I'm sorry, Mike, you got the next one."
+    },
+    {
+      "id": "t20",
+      "speaker": "Speaker 3",
+      "start": 190.06,
+      "end": 198.14,
+      "text": "Uh so yeah, I I uh there's some some color there on on the on mitigation, the the lag later on. Uh onto"
+    },
+    {
+      "id": "t21",
+      "speaker": "Speaker 3",
+      "start": 199.02,
+      "end": 203.5,
+      "text": "on to seven, uh we continue as an FYI in addition to the KPI status."
+    },
+    {
+      "id": "t22",
+      "speaker": "Speaker 6",
+      "start": 203.9,
+      "end": 219.92,
+      "text": "I'm sorry, Mac, I wanted to just touch on the Postgres uh replication issue there, real quick. Um I've I've been trying to get my arms wrapped around it. Um, do we have the right attention to this? This is kind of uh, Eric, I don't know if you were commenting on uh"
+    },
+    {
+      "id": "t23",
+      "speaker": "Speaker 6",
+      "start": 221.04,
+      "end": 234.76,
+      "text": "hinting towards this in the last meeting around some of the infrastructure improvements on the product side. I'm just not quite sure whose responsibility it is to focus on getting. A handle on some of the constraints we have in replication."
+    },
+    {
+      "id": "t24",
+      "speaker": "Speaker 2",
+      "start": 235.56,
+      "end": 252.44,
+      "text": "Yeah, the uh what I was mentioning in the in the product key review about an hour ago is I think is sort of like unrelated. Um and so I think the DRI needs to be your kind of data engineering team, but of course there's a dependency on infrastructure because that's where the data is being piped from. They they do own that data source."
+    },
+    {
+      "id": "t25",
+      "speaker": "Speaker 7",
+      "start": 253.3,
+      "end": 260.66,
+      "text": "Yeah, I'll say for the replication lag on that slave host where, I'm sorry, not the on the the uh"
+    },
+    {
+      "id": "t26",
+      "speaker": "Speaker 7",
+      "start": 261.3,
+      "end": 263.54,
+      "text": "secondary host where um"
+    },
+    {
+      "id": "t27",
+      "speaker": "Speaker 7",
+      "start": 264.18,
+      "end": 279.7,
+      "text": "uh the data is being pulled from, like the infrastructure would be the DRA for that. And so um any escalations, but I'll I'll own those and I know we have uh an action plan for that as far as creating uh another dedicated host um just for the the data team to pull from."
+    },
+    {
+      "id": "t28",
+      "speaker": "Speaker 6",
+      "start": 281.42,
+      "end": 281.74,
+      "text": "Okay."
+    },
+    {
+      "id": "t29",
+      "speaker": "Speaker 6",
+      "start": 282.94,
+      "end": 299.42,
+      "text": "I did ask uh I saw that issue and I did talk to uh Craig Gomes a little bit as well on the database side just to see if there's some database improvements. And I'm still trying to figure out, you know, if it's truly just a dedicated computational sort of resource, a server."
+    },
+    {
+      "id": "t30",
+      "speaker": "Speaker 6",
+      "start": 300.08,
+      "end": 306.88,
+      "text": "Or if there's actually some some database tuning that needs to occur. Do you have a sense of that?"
+    },
+    {
+      "id": "t31",
+      "speaker": "Speaker 7",
+      "start": 307.28,
+      "end": 332.64,
+      "text": "There's so I'd say it's it's three different things. Um, it's having a dedicated host that doesn't have conflicting query traffic coming from um other other uh workloads. Um there are some uh tuning performance or uh tuning improvements to be made, and then there's also improvements in, and this is where it does maybe relate a little bit to what the topic was."
+    }
+  ],
+  "loops": [
+    {
+      "id": "loop-replication-owner",
+      "turns": [
+        "t22",
+        "t23"
+      ],
+      "status": "answered",
+      "answer_turns": [
+        "t24",
+        "t27"
+      ],
+      "description": "Whether Postgres replication lag has the right attention and whose responsibility it is"
+    },
+    {
+      "id": "loop-host-vs-tuning",
+      "turns": [
+        "t29",
+        "t30"
+      ],
+      "status": "answered",
+      "answer_turns": [
+        "t31"
+      ],
+      "description": "Whether the replication lag needs a dedicated server or database tuning"
+    }
+  ]
+}

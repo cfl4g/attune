@@ -1,0 +1,1 @@
+{"audio_s":532.56,"compute_s":358.545,"errors":0,"files":50,"label":"","language":"da","load_ms":34.591,"max_audio_ms":0,"mode":"offline","model":"/stage/whisper-large-v3-turbo-danish-Q8_0.gguf","vad_chunking":false,"warm_ms":8461.867,"x_realtime":1.485}

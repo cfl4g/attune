@@ -1,0 +1,9 @@
+# A recorded sequence of engine events (invented, no real meeting).
+# Danish live refinement: a draft with wrong words and a stray filler, then
+# the utterance heard again replaces every word in its stretch.
+{"at": 0.6, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 1.0}]}}}
+{"at": 1.0, "speech": {"partial": [{"text": "Vi", "start": 0.3, "end": 0.5}]}}
+{"at": 1.6, "speech": {"final": [{"text": "Vi", "start": 0.3, "end": 0.5}, {"text": "sær", "start": 0.5, "end": 0.9}, {"text": "øh", "start": 1.0, "end": 1.1}]}}
+{"at": 2.0, "speaker": {"segments": {"closed": [{"speaker": 0, "start": 0.0, "end": 2.2}]}}}
+{"at": 2.4, "speech": {"partial": [{"text": "på", "start": 1.2, "end": 1.4}, {"text": "talene", "start": 1.4, "end": 2.1}]}}
+{"at": 4.6, "speech": {"replace": {"from": 0.0, "to": 3.8, "words": [{"text": "Vi", "start": 0.3, "end": 0.5}, {"text": "ser", "start": 0.5, "end": 0.9}, {"text": "på", "start": 1.2, "end": 1.4}, {"text": "tallene.", "start": 1.4, "end": 2.1}]}}}

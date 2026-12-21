@@ -1,0 +1,8 @@
+# Build transcribe.cpp's ggml for a portable CPU baseline, never tuned to the
+# machine that compiles it. Its build script does this on macOS only
+# (transcribe-cpp-sys build.rs, "macOS CPU floor"); on Linux ggml defaults to
+# GGML_NATIVE=ON, so a build cached by one CI runner died with SIGILL on a
+# runner whose CPU lacked an instruction it used. The build script reads this
+# variable and rebuilds when it changes. A value set in the environment wins.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF"

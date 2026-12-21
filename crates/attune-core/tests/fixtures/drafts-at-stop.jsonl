@@ -1,0 +1,7 @@
+# Draft words still pending when the meeting stops (invented, no real
+# meeting). The last partial reaches back over a word already final; that
+# copy is dropped. Stopping makes the remaining drafts final.
+{"at": 0.5, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 0.5}]}}}
+{"at": 1.0, "speech": {"final": [{"text": "We", "start": 0.1, "end": 0.4}, {"text": "agreed", "start": 0.45, "end": 0.9}]}}
+{"at": 1.4, "speaker": {"segments": {"open": [{"speaker": 0, "start": 0.0, "end": 1.4}]}}}
+{"at": 1.7, "speech": {"partial": [{"text": "agreed", "start": 0.45, "end": 0.9}, {"text": "to", "start": 1.0, "end": 1.2}, {"text": "ship", "start": 1.25, "end": 1.6}]}}

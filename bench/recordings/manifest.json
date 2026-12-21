@@ -1,0 +1,1237 @@
+{
+  "schema": 1,
+  "selection": "pre-inference by reference counts/filename order and AMI condition pairs, with NOTSOFAR room diversity where available; chosen before any engine ran on them",
+  "trained": {
+    "NOTSOFAR": "Nemotron 3 trained on NOTSOFAR train and dev, not eval; Sortformer v2.1 names the corpus and reports eval separately.",
+    "AMI": "Both models name AMI train and dev and report its test split separately.",
+    "AISHELL4": "Nemotron 3 trained on AISHELL-4 train only; Sortformer v2.1 does not say which splits.",
+    "VoxConverse": "Nemotron 3 trained on VoxConverse dev and test, these recordings included; Sortformer v2.1 names the corpus without saying which splits."
+  },
+  "recordings": [
+    {
+      "name": "notsofar-32060",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 3,
+      "seconds": 361.533,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32060/sc_meetup_0/ch0.wav",
+          "bytes": 11569088,
+          "sha256": "5908b285b6e68bea383a2a6272cc52619fed10df3fe028e7439ebdcd8701e671"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32060/gt_transcription.json",
+          "bytes": 159698,
+          "sha256": "f1dc9bf5d1fc430756bf0e5df6331c15e47e386d69e538e9bc219a7acefb8803"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32060/gt_meeting_metadata.json",
+          "bytes": 449,
+          "sha256": "004f1844c0716bd75ac1483bae8ad4188362e1b5bcfa2b53d29cf5b6b347c95c"
+        },
+        "reference.tsv": {
+          "bytes": 13751,
+          "sha256": "6ff8eb0a7b8b8d0b09ae08c79a4e314b3ae2d7a1e9d4d8906db10c1f777babb7",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32061",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 3,
+      "seconds": 359.438,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32061/sc_meetup_0/ch0.wav",
+          "bytes": 11502048,
+          "sha256": "ec3b51a3c6ac135e41daaeb5c836031ba92dea1afdf33a56f67963bcdd5bb2ea"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32061/gt_transcription.json",
+          "bytes": 163193,
+          "sha256": "356f0f30f1519dafc839d8cb220c2554e87566261792cb538458e33e5cd0ae3d"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32061/gt_meeting_metadata.json",
+          "bytes": 463,
+          "sha256": "2fd10bdc10cc1ccae7704829353c96eeb13e3dccb480ff89c8f200ad06c7f809"
+        },
+        "reference.tsv": {
+          "bytes": 14636,
+          "sha256": "088e24e0a727b991b02abdf138eef3fb90e2e5327c873760d936318acc47ec5b",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32062",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 3,
+      "seconds": 358.708,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32062/sc_meetup_0/ch0.wav",
+          "bytes": 11478688,
+          "sha256": "7d332dbccfaef8422e2207a29fb97cc4a59c995776990cfee355644f3997c483"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32062/gt_transcription.json",
+          "bytes": 135455,
+          "sha256": "7716873665bc66a1ef0921128d2116152e628b9cd164ba696542777eca5e4c11"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32062/gt_meeting_metadata.json",
+          "bytes": 451,
+          "sha256": "eed0f139e8f9d3a376c118e9280126945cc45392107823b08024f0a2311d37a4"
+        },
+        "reference.tsv": {
+          "bytes": 12143,
+          "sha256": "6bf120a8afd9895e3f8baf5e2ecad246cabcc361565342d87918a54dc0cc042d",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32000",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 4,
+      "seconds": 363.383,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32000/sc_meetup_0/ch0.wav",
+          "bytes": 11628288,
+          "sha256": "8b43d41c70b761cae7be761cfec5514d148548c37aa1b4f5ee9820f7f5d33b16"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32000/gt_transcription.json",
+          "bytes": 213302,
+          "sha256": "fc75f3bf418f527051b904b6ee68ea97b003aba215da95160806392b3eda08bc"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32000/gt_meeting_metadata.json",
+          "bytes": 461,
+          "sha256": "88afece0ea9f4a5b32d28924eb6675e90ea5416e0abab821656e5bdd8ed33156"
+        },
+        "reference.tsv": {
+          "bytes": 18800,
+          "sha256": "3e07779515d425f6af5ff139ba752f9d951a87688bfb71bb0fad5b3c50bd7b4c",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32250",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 4,
+      "seconds": 357.678,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32250/sc_meetup_0/ch0.wav",
+          "bytes": 11445728,
+          "sha256": "1efb518340a3f313e045c3d0eb463fc3a332293f0990cdf57dde4fa42ddfc0bc"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32250/gt_transcription.json",
+          "bytes": 187110,
+          "sha256": "d543072407b0e0a74b1c25c01fa6d9b6aecb7bb450eb46e2ebbd7fdb4a611dfb"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32250/gt_meeting_metadata.json",
+          "bytes": 488,
+          "sha256": "b565137ef167239eee76cea36c8e5a3a9012ca321946a81ade02771dc1b040e2"
+        },
+        "reference.tsv": {
+          "bytes": 15539,
+          "sha256": "60223f7fd43bfca41733751f2a5c8930f63ab6e3d78ff5be5532da8347e34634",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32310",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 4,
+      "seconds": 359.398,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32310/sc_meetup_0/ch0.wav",
+          "bytes": 11500768,
+          "sha256": "c9395aa79456e2935cf0c3882c38ede479ed5c12067b9c119bad019f2e69c3b5"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32310/gt_transcription.json",
+          "bytes": 169865,
+          "sha256": "22eab4ad129cbeeaef710282c0cd4f9589f8d0dd9c835437d9df088953e20cbf"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32310/gt_meeting_metadata.json",
+          "bytes": 476,
+          "sha256": "0264f77c14cace4233a6550aba3b55972fca31e38c076570fb76f3450ea93d0e"
+        },
+        "reference.tsv": {
+          "bytes": 13920,
+          "sha256": "0c606f04dd504d22e78d8247f770ede1de6a5159725480dad73709432cba7d41",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32020",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 5,
+      "seconds": 358.593,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32020/sc_meetup_0/ch0.wav",
+          "bytes": 11475008,
+          "sha256": "0ef06c2adb8230c76e83fa4a0498b607ec9fa07664b871c23545dd171637f4e5"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32020/gt_transcription.json",
+          "bytes": 199532,
+          "sha256": "ce98ad1b16b728f3610807b6bffcbb52698a0c4c6561dfd70b21e7dd70ad5635"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32020/gt_meeting_metadata.json",
+          "bytes": 520,
+          "sha256": "e384bc0b0416767b63eb524e02fa578a9f99a03fc49b9a383262d1ed04d235fa"
+        },
+        "reference.tsv": {
+          "bytes": 16801,
+          "sha256": "d45c24e3b35d997bb52a1f0af83e0f1997a1b75d42155e2c282d9aef00ce49f7",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32040",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 5,
+      "seconds": 359.198,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32040/sc_meetup_0/ch0.wav",
+          "bytes": 11494368,
+          "sha256": "6bf57d826b728625b1e31bd085bd68f2585f6446aa177092896016e87973f75e"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32040/gt_transcription.json",
+          "bytes": 192097,
+          "sha256": "5d182075a176157a2f3b9cc7e14b2f5cf2ef7227a1a5f8020fa56d5ee5a8e0de"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32040/gt_meeting_metadata.json",
+          "bytes": 532,
+          "sha256": "3cfb85f114aad64c96ca7d09fa361db5ee972d32017ab8d06e7378c103f82aef"
+        },
+        "reference.tsv": {
+          "bytes": 16505,
+          "sha256": "375cab73d79a9d03c09b40f69442135661415bd9fd2ffa82fa6cc40136c87058",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32080",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 5,
+      "seconds": 357.768,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32080/sc_meetup_0/ch0.wav",
+          "bytes": 11448608,
+          "sha256": "016bb14c7d85e44fdd77f38bb5673cf716814f722181d0128918429e5bcdb778"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32080/gt_transcription.json",
+          "bytes": 171604,
+          "sha256": "39e91508213d6dfedc97149c031487a8be45c6c5736a7a49b13745fcb78b6d3c"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32080/gt_meeting_metadata.json",
+          "bytes": 531,
+          "sha256": "e9b51f199e78d260eeac958728bae26518a5fcbc02c17ff8712e3e4134f37249"
+        },
+        "reference.tsv": {
+          "bytes": 14868,
+          "sha256": "617bde28b05568be8e864f7a9a4f09a75415d51c65879215f75a7ff760f2496f",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32175",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 6,
+      "seconds": 357.573,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32175/sc_meetup_0/ch0.wav",
+          "bytes": 11442368,
+          "sha256": "4a3215d1f1f2a6902d34b181dfb7059e592231949ac8f99256c2ec07f4981e06"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32175/gt_transcription.json",
+          "bytes": 191568,
+          "sha256": "e053ef757b3f54f4045eea627b861b2ace52930ec99851d92f26b942bf432b93"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32175/gt_meeting_metadata.json",
+          "bytes": 565,
+          "sha256": "23818e79a9d59cf3d0925aeada64468b306e1c17ee1c5a716ba2e5b6ec6d741c"
+        },
+        "reference.tsv": {
+          "bytes": 16055,
+          "sha256": "ec7a3400976bcf7f69f4351d203e67512cca65c85bf9e82594258865e0790292",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32178",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 6,
+      "seconds": 358.183,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32178/sc_meetup_0/ch0.wav",
+          "bytes": 11461888,
+          "sha256": "b0b9ad9b6bc6c835e05222a2568867be5feb9dcf1ad713760e87a109d3abfa76"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32178/gt_transcription.json",
+          "bytes": 182655,
+          "sha256": "adfe135007de6d429a968ad828a6acbb709b2efc7807030785ef6b0bfa2e8d59"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32178/gt_meeting_metadata.json",
+          "bytes": 576,
+          "sha256": "dbcb1379b178125bead12cad72bd3b1954ed666621a3e0e38586c70cf51e9a6c"
+        },
+        "reference.tsv": {
+          "bytes": 15914,
+          "sha256": "c582450944eac3ad0cbbea2aae6555310071a56934e3ce4e5714712bdba59497",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32179",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 6,
+      "seconds": 359.638,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32179/sc_meetup_0/ch0.wav",
+          "bytes": 11508448,
+          "sha256": "1e928509537eeba0607e421eaa2584b67feaf92b88c8d0693ffb127105f07f0a"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32179/gt_transcription.json",
+          "bytes": 212397,
+          "sha256": "588c429a7453aa6f11a8215f4ca44836ce27d3718fef434287e1a29700754e58"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32179/gt_meeting_metadata.json",
+          "bytes": 549,
+          "sha256": "184cb7c06636379d271872346ef01b752319d497024e2df3cfe0737c50685004"
+        },
+        "reference.tsv": {
+          "bytes": 17411,
+          "sha256": "d61de057ee853d91e3463bbc3cad933da60bdb270910eb4f0e422f9047653a36",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32100",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 7,
+      "seconds": 478.163,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32100/sc_meetup_0/ch0.wav",
+          "bytes": 15301248,
+          "sha256": "e92dd4d932aee6ad386da21d18eb5831b573572bba9def62a931c4a1f6fa8efa"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32100/gt_transcription.json",
+          "bytes": 298285,
+          "sha256": "54c04855f009f82f2701387f3f5f1c9669f6d78a488868a502777acb24419608"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32100/gt_meeting_metadata.json",
+          "bytes": 624,
+          "sha256": "be7a627ba0592c90a3bdbdc909025a5ce584da839b18d47d00fb19ddb09611eb"
+        },
+        "reference.tsv": {
+          "bytes": 25348,
+          "sha256": "4c63e946bbcfd4e718de26697039c1a8db2ac5f466c6482ee29c9767ca4359e2",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32101",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 7,
+      "seconds": 476.868,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32101/sc_meetup_0/ch0.wav",
+          "bytes": 15259808,
+          "sha256": "0eafea03fc85f35d2f32ac6460faa7e03110cf42ce28e6b2aed05eebcf726317"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32101/gt_transcription.json",
+          "bytes": 335133,
+          "sha256": "dec3d6f8862abf6f3d9ec355d77aeb5a0cd7c254ea33bce0cc294f2477f1299f"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32101/gt_meeting_metadata.json",
+          "bytes": 610,
+          "sha256": "ff55cd45c00347e364bc42b755e3bfbaa390e60fd58b6d5a6a74871c56b42edc"
+        },
+        "reference.tsv": {
+          "bytes": 25619,
+          "sha256": "a493c8989d17cbb016857015066c7875dacee57771dd13693c78402e4de0fb4d",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "notsofar-32102",
+      "corpus": "NOTSOFAR",
+      "split": "eval 240825.1",
+      "language": "en",
+      "condition": "single distant sc_meetup_0/ch0",
+      "speakers": 7,
+      "seconds": 478.643,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32102/sc_meetup_0/ch0.wav",
+          "bytes": 15316608,
+          "sha256": "913433449436e84c39e1b7f43a3d3de7e906ef11702e860dbb9f8eb8ce34fd9d"
+        },
+        "transcription.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32102/gt_transcription.json",
+          "bytes": 322722,
+          "sha256": "7dc5b618f3c6964f811ea3b14d9ddb6bb942b43db6fb623333ba4f76f984b83a"
+        },
+        "metadata.json": {
+          "url": "https://huggingface.co/datasets/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/eval_set/240825.1_eval_full_with_GT/MTG/MTG_32102/gt_meeting_metadata.json",
+          "bytes": 645,
+          "sha256": "2baf084e722e7b2a348fa517b8bf66df2612c8cc41ccf7c91a8987d22475eb7f"
+        },
+        "reference.tsv": {
+          "bytes": 28159,
+          "sha256": "1221934bb42effc207dabf459d32862d34ae8aac12c1eb0575136639fa0dfe67",
+          "derived": "manual words merged with gap<=0.3s excluding annotation tags"
+        }
+      }
+    },
+    {
+      "name": "ami-es2004a-ihm",
+      "corpus": "AMI",
+      "split": "test",
+      "language": "en",
+      "condition": "Mix-Headset",
+      "speakers": 4,
+      "seconds": 1049.355,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2004a/audio/ES2004a.Mix-Headset.wav",
+          "bytes": 33579394,
+          "sha256": "3e2560b19bee6952c7c7ce041b0f1ea8a7ea9468044c4eea79d2a2c67e24ab0f"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/67c2d539286e89f68952d5dcf83912bd9f01dfae/only_words/rttms/test/ES2004a.rttm",
+          "sha256": "9869c6146c2fd9595403edb36c2caeda65c12ffa2c0af4ce48d6814b673fd5a9"
+        },
+        "reference.tsv": {
+          "bytes": 11482,
+          "sha256": "9befe471c20abcd41b6e6ee6f3e275e6561b86e4368d7ae4bc5a42e26ff770c5",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "ami-es2004a-sdm",
+      "corpus": "AMI",
+      "split": "test",
+      "language": "en",
+      "condition": "Array1-01",
+      "speakers": 4,
+      "seconds": 1049.355,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2004a/audio/ES2004a.Array1-01.wav",
+          "bytes": 33579394,
+          "sha256": "6936edac5d0904fc5c4ab175546c5cc5366601fdc1b1e5183a6ea2c10f05d150"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/67c2d539286e89f68952d5dcf83912bd9f01dfae/only_words/rttms/test/ES2004a.rttm",
+          "sha256": "9869c6146c2fd9595403edb36c2caeda65c12ffa2c0af4ce48d6814b673fd5a9"
+        },
+        "reference.tsv": {
+          "bytes": 11482,
+          "sha256": "9befe471c20abcd41b6e6ee6f3e275e6561b86e4368d7ae4bc5a42e26ff770c5",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "ami-is1009a-ihm",
+      "corpus": "AMI",
+      "split": "test",
+      "language": "en",
+      "condition": "Mix-Headset",
+      "speakers": 4,
+      "seconds": 838.833,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/IS1009a/audio/IS1009a.Mix-Headset.wav",
+          "bytes": 26844093,
+          "sha256": "6eb5a0ede0d9e72794f976ce7bea5b78133eae969f99b4c5418b43c2468d25b1"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/67c2d539286e89f68952d5dcf83912bd9f01dfae/only_words/rttms/test/IS1009a.rttm",
+          "sha256": "ba38d35ca567f3f1e061d90fdc33579ce60d2060fc8664eaeb77d2e0fcd88b01"
+        },
+        "reference.tsv": {
+          "bytes": 8644,
+          "sha256": "7f4bdb01de9709765be81921b0ad99d6c02879ab1848222fadf2b96ce34c7214",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "ami-is1009a-sdm",
+      "corpus": "AMI",
+      "split": "test",
+      "language": "en",
+      "condition": "Array1-01",
+      "speakers": 4,
+      "seconds": 838.997,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/IS1009a/audio/IS1009a.Array1-01.wav",
+          "bytes": 26849383,
+          "sha256": "23fd54fd6dbe23870f10317b256f7c648fe0fd587e56d2f940840309f1578b60"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/67c2d539286e89f68952d5dcf83912bd9f01dfae/only_words/rttms/test/IS1009a.rttm",
+          "sha256": "ba38d35ca567f3f1e061d90fdc33579ce60d2060fc8664eaeb77d2e0fcd88b01"
+        },
+        "reference.tsv": {
+          "bytes": 8644,
+          "sha256": "7f4bdb01de9709765be81921b0ad99d6c02879ab1848222fadf2b96ce34c7214",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "ami-ts3003a-ihm",
+      "corpus": "AMI",
+      "split": "test",
+      "language": "en",
+      "condition": "Mix-Headset",
+      "speakers": 4,
+      "seconds": 1505.643,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/TS3003a/audio/TS3003a.Mix-Headset.wav",
+          "bytes": 48180608,
+          "sha256": "b6ce59ff735c234afdd94b13744aa26f6785af746170543fd03b33160e920a6d"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/67c2d539286e89f68952d5dcf83912bd9f01dfae/only_words/rttms/test/TS3003a.rttm",
+          "sha256": "57137f098ee3be9b8d77c9faa4b16e9155e821bdbf21b974dd8771d7e646d185"
+        },
+        "reference.tsv": {
+          "bytes": 11517,
+          "sha256": "2d9f1beb28b92e4194ba4db7a85883d0198ec1c5000c40aa6c38527ff5960c4a",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "ami-ts3003a-sdm",
+      "corpus": "AMI",
+      "split": "test",
+      "language": "en",
+      "condition": "Array1-01",
+      "speakers": 4,
+      "seconds": 1505.643,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "held out"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/TS3003a/audio/TS3003a.Array1-01.wav",
+          "bytes": 48183678,
+          "sha256": "46f81fb403e40a98c1b694c842404c0db24f3a6c67397b247faf0d3f42cf9163"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/67c2d539286e89f68952d5dcf83912bd9f01dfae/only_words/rttms/test/TS3003a.rttm",
+          "sha256": "57137f098ee3be9b8d77c9faa4b16e9155e821bdbf21b974dd8771d7e646d185"
+        },
+        "reference.tsv": {
+          "bytes": 11517,
+          "sha256": "2d9f1beb28b92e4194ba4db7a85883d0198ec1c5000c40aa6c38527ff5960c4a",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "aishell-s_r003s01c01",
+      "corpus": "AISHELL4",
+      "split": "test",
+      "language": "zh",
+      "condition": "single distant array channel0",
+      "speakers": 5,
+      "seconds": 2220.529,
+      "licence": "CC-BY-SA-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "source.flac": {
+          "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/wav/S_R003S01C01.flac",
+          "bytes": 255177109,
+          "sha256": "e4a8a76315b7dabe63f43e2364486d9dee989ddcf111d73dc3eae47d86838cd0"
+        },
+        "source.rttm": {
+          "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/TextGrid/S_R003S01C01.rttm",
+          "bytes": 46995,
+          "sha256": "1fe23bd4aef6575bfe61f0bc4875bc54fb39044ec013c6383546217ccf3e56e5"
+        },
+        "meeting.wav": {
+          "bytes": 71056972,
+          "sha256": "ac0af6bb4b07c2738c709cf4538d3af9fbf8620323a6323dc69494c17c2ec83c",
+          "derived": "FLAC channel0, PCM16, original sample rate"
+        },
+        "reference.tsv": {
+          "bytes": 34001,
+          "sha256": "28b6c706ef1bd22be2e3eb8c81fbd48bc2a602aa834f42a3d5a9c293ec762a2c",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "aishell-m_r003s01c01",
+      "corpus": "AISHELL4",
+      "split": "test",
+      "language": "zh",
+      "condition": "single distant array channel0",
+      "speakers": 6,
+      "seconds": 2282.21,
+      "licence": "CC-BY-SA-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "source.flac": {
+          "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/wav/M_R003S01C01.flac",
+          "bytes": 252564853,
+          "sha256": "26b4cd2045077e3db7170c376db3cb63b469d208e1d474155721911b3fe9866a"
+        },
+        "source.rttm": {
+          "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/TextGrid/M_R003S01C01.rttm",
+          "bytes": 42175,
+          "sha256": "bf67a4df2f2d2ae78cccfeefc47ca4244db043e6bbc7a44f83dc9b3d3ee3af57"
+        },
+        "meeting.wav": {
+          "bytes": 73030764,
+          "sha256": "57176fb242382acb813cbb028dc875c96b54ab6ac33510103a65c4368c910861",
+          "derived": "FLAC channel0, PCM16, original sample rate"
+        },
+        "reference.tsv": {
+          "bytes": 30565,
+          "sha256": "a9d0121d914df0c0b77321ef26ad79fa81b3651ab191e6dfe4989c7d55e5a6fd",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "aishell-l_r004s01c01",
+      "corpus": "AISHELL4",
+      "split": "test",
+      "language": "zh",
+      "condition": "single distant array channel0",
+      "speakers": 7,
+      "seconds": 2195.433,
+      "licence": "CC-BY-SA-4.0",
+      "trained": {
+        "nemotron": "held out",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "source.flac": {
+          "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/wav/L_R004S01C01.flac",
+          "bytes": 254827193,
+          "sha256": "3c41b70079fb3220e3e8de4bb5dd1c1c54c33978a7d40d58a00332285dbef613"
+        },
+        "source.rttm": {
+          "url": "https://huggingface.co/datasets/AISHELL/AISHELL-4/resolve/aada72727856313b19d4a030383c426364931dbf/test/TextGrid/L_R004S01C01.rttm",
+          "bytes": 37465,
+          "sha256": "480f09905c8e57a2e1d9124eab14099c84afbd65f92c4c99aabd59257b0a5e5f"
+        },
+        "meeting.wav": {
+          "bytes": 70253900,
+          "sha256": "c6ec0905d6c09af05348cf3a5393a7affd857badd20f7a3ee5128d63c8380839",
+          "derived": "FLAC channel0, PCM16, original sample rate"
+        },
+        "reference.tsv": {
+          "bytes": 26952,
+          "sha256": "f4528069eb947ea63334f52c5b4f13b5ea6df7935bab8fa4fb3fa7d813952d7f",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-bjruf",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 2,
+      "seconds": 360.512,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/bjruf.wav",
+          "bytes": 11536462,
+          "sha256": "24047b068f221fc14f64e035000f1c07b0258fcca5592424e0f7f16eec0645ab"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/bjruf.rttm",
+          "bytes": 5906,
+          "sha256": "5af1e0b5a0517f2698881ffb6afa869788e9e4626d5632217c00bbd88100e64a"
+        },
+        "reference.tsv": {
+          "bytes": 3706,
+          "sha256": "49a09b7a94d334ff4374a14c283a1bcef3fea1301bf7c7a6f414539cae8caba8",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-crorm",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 2,
+      "seconds": 911.168,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/crorm.wav",
+          "bytes": 29157454,
+          "sha256": "dd3544504bdd5aad8b54f20c5f4735db08045d11a912cce78d9c42d4e22dc444"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/crorm.rttm",
+          "bytes": 3072,
+          "sha256": "8cbe34795d14a7710fd247d86ae5d7f87c7efa2022fb5a961c1cae36dc952a89"
+        },
+        "reference.tsv": {
+          "bytes": 1950,
+          "sha256": "60b870f889f1c60d5b332653e34a87df77119845830eda942bc2e6cec15855ae",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-gylzn",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 2,
+      "seconds": 363.648,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/gylzn.wav",
+          "bytes": 11636814,
+          "sha256": "9018d9c65f8cd594b95e2cd843531866d154d8f8313916e576d971c58262434d"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/gylzn.rttm",
+          "bytes": 1555,
+          "sha256": "c18d171b16e0457cd55892a7a5b92655bd9cc77eb7f90bafa25bfae84382dcb9"
+        },
+        "reference.tsv": {
+          "bytes": 988,
+          "sha256": "09137c7e5553023f9b826a79765dc7f9f7d8962ae19f3bd1526bb450b00c521b",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-auzru",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 8,
+      "seconds": 515.904,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/auzru.wav",
+          "bytes": 16509006,
+          "sha256": "b47a113a184a6105665a4d6f4e90282fe2a27b823ae3e27b89eb8f08478f1af8"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/auzru.rttm",
+          "bytes": 1808,
+          "sha256": "7df2ff9dc5aa114a25d5fe9f2b5a9a86641a639dee9431f4609dfeb0fa86a8f4"
+        },
+        "reference.tsv": {
+          "bytes": 1156,
+          "sha256": "03fa116d3c38537b8eb846345c75259e270fd11b9b6949dc455d972a8ebfc870",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-hcyak",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 8,
+      "seconds": 303.68,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/hcyak.wav",
+          "bytes": 9717838,
+          "sha256": "720dc1b1586e12d8fe1d2135c79eda62f014fe330489c4f30d17daafe489dd2e"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/hcyak.rttm",
+          "bytes": 1916,
+          "sha256": "e8c8677974274654defb9f18fd1e8d0125ce2b5fc99bd858cf4af3d6c10e097b"
+        },
+        "reference.tsv": {
+          "bytes": 1218,
+          "sha256": "6dbf54427d935618532831089717b7163fae12665a815ffef7818963206ccb81",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-kmjvh",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 8,
+      "seconds": 452.736,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/kmjvh.wav",
+          "bytes": 14487630,
+          "sha256": "6e6ead9f64241c79f5f1c7907eed83a06b6f2acbb81bb54bd83048ef3db3f2bc"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/kmjvh.rttm",
+          "bytes": 8061,
+          "sha256": "d080b3f18fe7273c70437ec1e773e9a1e4cb813879115aadfaf83b389a50e349"
+        },
+        "reference.tsv": {
+          "bytes": 5115,
+          "sha256": "56681a28e5e4195724ff530b8d70576d75be3a992ec4ca45883b07c5cca5bbf9",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-bvqnu",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 9,
+      "seconds": 572.736,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/bvqnu.wav",
+          "bytes": 18327630,
+          "sha256": "7d0bcea6fa9f0d700710b988020ed2777e8c407114926be17f73ec5e7a1517c2"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/bvqnu.rttm",
+          "bytes": 5103,
+          "sha256": "e9fb478809368b7a05c0591837c6a6c208f75189a1a99c322ff797f03c4dbae3"
+        },
+        "reference.tsv": {
+          "bytes": 3234,
+          "sha256": "05cbfd57fb6a67c59c56e475c6ed9d2540c72ec45e0f8dd19bad524b8d1d0264",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-clfcg",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 9,
+      "seconds": 318.72,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/clfcg.wav",
+          "bytes": 10199118,
+          "sha256": "14e5cd51696cc5a7005cdfe14b13e09f00b35d34226993a50753844c3a5b9798"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/clfcg.rttm",
+          "bytes": 4004,
+          "sha256": "973437e4fa614488e9111b5848e4b98e15d12d93c0b476e01e0683cbc4a95591"
+        },
+        "reference.tsv": {
+          "bytes": 2528,
+          "sha256": "333988e7887aab2d81a29a01e19829f8d7cc30bc85d9e8e702e3988c64838162",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-ikhje",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 9,
+      "seconds": 870.592,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/ikhje.wav",
+          "bytes": 27859022,
+          "sha256": "9a093917ca6d494df67d098b1cb3441e042d492c135f7a625047ad3e3acc95d3"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/ikhje.rttm",
+          "bytes": 6616,
+          "sha256": "5ec61dda0b4ef91af08229b8ab026c111322a17984cbd7bb1da673c9dcb12a1a"
+        },
+        "reference.tsv": {
+          "bytes": 4202,
+          "sha256": "e977c63a6264bbae752a9d58ca98e8ad705c7880904d9a0dbf326abb8d40cb21",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-kgjaa",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 10,
+      "seconds": 1200.064,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/kgjaa.wav",
+          "bytes": 38402126,
+          "sha256": "e87749c31f73c2b0ac24c4b76f3760d50516be9e0eefcfdb73fcf2d516a29d4d"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/kgjaa.rttm",
+          "bytes": 5261,
+          "sha256": "933472de0f416b3cce0c230700a575814e003c09812d215bcfec2bb1b446429b"
+        },
+        "reference.tsv": {
+          "bytes": 3345,
+          "sha256": "8ecd2b28a3d842f509ccec727ea5ff31fd203f0c235900b01892e16a2010b467",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-mxduo",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 10,
+      "seconds": 1200.064,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/mxduo.wav",
+          "bytes": 38402126,
+          "sha256": "f9c60a4aa72a9f7e434031febd51100a522e77ccb145e8a04df99e8456969a00"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/mxduo.rttm",
+          "bytes": 8152,
+          "sha256": "985bb056a8b7b7c8d232d6a5c337309e37c80ae05b0ffc094e6690de39e0ea4c"
+        },
+        "reference.tsv": {
+          "bytes": 5238,
+          "sha256": "ab61f5d8bdd37d3429b64cfd489dc9bf04fff0f5881ce915187d9fab81ad42e2",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    },
+    {
+      "name": "vox-nlvdr",
+      "corpus": "VoxConverse",
+      "split": "test v0.3",
+      "language": "mostly en, not checked per recording",
+      "condition": "edited broadcast/web audio",
+      "speakers": 10,
+      "seconds": 1200.064,
+      "licence": "CC-BY-4.0",
+      "trained": {
+        "nemotron": "trained on",
+        "sortformer": "not disclosed"
+      },
+      "files": {
+        "meeting.wav": {
+          "url": "https://mm.kaist.ac.kr/datasets/voxconverse/data/voxconverse_test_wav.zip",
+          "zipMember": "voxconverse_test_wav/nlvdr.wav",
+          "bytes": 38402126,
+          "sha256": "37b1bfa1abbbabbe9015dba499e7689330d132fb2445aa371df62f9297e3fcdf"
+        },
+        "source.rttm": {
+          "url": "https://raw.githubusercontent.com/joonson/voxconverse/24bf60be297701cd7e4ef18550c6d390c1b87365/test/nlvdr.rttm",
+          "bytes": 8552,
+          "sha256": "28b1a242bdfe0bfd8a96a7aacd61ee597fe20e377bde02352fd5ecc5e3261947"
+        },
+        "reference.tsv": {
+          "bytes": 5479,
+          "sha256": "9f8ca7dfda3c276abac0a08c257b512b36687279676cf26e43b51ba11169ecca",
+          "derived": "RTTM start/duration/speaker, blank text"
+        }
+      }
+    }
+  ],
+  "beside": {
+    "purpose": "two recognizers resource contention; independent real recordings, not a conversational quality score",
+    "microphone": {
+      "from": "AMI ES2004a Headset-0, its first 478.163 s",
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2004a/audio/ES2004a.Headset-0.wav",
+      "sourceBytes": 33579394,
+      "sourceSha256": "abb4917719c6e033b066fbd400b6d37fe46ddd62c89b513f77016a51f54e2ad1",
+      "frames": 7650602,
+      "sha256": "07b42382ebd78a8ec905d89178f8710fb2ff95e63d7982cb393ec59d9cf81ea5",
+      "licence": "CC-BY-4.0"
+    },
+    "system": "notsofar-32100"
+  }
+}
