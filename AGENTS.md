@@ -278,7 +278,10 @@ Windows x86_64 MSI (`scripts/package-windows.ps1`). Dispatching `release.yml` ma
 The run stops before it builds when the tag does not name the version in `Cargo.toml`:
 the app reports that version, and the update check refuses a DMG whose app has another.
 Rerunning a release publishes only what is missing and leaves already-published assets
-untouched.
+untouched. `.github/workflows/retry-hosted-runner.yml` (`scripts/retry-hosted-runner.py`)
+checks every 15 minutes and re-runs failed jobs when GitHub cancels a hosted runner
+before any step starts due to arm64 capacity limits (up to 8 attempts on `main` CI and
+24 on Release, with a 10-minute cooldown).
 
 GitHub repository secrets and variables (Settings > Secrets and variables > Actions):
 

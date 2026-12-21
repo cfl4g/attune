@@ -1,0 +1,46 @@
+name: Retry Hosted Runner
+
+# Retries CI (on main) and Release runs whose only unsuccessful jobs failed
+# because GitHub could not acquire a hosted runner (for example macOS arm64
+# capacity timeouts). Runs on a 15-minute schedule from the default branch so
+# repeated retries work without a PAT (reruns triggered via GITHUB_TOKEN do not
+# fire workflow_run again).
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Evaluate runs without triggering reruns"
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: retry-hosted-runner
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Check and retry unacquired hosted jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check completed CI and Release runs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/retry-hosted-runner.py "${args[@]}"
