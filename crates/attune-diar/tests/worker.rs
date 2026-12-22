@@ -302,11 +302,10 @@ fn a_model_failure_fails_the_meetings_diarizer() {
     let mut diarizer = diarizer(&engine, Box::new(Stable::default()));
     diarizer.prepare().unwrap();
     diarizer.feed(&packet(0)).unwrap();
-    diarizer.feed(&packet(1)).unwrap();
-    assert_eq!(
-        diarizer.settle().unwrap_err(),
-        EngineError("the model failed".into())
-    );
+    // The engine runs on another thread, so packet 1's failure may arrive
+    // during `feed` itself or when `settle` waits for it.
+    let result = diarizer.feed(&packet(1)).and_then(|_| diarizer.settle());
+    assert_eq!(result.unwrap_err(), EngineError("the model failed".into()));
 }
 
 #[test]
