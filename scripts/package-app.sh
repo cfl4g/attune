@@ -17,6 +17,8 @@
 #                              (`xcrun notarytool store-credentials`): notarizes
 #                              and staples the app, then the DMG. Needs the
 #                              Developer ID identity and a clean checkout.
+#   ATTUNE_SIGNING_KEYCHAIN    optional keychain path passed to `codesign
+#                              --keychain` and `notarytool --keychain`.
 #
 # ATTUNE_BUILD_PROFILE and ATTUNE_BUILD_NUMBER pass through to build-app.sh,
 # which builds with Apple's toolchain whatever the caller's shell puts first.
@@ -28,6 +30,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$root/scripts/app-identity.sh"
 attune_build_environment "$root"
 identity=$(attune_identity)
+keychain=${ATTUNE_SIGNING_KEYCHAIN:-}
 notary=${ATTUNE_NOTARY_PROFILE:-}
 
 if [[ -n "$notary" ]]; then
@@ -46,7 +49,11 @@ if [[ -n "$notary" ]]; then
 fi
 
 notarize() {
-    xcrun notarytool submit "$1" --keychain-profile "$notary" --wait >&2
+    local notary_args=(--keychain-profile "$notary" --wait)
+    if [[ -n "$keychain" ]]; then
+        notary_args+=(--keychain "$keychain")
+    fi
+    xcrun notarytool submit "$1" "${notary_args[@]}" >&2
     # Stapling needs an accepted ticket, so it also confirms Apple accepted it.
     xcrun stapler staple "$2" >&2
     xcrun stapler validate "$2" >&2
@@ -76,7 +83,11 @@ hdiutil create -quiet -fs APFS -format ULFO -volname "$ATTUNE_APP_NAME" \
     -srcfolder "$work/staging" "$dmg"
 
 if [[ "$identity" != "-" ]]; then
-    codesign --force --timestamp --sign "$identity" "$dmg" >&2
+    dmg_sign_flags=(--force --timestamp --sign "$identity")
+    if [[ -n "$keychain" ]]; then
+        dmg_sign_flags+=(--keychain "$keychain")
+    fi
+    codesign "${dmg_sign_flags[@]}" "$dmg" >&2
 fi
 if [[ -n "$notary" ]]; then
     notarize "$dmg" "$dmg"

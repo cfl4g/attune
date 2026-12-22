@@ -16,7 +16,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/attune-app-identity.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 # No identity from the caller's environment: the check needs no secrets.
-unset ATTUNE_CODESIGN_IDENTITY ATTUNE_NOTARY_PROFILE
+unset ATTUNE_CODESIGN_IDENTITY ATTUNE_NOTARY_PROFILE ATTUNE_SIGNING_KEYCHAIN
 bundle=$("$root/scripts/build-app.sh")
 "$root/scripts/validate-app.sh" "$bundle" >/dev/null
 echo "The built bundle passes: $bundle"

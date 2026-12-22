@@ -17,6 +17,9 @@ name: Release
 #       into the macOS app as the repository its update check reads.
 #   ATTUNE_ALLOW_UNSIGNED_RELEASE (variable, "true")   opt in to publishing an
 #       unsigned or unnotarized macOS release.
+#   ATTUNE_MACOS_RELEASE_RUNNER (variable, "self-hosted")   optional; routes the
+#       macos job to a self-hosted Apple Silicon runner labeled
+#       attune-macos-release. Unset (the default): uses hosted macos-15.
 
 on:
   push:
@@ -33,7 +36,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: ${{ vars.ATTUNE_MACOS_RELEASE_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64","attune-macos-release"]') || 'macos-15' }}
     timeout-minutes: 120
     defaults:
       run:
@@ -48,7 +51,7 @@ jobs:
       - name: Signing paths
         run: |
           {
-            echo "SIGNING_KEYCHAIN=$RUNNER_TEMP/signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.keychain-db"
+            echo "ATTUNE_SIGNING_KEYCHAIN=$RUNNER_TEMP/signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.keychain-db"
             echo "SIGNING_CERT_FILE=$RUNNER_TEMP/signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p12"
             echo "ORIGINAL_KEYCHAINS_FILE=$RUNNER_TEMP/original-keychains-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
           } >> "$GITHUB_ENV"
@@ -64,6 +67,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
+          cache-bin: false
           prefix-key: v2-release-macos
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -127,8 +131,6 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           trap 'rm -f "$SIGNING_CERT_FILE"' EXIT
-          original_default=$(security default-keychain -d user | tr -d '"' | xargs)
-          echo "ORIGINAL_KEYCHAIN=$original_default" >> "$GITHUB_ENV"
           keychains=()
           : > "$ORIGINAL_KEYCHAINS_FILE"
           while IFS= read -r line; do
@@ -138,20 +140,19 @@ jobs:
               printf '%s\n' "$kc" >> "$ORIGINAL_KEYCHAINS_FILE"
             fi
           done < <(security list-keychains -d user)
-          if [[ -f "$SIGNING_KEYCHAIN" ]]; then
-            security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || rm -f "$SIGNING_KEYCHAIN"
+          if [[ -f "$ATTUNE_SIGNING_KEYCHAIN" ]]; then
+            security delete-keychain "$ATTUNE_SIGNING_KEYCHAIN" 2>/dev/null || rm -f "$ATTUNE_SIGNING_KEYCHAIN"
           fi
           keychain_password=$(openssl rand -hex 16)
-          security create-keychain -p "$keychain_password" "$SIGNING_KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$SIGNING_KEYCHAIN"
-          security unlock-keychain -p "$keychain_password" "$SIGNING_KEYCHAIN"
+          security create-keychain -p "$keychain_password" "$ATTUNE_SIGNING_KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$ATTUNE_SIGNING_KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$ATTUNE_SIGNING_KEYCHAIN"
           printf '%s' "$CERT_P12" | base64 --decode > "$SIGNING_CERT_FILE"
-          security import "$SIGNING_CERT_FILE" -k "$SIGNING_KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$SIGNING_KEYCHAIN" >/dev/null
-          security list-keychains -d user -s "$SIGNING_KEYCHAIN" "${keychains[@]}"
-          security default-keychain -d user -s "$SIGNING_KEYCHAIN"
+          security import "$SIGNING_CERT_FILE" -k "$ATTUNE_SIGNING_KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$ATTUNE_SIGNING_KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$ATTUNE_SIGNING_KEYCHAIN" "${keychains[@]}"
           if [[ -n "$APPLE_TEAM_ID" ]]; then
-            identities=$(security find-identity -v -p codesigning "$SIGNING_KEYCHAIN" \
+            identities=$(security find-identity -v -p codesigning "$ATTUNE_SIGNING_KEYCHAIN" \
               | sed -n 's/^ *[0-9][0-9]*) [0-9A-F]\{40\} "\([^"]*\)".*/\1/p')
             identity=$(grep -E "^Developer ID Application: .*\\(${APPLE_TEAM_ID}\\)\$" <<<"$identities" | head -n 1 || true)
             if [[ -z "$identity" ]]; then
@@ -161,7 +162,7 @@ jobs:
           else
             # Self-signed certificates in a fresh runner keychain are not trusted
             # by default, so omit -v when matching a non-notarized identity.
-            identities=$(security find-identity -p codesigning "$SIGNING_KEYCHAIN" \
+            identities=$(security find-identity -p codesigning "$ATTUNE_SIGNING_KEYCHAIN" \
               | sed -n 's/^ *[0-9][0-9]*) [0-9A-F]\{40\} "\([^"]*\)".*/\1/p')
             identity=$(head -n 1 <<<"$identities")
             if [[ -z "$identity" ]]; then
@@ -173,6 +174,7 @@ jobs:
           echo "ATTUNE_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
           if [[ "$HAS_NOTARY" == true ]]; then
             xcrun notarytool store-credentials attune-notary \
+              --keychain "$ATTUNE_SIGNING_KEYCHAIN" \
               --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
             echo "ATTUNE_NOTARY_PROFILE=attune-notary" >> "$GITHUB_ENV"
           fi
@@ -202,11 +204,8 @@ jobs:
               security list-keychains -d user -s "${original_keychains[@]}"
             fi
           fi
-          if [[ -n "${ORIGINAL_KEYCHAIN:-}" ]]; then
-            security default-keychain -d user -s "$ORIGINAL_KEYCHAIN"
-          fi
-          if [[ -f "$SIGNING_KEYCHAIN" ]]; then
-            security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || rm -f "$SIGNING_KEYCHAIN"
+          if [[ -f "$ATTUNE_SIGNING_KEYCHAIN" ]]; then
+            security delete-keychain "$ATTUNE_SIGNING_KEYCHAIN" 2>/dev/null || rm -f "$ATTUNE_SIGNING_KEYCHAIN"
           fi
           rm -f "$SIGNING_CERT_FILE" "$ORIGINAL_KEYCHAINS_FILE"
 

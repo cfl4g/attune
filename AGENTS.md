@@ -286,8 +286,9 @@ before any step starts due to arm64 capacity limits (up to 8 attempts on `main` 
 GitHub repository secrets and variables (Settings > Secrets and variables > Actions):
 
 - `SIGNING_CERT_P12` (the `.p12`, base64) and `SIGNING_CERT_PASSWORD`: sign the macOS app
-  and DMG from a temporary per-run keychain that the job deletes on exit while restoring
-  the user's default keychain and keychain search list. A self-signed identity works: it
+  and DMG from a temporary per-run keychain that the job adds to the user's keychain
+  search list, passes to `codesign --keychain` and `notarytool --keychain`, and removes
+  on exit without changing the default keychain. A self-signed identity works: it
   keeps the signature's requirement stable, so updates install and privacy grants carry
   over. Without them the app is ad hoc, and an ad-hoc copy cannot install updates.
 - `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` (an app-specific password):
@@ -296,6 +297,9 @@ GitHub repository secrets and variables (Settings > Secrets and variables > Acti
 - `ATTUNE_ALLOW_UNSIGNED_RELEASE` (optional variable, `true`): opt in to publishing an
   unsigned or unnotarized macOS release. Without it, missing signing or notarization
   secrets fail the run before building.
+- `ATTUNE_MACOS_RELEASE_RUNNER` (optional variable, `self-hosted`): route the `macos`
+  job of `.github/workflows/release.yml` to a self-hosted Apple Silicon runner labeled
+  `attune-macos-release`. When unset, the job runs on GitHub's hosted `macos-15` runner.
 - `RELEASES_REPO_TOKEN` (optional secret, a fine-grained GitHub token with Contents read
   and write on that repository alone), with the optional repository variable
   `ATTUNE_RELEASES_REPO` (`owner/name`), also publishes the release there and stamps it

@@ -14,6 +14,8 @@
 #   ATTUNE_CODESIGN_IDENTITY   unset: ad-hoc ("-"), no certificate needed.
 #                              Set: a keychain identity, signed with a
 #                              secure timestamp, as notarization needs.
+#   ATTUNE_SIGNING_KEYCHAIN    optional keychain path passed to `codesign
+#                              --keychain` when signing with a keychain identity.
 #   ATTUNE_BUILD_PROFILE       release (default), or dev to reuse a debug
 #                              build (the bundle check in scripts/check).
 #   ATTUNE_BUILD_NUMBER        CFBundleVersion; default the commit count.
@@ -106,6 +108,7 @@ if [[ "$build_only" == 1 ]]; then
     exit 0
 fi
 
+keychain=${ATTUNE_SIGNING_KEYCHAIN:-}
 flags=(--force --options runtime --entitlements "$root/app/Attune.entitlements")
 library_flags=(--force --options runtime)
 # Developer ID Application signatures share a Team ID across the helper and its
@@ -121,6 +124,11 @@ if [[ "$identity" != "-" ]]; then
     flags+=(--timestamp)
     library_flags+=(--timestamp)
     helper_flags+=(--timestamp)
+    if [[ -n "$keychain" ]]; then
+        flags+=(--keychain "$keychain")
+        library_flags+=(--keychain "$keychain")
+        helper_flags+=(--keychain "$keychain")
+    fi
 fi
 # Inside out: the helper's libraries, the helper,
 # then the app, whose seal covers the helper's own signature. --deep would
