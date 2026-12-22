@@ -229,7 +229,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential ca-certificates cmake curl git glslc patch pkg-config \
             libasound2-dev libfontconfig1-dev libssl-dev libvulkan-dev \
-            libwayland-dev libxkbcommon-dev
+            libwayland-dev libxkbcommon-dev spirv-headers
 
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
