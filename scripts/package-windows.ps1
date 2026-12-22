@@ -36,9 +36,9 @@ if ($msiVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
 Remove-Item Env:ATTUNE_RELEASES_REPO -ErrorAction SilentlyContinue
 
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
-& cargo.exe build --locked --profile release -p attune-app --bin attune-app --manifest-path $manifest
+& cargo.exe build --locked --profile release -p attune-app --bin attune-app --manifest-path $manifest | Out-Host
 if ($LASTEXITCODE -ne 0) {
-    throw "cargo build for attune-app failed"
+    throw "cargo build for attune-app failed (exit code $LASTEXITCODE)"
 }
 
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("attune-package-windows-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
@@ -50,7 +50,7 @@ try {
 
     & (Join-Path $PSScriptRoot "bundle-llama-server.ps1") `
         -Destination (Join-Path $stage "Helpers\llama") `
-        -Licence (Join-Path $stage "llama.cpp-LICENSE") | Out-Null
+        -Licence (Join-Path $stage "llama.cpp-LICENSE") | Out-Host
 
     $dist = Join-Path $root "dist"
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
@@ -62,13 +62,11 @@ try {
 
     & wix.exe build (Join-Path $root "app\windows\Attune.wxs") `
         -arch x64 `
-        -sice:ICE38 `
-        -sice:ICE64 `
         -d "Version=$msiVersion" `
         -d "StageDir=$stage" `
-        -o $msiPath
+        -o $msiPath | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        throw "wix build failed"
+        throw "wix build failed (exit code $LASTEXITCODE)"
     }
 
     $hash = (Get-FileHash -Algorithm SHA256 -Path $msiPath).Hash.ToLowerInvariant()
