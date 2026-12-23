@@ -6,7 +6,14 @@ Reusable CLI-driven infrastructure for fine-tuning and distilling Attune's local
 
 ```text
 bench/finetune/
-  pack.sh                 # Builds target/finetune.zip for 1-drag Colab upload
+  pack.sh                 # Builds target/finetune.zip (includes prompt_manifest.json + patches + optional pre-exported prompts)
+  eval_suite.py           # Simple EN+DA eval suite (all live + post-meeting tasks; supports --tasks & --pre-exported)
+  eval/                   # Held-out EN+DA fixtures & eval_holdout.json leak registry
+  cache.py                # Prompt-hashed teacher cache (status, check-leaks, fill-chat, fill-decision, scan, pull, push)
+  build_corpus_v3.py      # Synthetic EN+DA meeting generator (incl. no-self-intro, addressing-You, third-party & no-name traps)
+  colab_phase_a.sh        # Colab GPU Phase A: build patched llama.cpp, download Apache-2.0 teacher, generate synthetic corpus
+  colab_phase_b_label.sh  # Colab GPU Phase B: fill teacher cache, scan for secrets/leaks, tarball for spot-check
+  colab_phase_c_train.sh  # Colab GPU Phase C: push clean dataset to HF, train Lightning + Gemma E4B v3, export imatrix GGUFs
   common/
     llm_client.py         # Shared OpenAI-compatible client (thinking-off + json_schema)
     meetings.py           # Canonical EN + DA meeting corpus builder (fixtures + synthetic)
