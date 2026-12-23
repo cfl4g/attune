@@ -11,7 +11,7 @@
 //! segments and remaps), so the final pass and any later reassembly follow
 //! the ledger's rules from what is saved.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -378,6 +378,85 @@ impl MeetingDocument {
         }
     }
 
+    /// Applies verified post-meeting automatic speaker names for `eligible`
+    /// voices: a checked post-meeting name may replace an earlier live
+    /// auto-name regardless of confidence. A live auto-name on a speaker
+    /// omitted from `names` is kept unless a checked post-meeting name gives
+    /// that same name (case-insensitively) to another speaker. Never modifies
+    /// `You` or manually named speakers, and never assigns a name already held
+    /// by a manually named speaker. Returns whether the document changed.
+    pub fn replace_auto_speaker_names(
+        &mut self,
+        eligible: &[SpeakerId],
+        names: &[(SpeakerId, String, u8)],
+    ) -> bool {
+        let manual_names: HashSet<String> = self
+            .speaker_names
+            .iter()
+            .filter(|(id, _)| {
+                **id == SpeakerId::YOU || !self.speaker_name_confidence.contains_key(id)
+            })
+            .map(|(_, name)| name.trim().to_lowercase())
+            .collect();
+
+        let eligible_set: HashSet<SpeakerId> = eligible.iter().copied().collect();
+        let mut proposed: HashMap<SpeakerId, (&str, u8)> = HashMap::new();
+        for (speaker, name, confidence) in names {
+            if *speaker == SpeakerId::YOU || !eligible_set.contains(speaker) {
+                continue;
+            }
+            let manually_named = self.speaker_names.contains_key(speaker)
+                && !self.speaker_name_confidence.contains_key(speaker);
+            if manually_named {
+                continue;
+            }
+            let trimmed = name.trim();
+            if trimmed.is_empty() || manual_names.contains(&trimmed.to_lowercase()) {
+                continue;
+            }
+            proposed.insert(*speaker, (trimmed, (*confidence).min(100)));
+        }
+
+        let claimed_names: HashSet<String> = proposed
+            .values()
+            .map(|(name, _)| name.to_lowercase())
+            .collect();
+
+        let mut changed = false;
+        for &speaker in eligible {
+            if speaker == SpeakerId::YOU {
+                continue;
+            }
+            let manually_named = self.speaker_names.contains_key(&speaker)
+                && !self.speaker_name_confidence.contains_key(&speaker);
+            if manually_named {
+                continue;
+            }
+            if let Some(&(trimmed, confidence)) = proposed.get(&speaker) {
+                let prev_name = self.speaker_names.get(&speaker).cloned();
+                let prev_conf = self.speaker_name_confidence.get(&speaker).copied();
+                crate::speakers::rename(&mut self.speaker_names, speaker, trimmed);
+                if let Some(saved_name) = self.speaker_names.get(&speaker) {
+                    self.speaker_name_confidence.insert(speaker, confidence);
+                    if prev_name.as_deref() != Some(saved_name.as_str())
+                        || prev_conf != Some(confidence)
+                    {
+                        changed = true;
+                    }
+                }
+            } else if let Some(existing) = self.speaker_names.get(&speaker)
+                && claimed_names.contains(&existing.trim().to_lowercase())
+            {
+                // Another speaker received this checked post-meeting name:
+                // clear the colliding stale live auto-name.
+                self.speaker_names.remove(&speaker);
+                self.speaker_name_confidence.remove(&speaker);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The person says `from` and `into` are one voice: every word of
     /// `from` becomes `into`'s, the turns
     /// are assembled again by the ledger's rules (a merge, as a diarizer's
@@ -585,4 +664,82 @@ impl MeetingDocument {
 pub(super) struct Header {
     pub format: String,
     pub version: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_document() -> MeetingDocument {
+        MeetingDocument::new(
+            MeetingId::new(),
+            Timestamp::from_unix(1_762_610_592),
+            Language::English,
+        )
+    }
+
+    #[test]
+    fn replace_auto_speaker_names_supersedes_live_guesses_and_protects_manual_names() {
+        let mut doc = empty_document();
+        // Live pass guessed:
+        // - Speaker 1 = Sarah (95) -> will be replaced by checked David (85)
+        // - Speaker 2 = Marcus (90) -> omitted from post-meeting, no collision -> kept
+        // - Speaker 4 = David (92) -> omitted from post-meeting, collides with Speaker 1's David -> cleared
+        // User manually named Speaker 3 = Elena.
+        assert!(doc.auto_rename_speaker(SpeakerId(0), "Sarah", 95));
+        assert!(doc.auto_rename_speaker(SpeakerId(1), "Marcus", 90));
+        doc.rename_speaker(SpeakerId(2), "Elena");
+        assert!(doc.auto_rename_speaker(SpeakerId(3), "David", 92));
+
+        let eligible = vec![
+            SpeakerId(0),
+            SpeakerId(1),
+            SpeakerId(2),
+            SpeakerId(3),
+            SpeakerId(4),
+        ];
+        let post_names = vec![
+            (SpeakerId(0), "David".into(), 85),
+            (SpeakerId(2), "Wrong".into(), 99),
+            (SpeakerId(4), "elena".into(), 92),
+            (SpeakerId::YOU, "Alex".into(), 95),
+        ];
+        assert!(doc.replace_auto_speaker_names(&eligible, &post_names));
+
+        assert_eq!(
+            doc.speaker_names.get(&SpeakerId(0)).map(String::as_str),
+            Some("David"),
+            "checked post-meeting result supersedes higher-confidence live auto-name"
+        );
+        assert_eq!(doc.speaker_name_confidence.get(&SpeakerId(0)), Some(&85));
+
+        assert_eq!(
+            doc.speaker_names.get(&SpeakerId(1)).map(String::as_str),
+            Some("Marcus"),
+            "unmentioned live auto-name without collision is preserved"
+        );
+        assert_eq!(doc.speaker_name_confidence.get(&SpeakerId(1)), Some(&90));
+
+        assert!(
+            !doc.speaker_names.contains_key(&SpeakerId(3)),
+            "stale live auto-name colliding with a checked name on another speaker is cleared"
+        );
+        assert!(!doc.speaker_name_confidence.contains_key(&SpeakerId(3)));
+
+        assert_eq!(
+            doc.speaker_names.get(&SpeakerId(2)).map(String::as_str),
+            Some("Elena"),
+            "manually named speaker is never overwritten"
+        );
+        assert!(
+            !doc.speaker_name_confidence.contains_key(&SpeakerId(2)),
+            "manually named speaker keeps no auto-confidence entry"
+        );
+
+        assert!(
+            !doc.speaker_names.contains_key(&SpeakerId(4)),
+            "name colliding with a manually named speaker is rejected"
+        );
+        assert!(!doc.speaker_names.contains_key(&SpeakerId::YOU));
+    }
 }

@@ -198,8 +198,8 @@
       "source": "crates/attune-agents/src/synthesis/speaker_names.rs",
       "thinking": false,
       "has_schema": true,
-      "max_tokens": 256,
-      "prompt_sha256": "b678ad192d8b218478487162cd5e02a6932a628fdab5ee4a35683008ae5d7f98"
+      "max_tokens": 512,
+      "prompt_sha256": "71a3d3727534feea4bfe49bab1e1bf468d69c14eda09cb69765b436dfb2a302e"
     },
     "synthesis_summary_brief": {
       "kind": "chat",
