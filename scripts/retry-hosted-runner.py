@@ -31,6 +31,7 @@ MIN_COOLDOWN_MINUTES = 10
 MAX_AGE_HOURS = 24
 MAX_CI_ATTEMPTS = 8
 MAX_RELEASE_ATTEMPTS = 24
+RUNS_PER_PAGE = 50
 
 
 @dataclasses.dataclass(frozen=True)
@@ -185,8 +186,14 @@ class GitHubClient:
         data = self.request("GET", f"/repos/{self.repo}/git/ref/heads/main")
         return str(data["object"]["sha"])
 
-    def list_workflow_runs(self, workflow_file: str, per_page: int = 10) -> list[dict[str, Any]]:
-        query = urllib.parse.urlencode({"status": "completed", "per_page": per_page})
+    def list_workflow_runs(
+        self,
+        workflow_file: str,
+        per_page: int = RUNS_PER_PAGE,
+    ) -> list[dict[str, Any]]:
+        # Omit status=completed: GitHub's filtered workflow-runs endpoint can drop
+        # re-run runs even when their status is completed; evaluate_run filters status.
+        query = urllib.parse.urlencode({"per_page": per_page})
         data = self.request(
             "GET",
             f"/repos/{self.repo}/actions/workflows/{workflow_file}/runs?{query}",
@@ -237,6 +244,78 @@ def inspect_and_decide(
         main_head_sha=main_head_sha,
         now=now,
     )
+
+
+def confirm_retryable(
+    client: GitHubClient,
+    run: dict[str, Any],
+    *,
+    now: dt.datetime,
+    min_cooldown_minutes: int = MIN_COOLDOWN_MINUTES,
+) -> Decision:
+    run_id = int(run["id"])
+    expected_attempt = int(run.get("run_attempt") or 1)
+    fresh = client.get_run(run_id)
+    fresh_status = fresh.get("status")
+    if fresh_status != "completed":
+        return Decision(
+            False,
+            f"recheck before rerun: status changed to {fresh_status!r}",
+        )
+    fresh_conclusion = fresh.get("conclusion")
+    if fresh_conclusion != "failure":
+        return Decision(
+            False,
+            f"recheck before rerun: conclusion changed to {fresh_conclusion!r}",
+        )
+    fresh_attempt = int(fresh.get("run_attempt") or 1)
+    if fresh_attempt != expected_attempt:
+        return Decision(
+            False,
+            f"recheck before rerun: run_attempt changed ({expected_attempt} -> {fresh_attempt})",
+        )
+    fresh_updated = fresh.get("updated_at")
+    if fresh_updated and fresh_updated != run.get("updated_at"):
+        elapsed = now - parse_timestamp(fresh_updated)
+        if elapsed < dt.timedelta(minutes=min_cooldown_minutes):
+            return Decision(
+                False,
+                f"recheck before rerun: cooldown active ({int(elapsed.total_seconds())}s < {min_cooldown_minutes * 60}s)",
+            )
+    return Decision(True, f"confirmed completed failure at attempt {fresh_attempt}")
+
+
+def process_runs(
+    client: GitHubClient,
+    *,
+    main_head_sha: str,
+    now: dt.datetime,
+    dry_run: bool = False,
+    per_page: int = RUNS_PER_PAGE,
+) -> tuple[int, int]:
+    candidates: list[dict[str, Any]] = []
+    for wf in (CI_WORKFLOW_FILE, RELEASE_WORKFLOW_FILE):
+        candidates.extend(client.list_workflow_runs(wf, per_page=per_page))
+
+    retried = 0
+    for run in candidates:
+        run_id = int(run["id"])
+        decision = inspect_and_decide(client, run, main_head_sha=main_head_sha, now=now)
+        if decision.should_retry:
+            recheck = confirm_retryable(client, run, now=now)
+            if not recheck.should_retry:
+                decision = recheck
+        action = "RETRY" if decision.should_retry else "SKIP"
+        print(
+            f"run {run_id} ({run.get('name')} {run.get('head_branch')} "
+            f"attempt {run.get('run_attempt')}): {action} — {decision.reason}"
+        )
+        if decision.should_retry and not dry_run:
+            client.rerun_failed_jobs(run_id)
+            retried += 1
+            print(f"Triggered rerun-failed-jobs for run {run_id}")
+
+    return len(candidates), retried
 
 
 def run_self_test() -> int:
@@ -431,6 +510,122 @@ def run_self_test() -> int:
         print(f"{status}: {label} -> should_retry={decision.should_retry} ({decision.reason})")
         if not ok:
             failed += 1
+
+    # End-to-end listing + recheck tests against a fake GitHub API client.
+    rerun_only_unfiltered = make_run(
+        id=51063909303,
+        name="Release",
+        event="workflow_dispatch",
+        head_branch="main",
+        run_attempt=5,
+    )
+    in_progress_run = make_run(
+        id=51063909304,
+        name="Release",
+        event="workflow_dispatch",
+        head_branch="main",
+        status="in_progress",
+        conclusion=None,
+        run_attempt=1,
+    )
+    stale_list_run = make_run(
+        id=51063909305,
+        name="CI",
+        event="push",
+        head_branch="main",
+        run_attempt=2,
+    )
+
+    class FakeGitHubClient(GitHubClient):
+        def __init__(
+            self,
+            *,
+            ci_runs: list[dict[str, Any]],
+            release_runs: list[dict[str, Any]],
+            live_runs: dict[int, dict[str, Any]],
+        ) -> None:
+            super().__init__("example/repo", "fake-token")
+            self.ci_runs = ci_runs
+            self.release_runs = release_runs
+            self.live_runs = live_runs
+            self.rerun_ids: list[int] = []
+            self.list_queries: list[dict[str, list[str]]] = []
+            self.jobs_fetched_for: list[int] = []
+
+        def request(self, method: str, path: str) -> Any:
+            parsed = urllib.parse.urlsplit(path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if method == "GET" and parsed.path.endswith(f"/actions/workflows/{CI_WORKFLOW_FILE}/runs"):
+                self.list_queries.append(qs)
+                runs = self.ci_runs
+                if "status" in qs:
+                    runs = [r for r in runs if r.get("status") in qs["status"] and int(r.get("run_attempt") or 1) == 1]
+                return {"workflow_runs": runs}
+            if method == "GET" and parsed.path.endswith(f"/actions/workflows/{RELEASE_WORKFLOW_FILE}/runs"):
+                self.list_queries.append(qs)
+                runs = self.release_runs
+                # Simulate GitHub omitting re-run runs when status=completed is passed.
+                if "status" in qs:
+                    runs = [r for r in runs if r.get("status") in qs["status"] and int(r.get("run_attempt") or 1) == 1]
+                return {"workflow_runs": runs}
+            if method == "GET" and "/actions/runs/" in parsed.path and parsed.path.endswith("/jobs"):
+                run_id = int(parsed.path.split("/actions/runs/")[1].split("/")[0])
+                self.jobs_fetched_for.append(run_id)
+                return {"jobs": [passed_job, unacquired_job]}
+            if method == "GET" and "/actions/runs/" in parsed.path:
+                run_id = int(parsed.path.rsplit("/", 1)[1])
+                return self.live_runs[run_id]
+            if method == "GET" and "/check-runs/" in parsed.path and parsed.path.endswith("/annotations"):
+                return not_acquired_ann[1]
+            if method == "POST" and parsed.path.endswith("/rerun-failed-jobs"):
+                run_id = int(parsed.path.split("/actions/runs/")[1].split("/")[0])
+                self.rerun_ids.append(run_id)
+                return None
+            raise AssertionError(f"unexpected request: {method} {path}")
+
+    fake = FakeGitHubClient(
+        ci_runs=[stale_list_run],
+        release_runs=[rerun_only_unfiltered, in_progress_run],
+        live_runs={
+            rerun_only_unfiltered["id"]: dict(rerun_only_unfiltered),
+            in_progress_run["id"]: dict(in_progress_run),
+            stale_list_run["id"]: {
+                **stale_list_run,
+                "status": "in_progress",
+                "conclusion": None,
+                "run_attempt": 3,
+            },
+        },
+    )
+    inspected, retried = process_runs(fake, main_head_sha=main_sha, now=now, dry_run=False)
+    e2e_checks = [
+        (
+            "list requests omit status filter",
+            all("status" not in q for q in fake.list_queries) and len(fake.list_queries) == 2,
+            f"queries={fake.list_queries!r}",
+        ),
+        (
+            "unfiltered completed failed re-run is retried",
+            fake.rerun_ids == [rerun_only_unfiltered["id"]] and retried == 1,
+            f"rerun_ids={fake.rerun_ids!r}, retried={retried}",
+        ),
+        (
+            "in_progress run is skipped without fetching jobs",
+            in_progress_run["id"] not in fake.jobs_fetched_for and in_progress_run["id"] not in fake.rerun_ids,
+            f"jobs_fetched_for={fake.jobs_fetched_for!r}, rerun_ids={fake.rerun_ids!r}",
+        ),
+        (
+            "stale listed run already in_progress on recheck is not double-retried",
+            stale_list_run["id"] not in fake.rerun_ids and inspected == 3,
+            f"rerun_ids={fake.rerun_ids!r}, inspected={inspected}",
+        ),
+    ]
+    for label, ok, detail in e2e_checks:
+        status = "PASS" if ok else "FAIL"
+        print(f"{status}: {label} ({detail})")
+        if not ok:
+            failed += 1
+
     return 1 if failed else 0
 
 
@@ -465,22 +660,13 @@ def main() -> int:
             print(f"run {run_id} ({run.get('name')} attempt {run.get('run_attempt')}): {action} — {decision.reason}")
         return 0
 
-    candidates: list[dict[str, Any]] = []
-    for wf in (CI_WORKFLOW_FILE, RELEASE_WORKFLOW_FILE):
-        candidates.extend(client.list_workflow_runs(wf, per_page=10))
-
-    retried = 0
-    for run in candidates:
-        run_id = int(run["id"])
-        decision = inspect_and_decide(client, run, main_head_sha=main_sha, now=now)
-        action = "RETRY" if decision.should_retry else "SKIP"
-        print(f"run {run_id} ({run.get('name')} {run.get('head_branch')} attempt {run.get('run_attempt')}): {action} — {decision.reason}")
-        if decision.should_retry and not args.dry_run:
-            client.rerun_failed_jobs(run_id)
-            retried += 1
-            print(f"Triggered rerun-failed-jobs for run {run_id}")
-
-    print(f"Done: inspected {len(candidates)} completed run(s), retried {retried} (dry_run={args.dry_run})")
+    inspected, retried = process_runs(
+        client,
+        main_head_sha=main_sha,
+        now=now,
+        dry_run=args.dry_run,
+    )
+    print(f"Done: inspected {inspected} run(s), retried {retried} (dry_run={args.dry_run})")
     return 0
 
 
