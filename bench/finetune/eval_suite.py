@@ -618,10 +618,34 @@ def eval_gemma(
         meta = rec.get("meta") or {}
         fix = fixtures_by_id.get(mid) or {}
         no_think = force_no_think_ask if task == "ask" else False
+        if task == "synthesis_speaker_names":
+            manual_names = fix.get("manual_names") or {}
+            if manual_names:
+                rec = json.loads(json.dumps(rec))
+                user_txt = rec.get("user") or ""
+                for m_lbl, m_nm in manual_names.items():
+                    user_txt = re.sub(rf"(?m)^{re.escape(m_lbl)}:", f"{m_nm}:", user_txt)
+                    user_txt = re.sub(rf"\b{re.escape(m_lbl)}\b,?\s*", "", user_txt)
+                user_txt = re.sub(r",\s*$", "", user_txt, flags=re.M)
+                rec["user"] = user_txt
+                lbl_enum = (
+                    (rec.get("schema") or {})
+                    .get("properties", {})
+                    .get("speakers", {})
+                    .get("items", {})
+                    .get("properties", {})
+                    .get("label", {})
+                    .get("enum")
+                )
+                if isinstance(lbl_enum, list):
+                    rec["schema"]["properties"]["speakers"]["items"]["properties"]["label"]["enum"] = [
+                        x for x in lbl_enum if x not in manual_names
+                    ]
         raw, dt_ms = call_chat(base_url, rec, force_no_think=no_think)
         latencies[task].append(dt_ms)
 
         if task == "synthesis_speaker_names":
+            manual_names = fix.get("manual_names") or {}
             expected = fix.get("expected_post_speakers") or {}
             third_parties = {n.lower() for n in (fix.get("third_party_names") or [])}
             try:
@@ -633,7 +657,10 @@ def eval_gemma(
             verified: dict[str, str] = {}
             seen_names: set[str] = set()
             seen_ver_names: set[str] = set()
-            passages = fix.get("passages") or []
+            passages = [
+                {**p, "speaker": manual_names.get(str(p.get("speaker") or ""), p.get("speaker"))}
+                for p in (fix.get("passages") or [])
+            ]
             for e in entries or []:
                 if not isinstance(e, dict):
                     continue
@@ -642,6 +669,8 @@ def eval_gemma(
                 nm = str(e.get("name") or "").strip()
                 ev = str(e.get("evidence") or "").strip()
                 conf = int(e.get("confidence") or 0)
+                if lbl in manual_names:
+                    continue
                 if ev:
                     spk_ev_ok += 1
                 if conf < 75:
