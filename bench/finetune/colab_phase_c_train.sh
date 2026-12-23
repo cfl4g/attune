@@ -48,6 +48,7 @@ if [ -n "${HF_TOKEN:-}" ] && [ "${PUSH_DATASET:-1}" = "1" ]; then
     --eval-fixtures \
       "$ATTUNE_DIR/bench/finetune/eval/en-4spk-names-coach.json" \
       "$ATTUNE_DIR/bench/finetune/eval/da-team-sync-names.json" \
+      "$ATTUNE_DIR/bench/finetune/eval/post_speaker_names_16.json" \
       "$ATTUNE_DIR/crates/attune-agents/tests/fixtures/sales-call.json" \
       "$ATTUNE_DIR/crates/attune-agents/tests/fixtures/gitlab-key-review.json"
   python3 -u "$ATTUNE_DIR/bench/finetune/cache.py" push \

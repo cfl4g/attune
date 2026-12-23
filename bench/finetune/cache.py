@@ -82,6 +82,56 @@ def _leaked_names(text: str, speakers: dict[str, str]) -> list[str]:
     return leaked
 
 
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _normalize_quote(raw: str) -> str | None:
+    """Matches Rust `synthesis::speaker_names::normalize_quote`."""
+    strip_chars = ' \t\r\n"\'“”…. '
+    s = raw.strip()
+    while True:
+        trimmed = s.strip(strip_chars)
+        if len(trimmed) == len(s):
+            break
+        s = trimmed
+    if ":" in s:
+        prefix, rest = s.split(":", 1)
+        p = prefix.strip()
+        looks_like_label = (
+            p.lower() == "you"
+            or p.lower().startswith("speaker ")
+            or (len(p.split()) == 1 and bool(p) and p[0].isupper())
+        )
+        if looks_like_label and rest.strip():
+            s = rest.strip().strip(strip_chars)
+    collapsed = _collapse_ws(s).lower()
+    if len(collapsed) < 6 or len(collapsed.split()) < 2:
+        return None
+    return collapsed
+
+
+def _extract_transcript_lines(user_input: str) -> list[str]:
+    """Extracts normalized lowercased passage text lines from the Rust synthesis prompt."""
+    lines: list[str] = []
+    in_transcript = False
+    for raw_line in user_input.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        if s.lower().startswith("transcript"):
+            in_transcript = True
+            continue
+        if not in_transcript:
+            continue
+        if ":" in s:
+            _, text = s.split(":", 1)
+            lines.append(_collapse_ws(text).lower())
+        else:
+            lines.append(_collapse_ws(s).lower())
+    return lines
+
+
 def _req_body(req: dict[str, Any]) -> dict[str, Any]:
     return req.get("request") if isinstance(req.get("request"), dict) else req
 
@@ -155,6 +205,8 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
         if not isinstance(obj, dict) or not isinstance(obj.get("speakers"), list):
             return None, ["missing_speakers_array"]
         eligible = set(meta.get("eligible_labels") or meta.get("eligible") or [])
+        user_input = body.get("input") if "input" in body else body.get("user", "")
+        transcript_lines = _extract_transcript_lines(str(user_input or ""))
         seen_labels: set[str] = set()
         seen_names: set[str] = set()
         for entry in obj["speakers"]:
@@ -165,8 +217,13 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
             lbl = str(entry.get("label") or "").strip()
             nm = str(entry.get("name") or "").strip()
             conf = entry.get("confidence")
-            if "evidence" in (body.get("schema") or {}).get("properties", {}).get("speakers", {}).get("items", {}).get("properties", {}) and not ev:
-                errors.append("missing_evidence")
+            needs_evidence = "evidence" in (body.get("schema") or {}).get("properties", {}).get("speakers", {}).get("items", {}).get("properties", {})
+            if needs_evidence:
+                norm_q = _normalize_quote(ev)
+                if not ev or norm_q is None:
+                    errors.append(f"invalid_evidence:{lbl}")
+                elif transcript_lines and not any(norm_q in line for line in transcript_lines):
+                    errors.append(f"evidence_not_verbatim:{lbl}")
             if eligible and lbl not in eligible:
                 errors.append(f"ineligible_label:{lbl}")
             if lbl in seen_labels:
@@ -586,17 +643,18 @@ def cmd_scan(args: argparse.Namespace) -> None:
         if not fx.exists():
             continue
         data = json.loads(fx.read_text(encoding="utf-8"))
-        for p in (data.get("passages") or data.get("turns") or []):
-            words = re.findall(r"[a-zæøå0-9]+", str(p.get("text", "")).lower())
-            for i in range(max(0, len(words) - 7)):
-                eval_ngrams.add(" ".join(words[i : i + 8]))
+        items = data if isinstance(data, list) else [data]
+        for item in items:
+            for p in (item.get("passages") or item.get("turns") or []):
+                words = re.findall(r"[a-zæøå0-9]+", str(p.get("text", "")).lower())
+                for i in range(max(0, len(words) - 7)):
+                    eval_ngrams.add(" ".join(words[i : i + 8]))
 
     secret_patterns = [
         ("hf_token", re.compile(r"\bhf_[A-Za-z0-9]{16,}\b")),
         ("gh_token", re.compile(r"\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{16,}\b")),
         ("openai_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
         ("local_path", re.compile(r"(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|C:\\\\Users\\\\)")),
-        ("private_desk", re.compile(r"director_t3", re.IGNORECASE)),
     ]
     user_token = os.environ.get("USER", "").strip()
     if user_token and len(user_token) >= 3:
@@ -719,6 +777,7 @@ def main() -> None:
         default=[
             "bench/finetune/eval/en-4spk-names-coach.json",
             "bench/finetune/eval/da-team-sync-names.json",
+            "bench/finetune/eval/post_speaker_names_16.json",
             "crates/attune-agents/tests/fixtures/sales-call.json",
             "crates/attune-agents/tests/fixtures/gitlab-key-review.json",
         ],

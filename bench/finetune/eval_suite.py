@@ -403,6 +403,163 @@ def eval_lightning(
     return results
 
 
+def _collapse_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _normalize_quote(raw: str) -> str | None:
+    strip_chars = ' \t\r\n"\'“”…. '
+    s = raw.strip()
+    while True:
+        trimmed = s.strip(strip_chars)
+        if len(trimmed) == len(s):
+            break
+        s = trimmed
+    if ":" in s:
+        prefix, rest = s.split(":", 1)
+        p = prefix.strip()
+        looks_like_label = (
+            p.lower() == "you"
+            or p.lower().startswith("speaker ")
+            or (len(p.split()) == 1 and bool(p) and p[0].isupper())
+        )
+        if looks_like_label and rest.strip():
+            s = rest.strip().strip(strip_chars)
+    collapsed = _collapse_ws(s).lower()
+    if len(collapsed) < 6 or len(collapsed.split()) < 2:
+        return None
+    return collapsed
+
+
+def _find_word_positions(text: str, word: str) -> list[int]:
+    out: list[int] = []
+    offset = 0
+    while True:
+        pos = text.find(word, offset)
+        if pos == -1:
+            break
+        end = pos + len(word)
+        offset = end
+        left_ok = pos == 0 or not text[pos - 1].isalpha()
+        right_ok = end == len(text) or not text[end].isalpha()
+        if left_ok and right_ok:
+            out.append(pos)
+    return out
+
+
+_SELF_INTRO_CUES = ("i'm", "i am", "my name is", "this is", "jeg hedder", "mit navn er", "det er")
+_PREV_CUES = ("thanks", "thank you", "appreciate", "good catch", "good point", "nice work", "will do", "tak", "velkommen til")
+_NEXT_CUES = ("over to", "passing it to", "go ahead", "videre til", "over til", "ordet til", "værsgo")
+_GREETING_CUES = ("hey", "hi", "hej", "good morning", "godmorgen", "back to you")
+
+
+def _is_self_intro(norm_text: str, first_lower: str) -> bool:
+    for pos in _find_word_positions(norm_text, first_lower):
+        before = norm_text[:pos].rstrip(" \t\r\n,")
+        for cue in _SELF_INTRO_CUES:
+            if before.endswith(cue):
+                prefix = before[: -len(cue)]
+                if not prefix or not prefix[-1].isalnum():
+                    return True
+    return False
+
+
+def _has_recent_cue(before: str, cues: tuple[str, ...]) -> bool:
+    cleaned = before.rstrip(" \t\r\n,")
+    for cue in cues:
+        pos = cleaned.rfind(cue)
+        if pos == -1:
+            continue
+        left_ok = pos == 0 or not cleaned[pos - 1].isalnum()
+        after_cue = cleaned[pos + len(cue) :]
+        right_ok = not after_cue or not after_cue[0].isalnum()
+        if left_ok and right_ok and len(after_cue.split()) <= 4:
+            return True
+    return False
+
+
+def _cue_direction(norm_text: str, first_lower: str) -> str:
+    best = "unclear"
+    for pos in _find_word_positions(norm_text, first_lower):
+        end = pos + len(first_lower)
+        clause_start = 0
+        for ch in ".!?\n—;":
+            i = norm_text.rfind(ch, 0, pos)
+            if i != -1:
+                clause_start = max(clause_start, i + 1)
+        clause_end = len(norm_text)
+        for ch in ".!?\n;":
+            i = norm_text.find(ch, end)
+            if i != -1:
+                clause_end = min(clause_end, i + 1)
+        clause = norm_text[clause_start:clause_end].strip()
+        before = norm_text[clause_start:pos].strip()
+        after = norm_text[end:clause_end].strip()
+        if _has_recent_cue(before, _PREV_CUES):
+            d = "prev"
+        elif _has_recent_cue(before, _NEXT_CUES):
+            d = "next"
+        elif clause.endswith("?") and (after.startswith(",") or before.endswith(",")):
+            d = "next"
+        elif _has_recent_cue(before, _GREETING_CUES):
+            d = "prev_or_next"
+        elif not before and after.startswith(","):
+            d = "next"
+        elif before.endswith(",") and after in ("", ".", "!"):
+            d = "prev"
+        else:
+            d = "unclear"
+        if best == "unclear":
+            best = d
+        elif best == "prev_or_next" and d in ("prev", "next"):
+            best = d
+    return best
+
+
+def verify_speaker_evidence(passages: list[dict[str, Any]], evidence: str, target_label: str, name: str) -> bool:
+    """1:1 mirror of Rust `synthesis::speaker_names::evidence_supports`."""
+    quote = _normalize_quote(evidence)
+    if quote is None:
+        return False
+    parts = name.split()
+    if not parts:
+        return False
+    first_lower = parts[0].lower()
+    turns = [(str(p.get("speaker") or ""), _collapse_ws(str(p.get("text") or "")).lower()) for p in passages]
+    for idx, (spk, norm_text) in enumerate(turns):
+        if quote not in norm_text:
+            continue
+        prev_spk = turns[idx - 1][0] if idx > 0 else None
+        next_spk = turns[idx + 1][0] if idx + 1 < len(turns) else None
+        if _find_word_positions(norm_text, first_lower):
+            if spk == target_label:
+                if _is_self_intro(norm_text, first_lower):
+                    return True
+                continue
+            d = _cue_direction(norm_text, first_lower)
+            if d == "prev" and prev_spk == target_label:
+                return True
+            if d == "next" and next_spk == target_label:
+                return True
+            if d == "prev_or_next":
+                if prev_spk == "You" or next_spk == "You":
+                    continue
+                if prev_spk == target_label or next_spk == target_label:
+                    return True
+        else:
+            if spk != target_label:
+                continue
+            if idx > 0 and turns[idx - 1][0] != target_label:
+                pnorm = turns[idx - 1][1]
+                if _find_word_positions(pnorm, first_lower) and _cue_direction(pnorm, first_lower) in ("next", "prev_or_next"):
+                    return True
+            if idx + 1 < len(turns) and turns[idx + 1][0] != target_label:
+                nnorm = turns[idx + 1][1]
+                if _find_word_positions(nnorm, first_lower) and _cue_direction(nnorm, first_lower) in ("prev", "prev_or_next"):
+                    return True
+    return False
+
+
 def eval_gemma(
     base_url: str,
     records: list[dict[str, Any]],
@@ -414,6 +571,13 @@ def eval_gemma(
     latencies: dict[str, list[float]] = defaultdict(list)
 
     spk_tp = spk_fp = spk_fn = spk_swapped = spk_tp_halluc = spk_dup = spk_ev_ok = spk_entries = 0
+    spk_ver_tp = spk_ver_fp = spk_ver_fn = 0
+    spk_split: dict[str, dict[str, int]] = {
+        "orig_raw": {"correct": 0, "wrong": 0, "missing": 0, "expected": 0, "cases": 0},
+        "orig_verified": {"correct": 0, "wrong": 0, "missing": 0, "expected": 0, "cases": 0},
+        "heldout_raw": {"correct": 0, "wrong": 0, "missing": 0, "expected": 0, "cases": 0},
+        "heldout_verified": {"correct": 0, "wrong": 0, "missing": 0, "expected": 0, "cases": 0},
+    }
     spk_details: list[dict[str, Any]] = []
     out_total = out_valid = out_cite_ok = out_no_leak = out_items_total = 0
     sum_stats: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -444,7 +608,10 @@ def eval_gemma(
             except Exception:
                 entries = []
             assigned: dict[str, str] = {}
+            verified: dict[str, str] = {}
             seen_names: set[str] = set()
+            seen_ver_names: set[str] = set()
+            passages = fix.get("passages") or []
             for e in entries or []:
                 if not isinstance(e, dict):
                     continue
@@ -463,18 +630,45 @@ def eval_gemma(
                 if nm.lower() in third_parties:
                     spk_tp_halluc += 1
                 assigned[lbl] = nm
+                if lbl not in verified and nm.lower() not in seen_ver_names and verify_speaker_evidence(passages, ev, lbl, nm):
+                    verified[lbl] = nm
+                    seen_ver_names.add(nm.lower())
             exp_names_lower = {v.lower(): k for k, v in expected.items()}
+            c_raw_tp = c_raw_fp = c_raw_fn = 0
             for lbl, nm in assigned.items():
                 if expected.get(lbl, "").lower() == nm.lower():
                     spk_tp += 1
+                    c_raw_tp += 1
                 else:
                     spk_fp += 1
+                    c_raw_fp += 1
                     if nm.lower() in exp_names_lower and exp_names_lower[nm.lower()] != lbl:
                         spk_swapped += 1
             for lbl, nm in expected.items():
                 if assigned.get(lbl, "").lower() != nm.lower():
                     spk_fn += 1
-            spk_details.append({"meeting": mid, "expected": expected, "assigned": assigned, "raw": raw[:400]})
+                    c_raw_fn += 1
+            c_ver_tp = c_ver_fp = c_ver_fn = 0
+            for lbl, nm in verified.items():
+                if expected.get(lbl, "").lower() == nm.lower():
+                    spk_ver_tp += 1
+                    c_ver_tp += 1
+                else:
+                    spk_ver_fp += 1
+                    c_ver_fp += 1
+            for lbl, nm in expected.items():
+                if verified.get(lbl, "").lower() != nm.lower():
+                    spk_ver_fn += 1
+                    c_ver_fn += 1
+            bucket = "heldout" if fix.get("heldout") else "orig"
+            for mode_name, (tp_v, fp_v, fn_v) in (("raw", (c_raw_tp, c_raw_fp, c_raw_fn)), ("verified", (c_ver_tp, c_ver_fp, c_ver_fn))):
+                b = spk_split[f"{bucket}_{mode_name}"]
+                b["correct"] += tp_v
+                b["wrong"] += fp_v
+                b["missing"] += fn_v
+                b["expected"] += len(expected)
+                b["cases"] += 1
+            spk_details.append({"meeting": mid, "heldout": bool(fix.get("heldout")), "expected": expected, "assigned_raw": assigned, "assigned_verified": verified, "raw": raw[:400]})
 
         elif task == "synthesis_outcomes":
             out_total += 1
@@ -574,12 +768,19 @@ def eval_gemma(
                 {"meeting": mid, "q_idx": q_idx, "answerable": answerable, "has_cite": has_cite, "ms": round(dt_ms, 1), "reply": raw[:220]}
             )
 
-    if spk_tp + spk_fp + spk_fn:
+    if spk_tp + spk_fp + spk_fn or spk_details:
         results["synthesis_speaker_names"] = {
             "correct": spk_tp,
             "wrong": spk_fp,
             "missing": spk_fn,
             **_f1(spk_tp, spk_fp, spk_fn),
+            "verified": {
+                "correct": spk_ver_tp,
+                "wrong": spk_ver_fp,
+                "missing": spk_ver_fn,
+                **_f1(spk_ver_tp, spk_ver_fp, spk_ver_fn),
+            },
+            "split": spk_split,
             "swapped_errors": spk_swapped,
             "third_party_hallucinations": spk_tp_halluc,
             "duplicate_names": spk_dup,
@@ -642,7 +843,13 @@ def main() -> None:
     args = ap.parse_args()
 
     fixtures = [Path(p) for p in args.fixtures]
-    meetings = [json.loads(p.read_text(encoding="utf-8")) for p in fixtures]
+    meetings: list[dict[str, Any]] = []
+    for p in fixtures:
+        loaded = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            meetings.extend(loaded)
+        else:
+            meetings.append(loaded)
     fixtures_by_id = {m["id"]: m for m in meetings}
     tasks_list = [t.strip() for t in args.tasks.split(",") if t.strip()] if args.tasks else None
 
