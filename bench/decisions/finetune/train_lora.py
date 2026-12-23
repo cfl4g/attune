@@ -133,14 +133,26 @@ def resolve_label_token_ids(tokenizer: Any) -> list[int]:
 
 POSITIVE_WEIGHT_KINDS = {
     "loop",
+    "live_map_loop",
     "alert",
     "alert_window",
+    "live_alerts",
     "closes",
+    "live_map_closes",
     "topic",
+    "live_map_topic",
     "stance",
     "stance_window",
+    "live_sentiment_stance",
+    "role",
+    "live_sentiment_role",
+    "asked_you",
+    "dateless_commitment",
+    "live_coach",
     "speaker_name",
+    "live_speaker_names",
     "recall",
+    "live_recall",
 }
 
 
