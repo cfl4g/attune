@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-test for scripts/release-macos-local using a temporary git repository,
-# a fake `gh` CLI, and fake build/signing tools. Touches no remote repository,
-# keychain, or real release.
+# a stateful fake `gh` CLI, and fake build/signing/mount tools. Touches no
+# remote repository, keychain, or real release.
 #
 #   scripts/test-release-macos-local.sh
 set -euo pipefail
@@ -15,10 +15,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/attune-release-macos-local-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-# Create a minimal fake repository layout with copies of the real scripts under
-# test and stubbed package-app.sh / validate-app.sh so tests run in seconds.
+# Minimal fake repository with a copy of the real scripts/release-macos-local
+# and stubbed package-app.sh / validate-app.sh so tests run in seconds.
 repo_dir="$work/repo"
-mkdir -p "$repo_dir/scripts" "$repo_dir/target/app/Attune.app"
+mkdir -p "$repo_dir/scripts"
 cp "$root/scripts/release-macos-local" "$repo_dir/scripts/release-macos-local"
 chmod +x "$repo_dir/scripts/release-macos-local"
 
@@ -36,10 +36,22 @@ cat >"$repo_dir/scripts/package-app.sh" <<'EOF'
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(cat "$root/VERSION")
-mkdir -p "$root/dist"
+if [[ -n "${FAKE_PACKAGE_LOG:-}" ]]; then
+    printf 'root=%s sign_only=%s build_only=%s extra=%s identity=%s repo=%s build=%s stale_helper=%s\n' \
+        "$root" \
+        "${ATTUNE_SIGN_ONLY:-unset}" \
+        "${ATTUNE_BUILD_ONLY:-unset}" \
+        "${ATTUNE_EXTRA_LEAK:-unset}" \
+        "${ATTUNE_CODESIGN_IDENTITY:-}" \
+        "${ATTUNE_RELEASES_REPO:-}" \
+        "${ATTUNE_BUILD_NUMBER:-}" \
+        "$( [[ -e "$root/target/llama-server/stale-marker" ]] && echo yes || echo no )" \
+        >>"$FAKE_PACKAGE_LOG"
+fi
+mkdir -p "$root/target/app/Attune.app/Contents/MacOS" "$root/dist"
 dmg="$root/dist/attune-${version}-macos-$(uname -m).dmg"
-printf 'fake-dmg-identity=%s-repo=%s-build=%s\n' \
-    "${ATTUNE_CODESIGN_IDENTITY:-}" "${ATTUNE_RELEASES_REPO:-}" "${ATTUNE_BUILD_NUMBER:-}" >"$dmg"
+printf 'fake-dmg-version=%s-identity=%s-repo=%s-build=%s\n' \
+    "$version" "${ATTUNE_CODESIGN_IDENTITY:-}" "${ATTUNE_RELEASES_REPO:-}" "${ATTUNE_BUILD_NUMBER:-}" >"$dmg"
 echo "$dmg"
 EOF
 chmod +x "$repo_dir/scripts/package-app.sh"
@@ -51,6 +63,10 @@ echo "$1"
 EOF
 chmod +x "$repo_dir/scripts/validate-app.sh"
 
+cat >"$repo_dir/Cargo.toml" <<'EOF'
+[workspace.package]
+version = "0.0.9"
+EOF
 printf '0.0.9\n' >"$repo_dir/VERSION"
 printf 'dist/\ntarget/\n' >"$repo_dir/.gitignore"
 
@@ -65,10 +81,33 @@ git -C "$repo_dir" commit -q -m "initial"
 git -C "$repo_dir" tag --no-sign v0.0.9
 head_sha=$(git -C "$repo_dir" rev-parse HEAD)
 
-# Fake CLI tools (gh, security, codesign, rustup, cmake) in a dedicated bin dir.
+# Plant stale ignored files in the working tree (target/llama-server and target/app).
+mkdir -p "$repo_dir/target/llama-server" "$repo_dir/target/app/Attune.app"
+printf 'stale\n' >"$repo_dir/target/llama-server/stale-marker"
+
+# Stateful fake CLI tools.
 bin_dir="$work/bin"
+state_dir="$work/gh-state"
 mkdir -p "$bin_dir"
 gh_log="$work/gh.log"
+pkg_log="$work/pkg.log"
+
+reset_gh_state() {
+    rm -rf "$state_dir"
+    mkdir -p "$state_dir/assets"
+    printf 'true\n' >"$state_dir/exists"
+    printf 'true\n' >"$state_dir/is_draft"
+    printf 'false\n' >"$state_dir/is_prerelease"
+    printf '%s\n' "$head_sha" >"$state_dir/remote_sha"
+    printf '0\n' >"$state_dir/annotated"
+    printf '42\n' >"$state_dir/run_number"
+    printf 'linux-tar\n' >"$state_dir/assets/attune-0.0.9-linux-x86_64.tar.gz"
+    printf 'linux-sha\n' >"$state_dir/assets/attune-0.0.9-linux-x86_64.tar.gz.sha256"
+    printf 'win-msi\n' >"$state_dir/assets/attune-0.0.9-windows-x86_64.msi"
+    printf 'win-sha\n' >"$state_dir/assets/attune-0.0.9-windows-x86_64.msi.sha256"
+    : >"$gh_log"
+    : >"$pkg_log"
+}
 
 cat >"$bin_dir/rustup" <<'EOF'
 #!/usr/bin/env bash
@@ -90,6 +129,57 @@ OUT
 EOF
 cat >"$bin_dir/codesign" <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == *"--display"* ]]; then
+    echo "Identifier=com.g0nz.attune"
+    echo "Authority=Attune Release Signing"
+fi
+exit 0
+EOF
+cat >"$bin_dir/lipo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+uname -m
+EOF
+cat >"$bin_dir/hdiutil" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+sub=${1:-}
+if [[ "$sub" == attach ]]; then
+    mount_point=""
+    shift
+    while (($# > 0)); do
+        case "$1" in
+            -mountpoint)
+                mount_point=$2
+                shift 2
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+    mkdir -p "$mount_point/Attune.app/Contents/MacOS"
+    cat >"$mount_point/Attune.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.g0nz.attune</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.0.9</string>
+</dict>
+</plist>
+PLIST
+    touch "$mount_point/Attune.app/Contents/MacOS/attune-app"
+elif [[ "$sub" == detach ]]; then
+    for arg in "$@"; do
+        if [[ -d "$arg/Attune.app" ]]; then
+            rm -rf "$arg/Attune.app"
+        fi
+    done
+fi
 exit 0
 EOF
 cat >"$bin_dir/gh" <<'EOF'
@@ -100,59 +190,86 @@ case "${1:-}" in
     api)
         endpoint=${2:-}
         if [[ "$endpoint" == *"/git/ref/tags/"* ]]; then
-            if [[ "${FAKE_MISSING_REMOTE_TAG:-0}" == 1 ]]; then
+            if [[ ! -f "$FAKE_GH_STATE/remote_sha" ]]; then
                 exit 1
             fi
-            if [[ "${FAKE_ANNOTATED_TAG:-0}" == 1 ]]; then
+            sha=$(cat "$FAKE_GH_STATE/remote_sha")
+            if [[ "$(cat "$FAKE_GH_STATE/annotated")" == 1 ]]; then
                 echo "tag 1111111111111111111111111111111111111111"
             else
-                echo "commit ${FAKE_REMOTE_SHA}"
+                echo "commit $sha"
             fi
         elif [[ "$endpoint" == *"/git/tags/"* ]]; then
-            echo "${FAKE_REMOTE_SHA}"
+            cat "$FAKE_GH_STATE/remote_sha"
         fi
         ;;
     release)
         sub=${2:-}
+        shift 2
         case "$sub" in
             view)
-                if [[ "${FAKE_MISSING_DRAFT:-0}" == 1 ]]; then
+                if [[ "$(cat "$FAKE_GH_STATE/exists")" != true ]]; then
                     exit 1
                 fi
                 if [[ "$*" == *"isDraft"* ]]; then
                     printf '%s\t%s\t%s\n' \
-                        "${FAKE_IS_DRAFT:-true}" \
-                        "${FAKE_IS_PRERELEASE:-false}" \
+                        "$(cat "$FAKE_GH_STATE/is_draft")" \
+                        "$(cat "$FAKE_GH_STATE/is_prerelease")" \
                         "https://github.com/example/attune/releases/tag/v0.0.9"
                 else
-                    printf '%s' "${FAKE_ASSETS:-}"
+                    for f in "$FAKE_GH_STATE/assets"/*; do
+                        [[ -e "$f" ]] && basename "$f"
+                    done
                 fi
                 ;;
-            upload | edit)
-                exit 0
+            upload)
+                # gh release upload <tag> <file> --repo <repo>
+                file=$2
+                cp "$file" "$FAKE_GH_STATE/assets/$(basename "$file")"
+                if [[ -n "${FAKE_TAMPER_UPLOAD:-}" ]]; then
+                    printf 'tampered\n' >>"$FAKE_GH_STATE/assets/$(basename "$file")"
+                fi
+                if [[ -n "${FAKE_REMOVE_ASSET_AFTER_UPLOAD:-}" ]]; then
+                    rm -f "$FAKE_GH_STATE/assets/$FAKE_REMOVE_ASSET_AFTER_UPLOAD"
+                fi
+                if [[ -n "${FAKE_MOVE_TAG_AFTER_UPLOAD:-}" ]]; then
+                    printf '%s\n' "$FAKE_MOVE_TAG_AFTER_UPLOAD" >"$FAKE_GH_STATE/remote_sha"
+                fi
+                ;;
+            download)
+                # gh release download <tag> --repo <repo> --pattern <name> --output <path>
+                pattern=""
+                out=""
+                shift # tag
+                while (($# > 0)); do
+                    case "$1" in
+                        --pattern) pattern=$2; shift 2 ;;
+                        --output) out=$2; shift 2 ;;
+                        *) shift ;;
+                    esac
+                done
+                [[ -f "$FAKE_GH_STATE/assets/$pattern" ]] || exit 1
+                cp "$FAKE_GH_STATE/assets/$pattern" "$out"
+                ;;
+            edit)
+                if [[ "$*" == *"--draft=false"* ]]; then
+                    printf 'false\n' >"$FAKE_GH_STATE/is_draft"
+                fi
                 ;;
         esac
         ;;
     run)
-        echo "${FAKE_RUN_NUMBER:-42}"
+        cat "$FAKE_GH_STATE/run_number"
         ;;
 esac
 EOF
 chmod +x "$bin_dir"/*
 
-default_assets=$'attune-0.0.9-linux-x86_64.tar.gz\nattune-0.0.9-linux-x86_64.tar.gz.sha256\nattune-0.0.9-windows-x86_64.msi\nattune-0.0.9-windows-x86_64.msi.sha256\n'
-
 run_script() {
     PATH="$bin_dir:/usr/bin:/bin" \
     FAKE_GH_LOG="$gh_log" \
-    FAKE_REMOTE_SHA="${FAKE_REMOTE_SHA:-$head_sha}" \
-    FAKE_IS_DRAFT="${FAKE_IS_DRAFT:-true}" \
-    FAKE_ASSETS="${FAKE_ASSETS-$default_assets}" \
-    FAKE_MISSING_DRAFT="${FAKE_MISSING_DRAFT:-0}" \
-    FAKE_MISSING_REMOTE_TAG="${FAKE_MISSING_REMOTE_TAG:-0}" \
-    FAKE_ANNOTATED_TAG="${FAKE_ANNOTATED_TAG:-0}" \
-    FAKE_NO_IDENTITY="${FAKE_NO_IDENTITY:-0}" \
-    FAKE_RUN_NUMBER="${FAKE_RUN_NUMBER:-42}" \
+    FAKE_GH_STATE="$state_dir" \
+    FAKE_PACKAGE_LOG="$pkg_log" \
     GH_REPO="example/attune" \
     "$repo_dir/scripts/release-macos-local" "$@"
 }
@@ -173,35 +290,45 @@ expect_fail() {
 }
 
 # 1. Wrong tag (does not exist locally).
+reset_gh_state
 expect_fail "local tag v0.0.8 does not exist" --dry-run v0.0.8
 
 # 2. Tag version mismatch with Cargo.toml.
+reset_gh_state
 git -C "$repo_dir" tag --no-sign v0.0.10
 expect_fail "tag v0.0.10 does not match Cargo.toml workspace version 0.0.9" --dry-run v0.0.10
 git -C "$repo_dir" tag -d v0.0.10 >/dev/null
 
 # 3. Dirty working tree.
+reset_gh_state
 printf 'dirty\n' >"$repo_dir/untracked.txt"
 expect_fail "working tree is not clean" --dry-run v0.0.9
 rm "$repo_dir/untracked.txt"
 
 # 4. Missing draft release.
-FAKE_MISSING_DRAFT=1 expect_fail "draft release v0.0.9 does not exist" --dry-run v0.0.9
+reset_gh_state
+printf 'false\n' >"$state_dir/exists"
+expect_fail "draft release v0.0.9 does not exist" --dry-run v0.0.9
 
 # 5. Already published release.
-FAKE_IS_DRAFT=false expect_fail "is already published" --dry-run v0.0.9
+reset_gh_state
+printf 'false\n' >"$state_dir/is_draft"
+expect_fail "is already published" --dry-run v0.0.9
 
 # 6. Missing Linux/Windows assets.
-FAKE_ASSETS=$'attune-0.0.9-linux-x86_64.tar.gz\n' \
-    expect_fail "missing expected Linux/Windows assets" --dry-run v0.0.9
+reset_gh_state
+rm "$state_dir/assets/attune-0.0.9-windows-x86_64.msi"
+expect_fail "missing expected Linux/Windows assets" --dry-run v0.0.9
 
 # 7. Remote GitHub tag points to a different commit.
-FAKE_REMOTE_SHA="0000000000000000000000000000000000000000" \
-    expect_fail "does not match local HEAD" --dry-run v0.0.9
+reset_gh_state
+printf '0000000000000000000000000000000000000000\n' >"$state_dir/remote_sha"
+expect_fail "does not match local HEAD" --dry-run v0.0.9
 
 # 8. Missing cmake gives clear error.
+reset_gh_state
 mkdir -p "$work/no-cmake-bin"
-cp "$bin_dir/gh" "$bin_dir/rustup" "$bin_dir/security" "$bin_dir/codesign" "$work/no-cmake-bin/"
+cp "$bin_dir/gh" "$bin_dir/rustup" "$bin_dir/security" "$bin_dir/codesign" "$bin_dir/hdiutil" "$bin_dir/lipo" "$work/no-cmake-bin/"
 if output=$(PATH="$work/no-cmake-bin:/usr/bin:/bin" GH_REPO="example/attune" "$repo_dir/scripts/release-macos-local" --dry-run v0.0.9 2>&1); then
     echo "FAIL: expected missing cmake error" >&2
     exit 1
@@ -209,9 +336,10 @@ fi
 grep -Fq "cmake is missing from PATH" <<<"$output" || { echo "FAIL: wrong cmake error: $output" >&2; exit 1; }
 echo "PASS (refused as expected): cmake is missing from PATH"
 
-# 8b. Missing rustup gives clear error.
+# 9. Missing rustup gives clear error.
+reset_gh_state
 mkdir -p "$work/no-rustup-bin"
-cp "$bin_dir/gh" "$bin_dir/cmake" "$bin_dir/security" "$bin_dir/codesign" "$work/no-rustup-bin/"
+cp "$bin_dir/gh" "$bin_dir/cmake" "$bin_dir/security" "$bin_dir/codesign" "$bin_dir/hdiutil" "$bin_dir/lipo" "$work/no-rustup-bin/"
 if output=$(CARGO_HOME="$work/empty-cargo" PATH="$work/no-rustup-bin:/usr/bin:/bin" GH_REPO="example/attune" "$repo_dir/scripts/release-macos-local" --dry-run v0.0.9 2>&1); then
     echo "FAIL: expected missing rustup error" >&2
     exit 1
@@ -219,9 +347,10 @@ fi
 grep -Fq "rustup is missing from PATH" <<<"$output" || { echo "FAIL: wrong rustup error: $output" >&2; exit 1; }
 echo "PASS (refused as expected): rustup is missing from PATH"
 
-# 9. Dry-run succeeds, resolves annotated tag, and makes no upload/edit calls.
-: >"$gh_log"
-output=$(FAKE_ANNOTATED_TAG=1 run_script --dry-run v0.0.9)
+# 10. Dry-run verifies annotated tag and makes no upload/edit calls.
+reset_gh_state
+printf '1\n' >"$state_dir/annotated"
+output=$(run_script --dry-run v0.0.9)
 grep -Fq "Dry run — all preconditions passed" <<<"$output"
 grep -Fq "Build number:     42 (release workflow run number)" <<<"$output"
 if grep -Eq '^release (upload|edit) ' "$gh_log"; then
@@ -230,41 +359,81 @@ if grep -Eq '^release (upload|edit) ' "$gh_log"; then
 fi
 echo "PASS: --dry-run verified annotated tag and made no remote changes"
 
-# 10. --draft-only builds, uploads DMG, and does NOT publish.
-: >"$gh_log"
-output=$(run_script --draft-only v0.0.9)
+# 11 & 12. Inherited ATTUNE_SIGN_ONLY=1, ATTUNE_BUILD_ONLY=1, stray ATTUNE_*,
+# and stale helper cache in working tree do NOT affect the release build.
+reset_gh_state
+output=$(
+    ATTUNE_SIGN_ONLY=1 \
+    ATTUNE_BUILD_ONLY=1 \
+    ATTUNE_EXTRA_LEAK=poison \
+    run_script --draft-only v0.0.9
+)
 grep -Fq "Stopped at draft (--draft-only)" <<<"$output"
-grep -Eq "^release upload v0\.0\.9 .*attune-0\.0\.9-macos-$(uname -m)\.dmg --repo example/attune$" "$gh_log"
-if grep -Eq '^release edit ' "$gh_log"; then
-    echo "FAIL: --draft-only called release edit" >&2
-    exit 1
-fi
-# Verify build stamped identity, update repo, and workflow run build number.
-dmg_content=$(cat "$repo_dir/dist/attune-0.0.9-macos-$(uname -m).dmg")
-[[ "$dmg_content" == "fake-dmg-identity=Attune Release Signing-repo=example/attune-build=42" ]] || {
-    echo "FAIL: unexpected DMG build metadata: $dmg_content" >&2
+pkg_line=$(cat "$pkg_log")
+grep -Fq "sign_only=0 build_only=0 extra=unset" <<<"$pkg_line" || {
+    echo "FAIL: inherited ATTUNE_* leaked into package-app.sh: $pkg_line" >&2
     exit 1
 }
-echo "PASS: --draft-only uploaded DMG with expected metadata and did not publish"
+grep -Fq "stale_helper=no" <<<"$pkg_line" || {
+    echo "FAIL: stale helper cache was visible in build checkout: $pkg_line" >&2
+    exit 1
+}
+[[ "$(cat "$state_dir/is_draft")" == true ]] || { echo "FAIL: --draft-only cleared draft" >&2; exit 1; }
+echo "PASS: inherited ATTUNE_SIGN_ONLY/BUILD_ONLY scrubbed and fresh checkout excluded stale helper cache"
 
-# 11. Wrong typed confirmation aborts publish (leaves draft).
-: >"$gh_log"
-if output=$(printf 'yes\n' | run_script v0.0.9 2>&1); then
-    echo "FAIL: wrong confirmation should not publish" >&2
+# 16. Continue from --draft-only with --publish-draft (wrong sha256 fails, right sha256 publishes without rebuilding).
+dmg_sha=$(shasum -a 256 "$state_dir/assets/attune-0.0.9-macos-$(uname -m).dmg" | awk '{print $1}')
+: >"$pkg_log"
+expect_fail "does not match --expect-sha256" --publish-draft --expect-sha256 "0000000000000000000000000000000000000000000000000000000000000000" v0.0.9
+output=$(printf 'publish v0.0.9\n' | run_script --publish-draft --expect-sha256 "$dmg_sha" v0.0.9)
+grep -Fq "Published release v0.0.9" <<<"$output"
+[[ "$(cat "$state_dir/is_draft")" == false ]] || { echo "FAIL: --publish-draft did not publish" >&2; exit 1; }
+[[ ! -s "$pkg_log" ]] || { echo "FAIL: --publish-draft unexpectedly invoked package-app.sh" >&2; exit 1; }
+echo "PASS: --draft-only then --publish-draft verified sha256 and published without rebuilding"
+
+# 17. Declined confirmation leaves draft with DMG, then --publish-draft continues and publishes.
+reset_gh_state
+if output=$(printf 'no\n' | run_script v0.0.9 2>&1); then
+    echo "FAIL: declined confirmation should not publish" >&2
     exit 1
 fi
 grep -Fq 'Confirmation did not match "publish v0.0.9"' <<<"$output"
-if grep -Eq '^release edit ' "$gh_log"; then
-    echo "FAIL: wrong confirmation called release edit" >&2
+[[ "$(cat "$state_dir/is_draft")" == true ]] || { echo "FAIL: declined confirmation published" >&2; exit 1; }
+: >"$pkg_log"
+output=$(printf 'publish v0.0.9\n' | run_script --publish-draft v0.0.9)
+grep -Fq "Published release v0.0.9" <<<"$output"
+[[ "$(cat "$state_dir/is_draft")" == false ]] || { echo "FAIL: continuation after decline did not publish" >&2; exit 1; }
+[[ ! -s "$pkg_log" ]] || { echo "FAIL: continuation rebuilt" >&2; exit 1; }
+echo "PASS: declined confirmation left draft, then --publish-draft published without rebuilding"
+
+# 13. Asset removed while confirmation prompt waits -> publish refused.
+reset_gh_state
+if output=$(printf 'publish v0.0.9\n' | FAKE_REMOVE_ASSET_AFTER_UPLOAD="attune-0.0.9-linux-x86_64.tar.gz" run_script v0.0.9 2>&1); then
+    echo "FAIL: should have refused publish when Linux asset was removed mid-prompt" >&2
     exit 1
 fi
-echo "PASS: wrong confirmation aborted publish and left release as draft"
+grep -Fq "missing expected Linux/Windows assets" <<<"$output" || { echo "FAIL: wrong error: $output" >&2; exit 1; }
+[[ "$(cat "$state_dir/is_draft")" == true ]] || { echo "FAIL: published despite missing asset" >&2; exit 1; }
+echo "PASS: refused publish when Linux asset was removed while confirmation waited"
 
-# 12. Exact typed confirmation publishes the draft release.
-: >"$gh_log"
-output=$(printf 'publish v0.0.9\n' | run_script v0.0.9)
-grep -Fq "Published release v0.0.9" <<<"$output"
-grep -Eq '^release edit v0\.0\.9 --repo example/attune --draft=false$' "$gh_log"
-echo "PASS: exact confirmation published the release"
+# 14. Tag moved on GitHub while confirmation prompt waits -> publish refused.
+reset_gh_state
+if output=$(printf 'publish v0.0.9\n' | FAKE_MOVE_TAG_AFTER_UPLOAD="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" run_script v0.0.9 2>&1); then
+    echo "FAIL: should have refused publish when GitHub tag moved mid-prompt" >&2
+    exit 1
+fi
+grep -Fq "does not match local HEAD" <<<"$output" || { echo "FAIL: wrong error: $output" >&2; exit 1; }
+[[ "$(cat "$state_dir/is_draft")" == true ]] || { echo "FAIL: published despite moved tag" >&2; exit 1; }
+echo "PASS: refused publish when GitHub tag moved while confirmation waited"
+
+# 15. Uploaded DMG differs from verified local DMG -> publish refused.
+reset_gh_state
+if output=$(printf 'publish v0.0.9\n' | FAKE_TAMPER_UPLOAD=1 run_script v0.0.9 2>&1); then
+    echo "FAIL: should have refused publish when uploaded DMG differed" >&2
+    exit 1
+fi
+grep -Fq "differs from verified sha256" <<<"$output" || { echo "FAIL: wrong error: $output" >&2; exit 1; }
+[[ "$(cat "$state_dir/is_draft")" == true ]] || { echo "FAIL: published despite tampered DMG" >&2; exit 1; }
+echo "PASS: refused publish when uploaded DMG differed from verified local DMG"
 
 echo "All release-macos-local self-tests passed."

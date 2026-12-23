@@ -312,9 +312,10 @@ GitHub repository secrets and variables (Settings > Secrets and variables > Acti
 
 When `ATTUNE_MACOS_RELEASE_BUILD=local` is set on GitHub:
 
-1. Tag and push the release commit as usual (`git tag v0.2.0 && git push origin v0.2.0`).
-   Wait for the GitHub `Release` workflow to finish `linux`, `windows`, and `publish`,
-   which creates a draft release containing the Linux and Windows assets.
+1. Tag and push the release commit as usual (`git tag v0.2.0 && git push origin v0.2.0`),
+   and confirm the tag reached GitHub through the mirror (`gh api repos/cfl4g/attune/git/ref/tags/v0.2.0`)
+   before waiting for the GitHub `Release` workflow to finish `linux`, `windows`, and
+   `publish`, which creates a draft release containing the Linux and Windows assets.
 2. On a Mac with `rustup`, `cmake`, `gh` authentication (`GH_TOKEN`), and the
    `"Attune Release Signing"` identity in the keychain, check out the tag cleanly and run:
    ```sh
@@ -322,14 +323,25 @@ When `ATTUNE_MACOS_RELEASE_BUILD=local` is set on GitHub:
    ```
    The script verifies that `HEAD` and the GitHub tag point to the same commit, the tree
    is clean, the version matches `Cargo.toml`, and the draft release has all Linux and
-   Windows assets; builds and signs the DMG via `scripts/package-app.sh` (stamping
-   `ATTUNE_RELEASES_REPO` and using the `Release` workflow's run number as
+   Windows assets; builds and signs the DMG from a fresh temporary checkout of the tag
+   commit via `scripts/package-app.sh` (scrubbing inherited `ATTUNE_*` variables,
+   stamping `ATTUNE_RELEASES_REPO`, and using the `Release` workflow's run number as
    `CFBundleVersion` to match hosted builds); validates the app bundle and codesign
-   signatures; uploads the DMG to the draft; and publishes only after an explicit typed
-   confirmation (`publish <tag>`). Pass `--dry-run` to check preconditions without
-   building or changing anything remote, or `--draft-only` to upload the DMG and leave the
-   release as a draft.
-3. To switch back to hosted macOS releases, delete or unset the
+   signatures; uploads the DMG to the draft; prompts for an explicit typed confirmation
+   (`publish <tag>`); and re-verifies the remote tag, draft state, Linux/Windows assets,
+   and uploaded DMG SHA-256 immediately before publishing. Pass `--dry-run` to check
+   preconditions without building or changing anything remote, or `--draft-only` to
+   upload the DMG and leave the release as a draft.
+3. To continue and publish an existing draft that already has the macOS DMG (after
+   `--draft-only`, a declined confirmation, or a failed publish) without rebuilding or
+   replacing any asset:
+   ```sh
+   scripts/release-macos-local --publish-draft --repo cfl4g/attune --expect-sha256 <sha256> v0.2.0
+   ```
+   This downloads the draft's DMG, verifies its SHA-256, codesign signature, signing
+   identity, bundle version, and architecture, prompts for `publish <tag>`, re-verifies
+   everything immediately before publishing, and publishes the draft.
+4. To switch back to hosted macOS releases, delete or unset the
    `ATTUNE_MACOS_RELEASE_BUILD` repository variable on GitHub.
 
 ## The speech models
