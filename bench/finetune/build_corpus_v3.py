@@ -159,10 +159,7 @@ BAD_PLACEHOLDER_RE = re.compile(
     r"\bSpeaker\s+\d+\b|\[[^\]]{1,24}\]|\b(?:Tak|Thanks|Hej|Hi|Hey|Over\s+to|Over\s+til),?\s+You\b",
     re.IGNORECASE,
 )
-SELF_INTRO_RE = re.compile(
-    r"\b(?:i'm|i am|my name is|jeg hedder|mit navn er)\b",
-    re.IGNORECASE,
-)
+SELF_INTRO_CUE_PATTERN = r"\b(?:i'm|i am|my name is|jeg hedder|mit navn er)\s+"
 
 EN_NAME_POOLS = [
     ["Rachel", "Liam", "Nadia", "Owen", "Tessa", "Victor"],
@@ -533,7 +530,8 @@ def generate_one(
                     continue
                 expected_post = {"Speaker 1": speaker_map["Speaker 1"]}
             elif naming_mode == "no_self_intro":
-                if SELF_INTRO_RE.search(full_text):
+                name_alt = "|".join(re.escape(nm) for lbl, nm in speaker_map.items() if lbl != "You")
+                if re.search(rf"{SELF_INTRO_CUE_PATTERN}(?:{name_alt})\b", full_text, re.IGNORECASE):
                     last_reject = "no_self_intro_had_self_intro"
                     continue
                 if len(actual_named) < 2:
@@ -611,6 +609,7 @@ def generate_one(
             }
         except Exception as exc:
             print(f"[warn] meeting {idx + 1} attempt {attempt + 1} failed: {exc}", file=sys.stderr, flush=True)
+    print(f"[drop] meeting {idx + 1} ({lang}/{naming_mode}) dropped after 3 attempts: {last_reject}", file=sys.stderr, flush=True)
     return None
 
 
