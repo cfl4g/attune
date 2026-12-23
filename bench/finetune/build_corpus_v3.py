@@ -88,8 +88,7 @@ CUSTOM_SUMMARY_TEMPLATES: list[dict[str, Any]] = [
     },
 ]
 
-SCENARIOS: list[dict[str, Any]] = [
-    # English scenarios
+SCENARIOS_EN: list[dict[str, Any]] = [
     {"language": "en", "type": "General", "topic": "API latency reduction, database failover drill, and Friday deployment freeze"},
     {"language": "en", "type": "General", "topic": "Q3 product roadmap prioritization, mobile offline sync scope, and design staffing"},
     {"language": "en", "type": "General", "topic": "Post-incident review for webhook outage, retry queue limits, and customer SLA credits"},
@@ -118,7 +117,9 @@ SCENARIOS: list[dict[str, Any]] = [
     {"language": "en", "type": "HR conversation", "topic": "Mid-year career progression review covering cross-functional leadership, coaching goals, and salary band"},
     {"language": "en", "type": "General", "topic": "Data retention policy update for EU customers, cold archive migration, and deletion SLA testing"},
     {"language": "en", "type": "General", "topic": "Annual user conference launch sync, keynote demo stability, and sponsor booth logistics"},
-    # Danish scenarios
+]
+
+SCENARIOS_DA: list[dict[str, Any]] = [
     {"language": "da", "type": "General", "topic": "Ugentligt driftsmøde om kundeportal, e-conomic fakturasynk og NIS2-logaudit"},
     {"language": "da", "type": "General", "topic": "Projektmøde om ny mobilapp, forsinket MitID-integration og brugerafprøvning"},
     {"language": "da", "type": "General", "topic": "Arkitekturmøde om dataplatform, GDPR-sletningsregler og budgetloft i Q4"},
@@ -148,6 +149,20 @@ SCENARIOS: list[dict[str, Any]] = [
     {"language": "da", "type": "General", "topic": "Forberedelse til kundekonference i Aarhus, live-demo på scenen og opfølgning med partnere"},
     {"language": "da", "type": "General", "topic": "Datamigrering fra gammelt CRM-system, dubletrensning og plan for skift i weekenden"},
 ]
+
+# Interleave EN and DA 1:1 so any corpus size is evenly balanced across languages.
+SCENARIOS: list[dict[str, Any]] = [
+    sc for pair in zip(SCENARIOS_EN, SCENARIOS_DA) for sc in pair
+]
+
+BAD_PLACEHOLDER_RE = re.compile(
+    r"\bSpeaker\s+\d+\b|\[[^\]]{1,24}\]|\b(?:Tak|Thanks|Hej|Hi|Hey|Over\s+to|Over\s+til),?\s+You\b",
+    re.IGNORECASE,
+)
+SELF_INTRO_RE = re.compile(
+    r"\b(?:i'm|i am|my name is|jeg hedder|mit navn er)\b",
+    re.IGNORECASE,
+)
 
 EN_NAME_POOLS = [
     ["Rachel", "Liam", "Nadia", "Owen", "Tessa", "Victor"],
@@ -368,23 +383,24 @@ def generate_one(
     if you_name in speaker_map.values() or you_name == third_party:
         you_name = "Alex" if lang == "en" else "Emil"
 
-    # Rotate across 4 explicit speaker-naming archetypes so v3 trains heavily on
-    # v2's exact failure modes: no-self-intro, addressing-You, third-party traps,
-    # and meetings where the right answer is no name ({"speakers": []}).
+    # Balance archetypes independently per language (idx // 2) since EN/DA are interleaved.
     archetype_cycle = (
-        "standard_mixed",
-        "no_self_intro",
-        "addressing_you_trap",
         "standard_mixed",
         "no_self_intro",
         "addressing_you_trap",
         "no_name_only",
         "standard_mixed",
+        "no_self_intro",
+        "addressing_you_trap",
+        "standard_mixed",
     )
-    naming_mode = archetype_cycle[idx % len(archetype_cycle)]
+    naming_mode = archetype_cycle[(idx // 2) % len(archetype_cycle)]
 
     allowed_speakers = list(speaker_map.keys())
-    speaker_desc = ", ".join(f"{k} = {v}" for k, v in speaker_map.items())
+    speaker_desc = ", ".join(
+        f"You (local user, name is {you_name})" if k == "You" else f"{k} = {v}"
+        for k, v in speaker_map.items()
+    )
 
     if naming_mode == "no_self_intro":
         naming_rules = (
@@ -434,6 +450,8 @@ def generate_one(
         f"Non-speaking third party (mentioned by name, NEVER speaks): {third_party}.\n\n"
         "Strict requirements for `passages` (12 to 15 turns, speaker labels MUST be strictly from "
         f"{allowed_speakers}, numbered 1..N, start_s increasing by ~12s):\n"
+        "0. NATURAL DIALOGUE ONLY: NEVER write literal labels like \"Speaker 1\", \"Speaker 2\", \"You\", \"[Name]\", or \"[Navn]\" inside any spoken `text`! "
+        f"If anyone addresses `You` by name, use `{you_name}` — NEVER say \"Tak, You\" or \"Thanks, You\". If a speaker's name must stay hidden, simply omit any name when addressing them.\n"
         f"{naming_rules}\n"
         "   - Record every name mention accurately in `name_mentions` with `target` set to the speaker label (`Speaker 1`, ..., `You`, or `none`).\n"
         "2. Include varied stances (supportive, curious, skeptical, concerned, frustrated, neutral) and roles "
@@ -450,15 +468,19 @@ def generate_one(
         "and the remaining items are distinct.\n"
     )
 
-    for attempt in range(2):
+    last_reject = ""
+    for attempt in range(3):
         try:
+            cur_usr = usr_p if attempt == 0 else (
+                f"{usr_p}\n\nPREVIOUS DRAFT WAS REJECTED ({last_reject}). Fix that exact issue strictly."
+            )
             raw = chat_complete(
                 base_url,
                 model,
                 sys_p,
-                usr_p,
+                cur_usr,
                 api_key=api_key,
-                temperature=0.75 if attempt == 0 else 0.3,
+                temperature=0.7 if attempt == 0 else 0.35,
                 max_tokens=4096,
                 schema=MEETING_SCHEMA,
                 thinking=False,
@@ -467,19 +489,62 @@ def generate_one(
             cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
             obj = extract_json(cleaned)
             if not isinstance(obj, dict):
+                last_reject = "invalid_json"
                 continue
             passages = obj.get("passages") or []
             if len(passages) < 10:
+                last_reject = "too_few_passages"
                 continue
-            # Normalize speaker labels & verify every passage speaker is valid.
+            # Normalize speaker labels & verify every passage speaker is valid and clean of placeholders.
             valid = True
             for p_idx, p in enumerate(passages):
                 p["turn"] = p_idx + 1
                 if p.get("speaker") not in speaker_map:
+                    last_reject = f"bad_speaker:{p.get('speaker')}"
+                    valid = False
+                    break
+                if BAD_PLACEHOLDER_RE.search(str(p.get("text") or "")):
+                    last_reject = f"placeholder_in_text:turn_{p_idx + 1}"
                     valid = False
                     break
             if not valid:
                 continue
+
+            full_text = "\n".join(str(p.get("text") or "") for p in passages)
+            actual_named = {
+                lbl: nm
+                for lbl, nm in speaker_map.items()
+                if lbl != "You" and re.search(rf"\b{re.escape(nm)}\b", full_text)
+            }
+            if naming_mode == "no_name_only":
+                if actual_named:
+                    last_reject = f"no_name_only_leaked:{list(actual_named.values())}"
+                    continue
+                if not re.search(rf"\b{re.escape(third_party)}\b", full_text):
+                    last_reject = "missing_third_party"
+                    continue
+                expected_post = {}
+            elif naming_mode == "addressing_you_trap":
+                if "Speaker 1" not in actual_named or len(actual_named) > 1:
+                    last_reject = f"addressing_you_trap_named:{list(actual_named.keys())}"
+                    continue
+                if not re.search(rf"\b{re.escape(you_name)}\b", full_text):
+                    last_reject = "missing_you_name"
+                    continue
+                expected_post = {"Speaker 1": speaker_map["Speaker 1"]}
+            elif naming_mode == "no_self_intro":
+                if SELF_INTRO_RE.search(full_text):
+                    last_reject = "no_self_intro_had_self_intro"
+                    continue
+                if len(actual_named) < 2:
+                    last_reject = f"too_few_named:{len(actual_named)}"
+                    continue
+                expected_post = actual_named
+            else:
+                if len(actual_named) < 2:
+                    last_reject = f"too_few_named:{len(actual_named)}"
+                    continue
+                expected_post = actual_named
 
             custom_fmt = rng.choice(
                 [t for t in CUSTOM_SUMMARY_TEMPLATES if (lang == "da" and t["id"] == "da-referat") or lang == "en" or t["id"] != "da-referat"]
@@ -530,7 +595,7 @@ def generate_one(
                 "context": obj["context"],
                 "terms": ", ".join(obj["terms"]),
                 "speakers": speaker_map,
-                "you_name": you_name if naming_mode in ("addressing_you_trap", "no_name_only") else "",
+                "you_name": you_name,
                 "naming_mode": naming_mode,
                 "third_party_names": [third_party],
                 "expected_post_speakers": expected_post,
