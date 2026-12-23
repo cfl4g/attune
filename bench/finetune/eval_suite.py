@@ -447,7 +447,8 @@ def _find_word_positions(text: str, word: str) -> list[int]:
     return out
 
 
-_SELF_INTRO_CUES = ("i'm", "i am", "my name is", "this is", "jeg hedder", "mit navn er", "det er")
+_STRICT_SELF_INTRO_CUES = ("i'm", "i am", "my name is", "jeg hedder", "mit navn er")
+_CLAUSE_START_SELF_INTRO_CUES = ("this is", "det er")
 _PREV_CUES = ("thanks", "thank you", "appreciate", "good catch", "good point", "nice work", "will do", "tak", "velkommen til")
 _NEXT_CUES = ("over to", "passing it to", "go ahead", "videre til", "over til", "ordet til", "værsgo")
 _GREETING_CUES = ("hey", "hi", "hej", "good morning", "godmorgen", "back to you")
@@ -455,12 +456,33 @@ _GREETING_CUES = ("hey", "hi", "hej", "good morning", "godmorgen", "back to you"
 
 def _is_self_intro(norm_text: str, first_lower: str) -> bool:
     for pos in _find_word_positions(norm_text, first_lower):
+        end = pos + len(first_lower)
         before = norm_text[:pos].rstrip(" \t\r\n,")
-        for cue in _SELF_INTRO_CUES:
+        for cue in _STRICT_SELF_INTRO_CUES:
             if before.endswith(cue):
                 prefix = before[: -len(cue)]
                 if not prefix or not prefix[-1].isalnum():
                     return True
+        clause_start = 0
+        for ch in ".!?\n—;":
+            i = norm_text.rfind(ch, 0, pos)
+            if i != -1:
+                clause_start = max(clause_start, i + 1)
+        clause_end = len(norm_text)
+        for ch in ".!?\n;":
+            i = norm_text.find(ch, end)
+            if i != -1:
+                clause_end = min(clause_end, i + 1)
+        before_in_clause = norm_text[clause_start:pos].strip()
+        if before_in_clause in _CLAUSE_START_SELF_INTRO_CUES:
+            after_raw = norm_text[end:clause_end]
+            if after_raw.startswith(("'", "’")):
+                continue
+            words = after_raw.lstrip(" \t\r\n,").split()
+            next_word = words[0].strip(".,!?;:\"'()[]") if words else ""
+            if next_word in ("der", "som", "who", "he", "she", "han", "hun", "he's", "she's"):
+                continue
+            return True
     return False
 
 

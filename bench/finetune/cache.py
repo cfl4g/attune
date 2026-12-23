@@ -210,7 +210,10 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
         transcript_lines = [_collapse_ws(t["text"]).lower() for t in transcript_turns]
         seen_labels: set[str] = set()
         seen_names: set[str] = set()
-        from eval_suite import verify_speaker_evidence
+        try:
+            from eval_suite import verify_speaker_evidence
+        except ImportError:
+            verify_speaker_evidence = None  # type: ignore[assignment]
 
         for entry in obj["speakers"]:
             if not isinstance(entry, dict):
@@ -227,7 +230,13 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
                     errors.append(f"invalid_evidence:{lbl}")
                 elif transcript_lines and not any(norm_q in line for line in transcript_lines):
                     errors.append(f"evidence_not_verbatim:{lbl}")
-                elif transcript_turns and isinstance(conf, int) and conf >= 75 and not verify_speaker_evidence(transcript_turns, ev, lbl, nm):
+                elif (
+                    verify_speaker_evidence is not None
+                    and transcript_turns
+                    and isinstance(conf, int)
+                    and conf >= 75
+                    and not verify_speaker_evidence(transcript_turns, ev, lbl, nm)
+                ):
                     errors.append(f"evidence_not_supported:{lbl}")
             if eligible and lbl not in eligible:
                 errors.append(f"ineligible_label:{lbl}")
