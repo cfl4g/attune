@@ -445,10 +445,11 @@ impl MeetingStore {
         Ok(changed)
     }
 
-    /// Replaces automatic speaker names for `eligible` voices with the
-    /// post-meeting pass's `names`, superseding earlier live auto-names and
-    /// clearing stale auto-names that the full-transcript pass did not confirm.
-    /// Never overwrites manually named speakers or `You`.
+    /// Applies verified post-meeting automatic speaker names for `eligible`
+    /// voices: a checked name may replace an earlier live auto-name regardless
+    /// of confidence; a live auto-name omitted from `names` is kept unless a
+    /// checked name assigns that same name to another speaker. Never overwrites
+    /// manually named speakers or `You`.
     pub fn replace_auto_speaker_names(
         &self,
         id: MeetingId,

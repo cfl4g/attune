@@ -238,11 +238,15 @@ fn bounded_transcript(lines: &[(String, String)]) -> String {
 
 /// Decodes and validates the JSON reply into `(SpeakerId, name, confidence)`
 /// tuples meeting [`MIN_CONFIDENCE`], enforcing 1-to-1 name uniqueness across
-/// speakers. Returns `None` if the reply is not valid JSON with a `"speakers"`
-/// array; returns `Some(vec![])` for a valid reply with no qualifying speakers.
-pub(crate) fn decode_checked(
+/// speakers. When `passages` is `Some`, each item's `"evidence"` quote must
+/// match a passage in the transcript and its speaker-vs-addressee direction
+/// must support the labelled speaker. Returns `None` if the reply is not valid
+/// JSON with a `"speakers"` array; returns `Some(vec![])` for a valid reply
+/// with no qualifying speakers.
+fn decode_inner(
     reply: &str,
     eligible: &[(SpeakerId, String)],
+    passages: Option<&[(Option<SpeakerId>, String)]>,
 ) -> Option<Vec<(SpeakerId, String, u8)>> {
     let value = serde_json::from_str::<Value>(reply.trim()).ok()?;
     let items = value.get("speakers")?.as_array()?;
@@ -292,6 +296,14 @@ pub(crate) fn decode_checked(
         if confidence < MIN_CONFIDENCE {
             continue;
         }
+        if let Some(passages) = passages {
+            let Some(evidence) = item.get("evidence").and_then(Value::as_str) else {
+                continue;
+            };
+            if !evidence_supports(passages, evidence, speaker, &name) {
+                continue;
+            }
+        }
         match best.get(&speaker) {
             Some((_, prev)) if *prev >= confidence => {}
             _ => {
@@ -325,10 +337,346 @@ pub(crate) fn decode_checked(
     Some(out)
 }
 
+#[cfg(test)]
+pub(crate) fn decode_checked(
+    reply: &str,
+    eligible: &[(SpeakerId, String)],
+) -> Option<Vec<(SpeakerId, String, u8)>> {
+    decode_inner(reply, eligible, None)
+}
+
+/// Decodes, validates, and checks each item's quoted `"evidence"` against
+/// `meeting`'s passages before accepting a name. Returns `None` if `reply` is
+/// not valid JSON with a `"speakers"` array.
+pub(crate) fn decode_checked_verified(
+    reply: &str,
+    meeting: &SavedMeeting,
+    eligible: &[(SpeakerId, String)],
+) -> Option<Vec<(SpeakerId, String, u8)>> {
+    let passages: Vec<(Option<SpeakerId>, String)> = meeting
+        .passages()
+        .into_iter()
+        .filter_map(|p| {
+            let text = p.text();
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| (p.speaker, trimmed.to_string()))
+        })
+        .collect();
+    decode_inner(reply, eligible, Some(&passages))
+}
+
+/// Decodes and validates the JSON reply into `(SpeakerId, name, confidence)`
+/// tuples meeting [`MIN_CONFIDENCE`], checking each item's `"evidence"` quote
+/// against `meeting`'s transcript and speaker-vs-addressee direction.
+pub fn decode_verified(
+    reply: &str,
+    meeting: &SavedMeeting,
+    eligible: &[(SpeakerId, String)],
+) -> Vec<(SpeakerId, String, u8)> {
+    decode_checked_verified(reply, meeting, eligible).unwrap_or_default()
+}
+
 /// Decodes and validates the JSON reply into `(SpeakerId, name, confidence)`
 /// tuples meeting [`MIN_CONFIDENCE`].
 pub fn decode(reply: &str, eligible: &[(SpeakerId, String)]) -> Vec<(SpeakerId, String, u8)> {
-    decode_checked(reply, eligible).unwrap_or_default()
+    decode_inner(reply, eligible, None).unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CueDirection {
+    Prev,
+    Next,
+    PrevOrNext,
+    Unclear,
+}
+
+const SELF_INTRO_CUES: &[&str] = &[
+    "i'm",
+    "i am",
+    "my name is",
+    "this is",
+    "jeg hedder",
+    "mit navn er",
+    "det er",
+];
+
+const PREV_CUES: &[&str] = &[
+    "thanks",
+    "thank you",
+    "appreciate",
+    "good catch",
+    "good point",
+    "nice work",
+    "will do",
+    "tak",
+    "velkommen til",
+];
+
+const NEXT_CUES: &[&str] = &[
+    "over to",
+    "passing it to",
+    "go ahead",
+    "videre til",
+    "over til",
+    "ordet til",
+    "værsgo",
+];
+
+const GREETING_CUES: &[&str] = &[
+    "hey",
+    "hi",
+    "hej",
+    "good morning",
+    "godmorgen",
+    "back to you",
+];
+
+/// Verifies that `evidence` quotes a passage in `passages` whose speaker and
+/// attribution direction support naming `target` as `name`.
+fn evidence_supports(
+    passages: &[(Option<SpeakerId>, String)],
+    evidence: &str,
+    target: SpeakerId,
+    name: &str,
+) -> bool {
+    let Some(quote) = normalize_quote(evidence) else {
+        return false;
+    };
+    let Some(first_name) = name.split_whitespace().next() else {
+        return false;
+    };
+    let first_lower = first_name.to_lowercase();
+
+    for (idx, (speaker, text)) in passages.iter().enumerate() {
+        let norm_text = collapse_ws(text).to_lowercase();
+        if !norm_text.contains(&quote) {
+            continue;
+        }
+        if passage_supports_target(passages, idx, *speaker, &norm_text, target, &first_lower) {
+            return true;
+        }
+    }
+    false
+}
+
+fn passage_supports_target(
+    passages: &[(Option<SpeakerId>, String)],
+    idx: usize,
+    quote_speaker: Option<SpeakerId>,
+    norm_text: &str,
+    target: SpeakerId,
+    first_lower: &str,
+) -> bool {
+    let prev_speaker = idx.checked_sub(1).and_then(|i| passages[i].0);
+    let next_speaker = passages.get(idx + 1).and_then(|p| p.0);
+
+    if contains_word(norm_text, first_lower) {
+        if quote_speaker == Some(target) {
+            // Never give a speaker a name they said themselves outside a self-introduction.
+            return is_self_intro(norm_text, first_lower);
+        }
+        return match cue_direction(norm_text, first_lower) {
+            CueDirection::Prev => prev_speaker == Some(target),
+            CueDirection::Next => next_speaker == Some(target),
+            CueDirection::PrevOrNext => {
+                // If an adjacent turn is `You`, do not attribute the greeting/vocative
+                // to an eligible speaker.
+                if prev_speaker == Some(SpeakerId::YOU) || next_speaker == Some(SpeakerId::YOU) {
+                    return false;
+                }
+                prev_speaker == Some(target) || next_speaker == Some(target)
+            }
+            CueDirection::Unclear => false,
+        };
+    }
+
+    // The quote does not contain `name` itself: only accept when the model
+    // quoted `target`'s own turn and the immediately adjacent turn has a
+    // directional cue pointing to `target`.
+    if quote_speaker != Some(target) {
+        return false;
+    }
+    if let Some(prev_idx) = idx.checked_sub(1) {
+        let (prev_spk, prev_text) = &passages[prev_idx];
+        if *prev_spk != Some(target) {
+            let prev_norm = collapse_ws(prev_text).to_lowercase();
+            if contains_word(&prev_norm, first_lower)
+                && matches!(
+                    cue_direction(&prev_norm, first_lower),
+                    CueDirection::Next | CueDirection::PrevOrNext
+                )
+            {
+                return true;
+            }
+        }
+    }
+    if let Some((next_spk, next_text)) = passages.get(idx + 1)
+        && *next_spk != Some(target)
+    {
+        let next_norm = collapse_ws(next_text).to_lowercase();
+        if contains_word(&next_norm, first_lower)
+            && matches!(
+                cue_direction(&next_norm, first_lower),
+                CueDirection::Prev | CueDirection::PrevOrNext
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Strips surrounding quotes/ellipses and optional leading `"Speaker N: "` label;
+/// requires at least 6 chars and 2 words so free-form summaries or single words
+/// do not falsely match.
+fn normalize_quote(raw: &str) -> Option<String> {
+    let mut s = raw.trim();
+    loop {
+        let trimmed = s.trim_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '"' | '\'' | '“' | '”' | '…' | '.')
+        });
+        if trimmed.len() == s.len() {
+            break;
+        }
+        s = trimmed;
+    }
+    if let Some((prefix, rest)) = s.split_once(':') {
+        let p = prefix.trim();
+        let looks_like_label = p.eq_ignore_ascii_case("you")
+            || p.to_lowercase().starts_with("speaker ")
+            || (p.split_whitespace().count() == 1
+                && p.chars().next().is_some_and(char::is_uppercase));
+        if looks_like_label && !rest.trim().is_empty() {
+            s = rest.trim().trim_matches(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '“' | '”' | '…' | '.')
+            });
+        }
+    }
+    let collapsed = collapse_ws(s).to_lowercase();
+    if collapsed.chars().count() < 6 || collapsed.split_whitespace().count() < 2 {
+        return None;
+    }
+    Some(collapsed)
+}
+
+fn collapse_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn find_word_positions(text: &str, word: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find(word) {
+        let start = offset + pos;
+        let end = start + word.len();
+        offset = end;
+        let left_ok = start == 0
+            || text[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphabetic());
+        let right_ok = end == text.len()
+            || text[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphabetic());
+        if left_ok && right_ok {
+            out.push(start);
+        }
+    }
+    out
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    !find_word_positions(text, word).is_empty()
+}
+
+fn is_self_intro(norm_text: &str, first_lower: &str) -> bool {
+    for pos in find_word_positions(norm_text, first_lower) {
+        let before = norm_text[..pos].trim_end_matches(|c: char| c.is_whitespace() || c == ',');
+        for cue in SELF_INTRO_CUES {
+            if let Some(prefix) = before.strip_suffix(cue)
+                && prefix
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_alphanumeric())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Classifies the attribution direction of `first_lower` inside `norm_text`
+/// using the clause surrounding each occurrence.
+fn cue_direction(norm_text: &str, first_lower: &str) -> CueDirection {
+    let mut best = CueDirection::Unclear;
+    for pos in find_word_positions(norm_text, first_lower) {
+        let end = pos + first_lower.len();
+        // Extract the sentence/clause containing this occurrence.
+        let clause_start = norm_text[..pos]
+            .rfind(['.', '!', '?', '\n', '—', ';'])
+            .map_or(0, |i| {
+                i + norm_text[i..].chars().next().map_or(1, char::len_utf8)
+            });
+        let clause_end = norm_text[end..]
+            .find(['.', '!', '?', '\n', ';'])
+            .map_or(norm_text.len(), |i| end + i + 1);
+        let clause = norm_text[clause_start..clause_end].trim();
+        let before = norm_text[clause_start..pos].trim();
+        let after = norm_text[end..clause_end].trim();
+
+        let dir = if has_recent_cue(before, PREV_CUES) {
+            CueDirection::Prev
+        } else if has_recent_cue(before, NEXT_CUES) {
+            CueDirection::Next
+        } else if clause.ends_with('?') && (after.starts_with(',') || before.ends_with(',')) {
+            // Vocative inside a question ("Priya, did...?", "..., Louise?").
+            CueDirection::Next
+        } else if has_recent_cue(before, GREETING_CUES) {
+            CueDirection::PrevOrNext
+        } else if before.is_empty() && after.starts_with(',') {
+            // Sentence-initial vocative ("Hannah, quick question...").
+            CueDirection::Next
+        } else if before.ends_with(',') && (after.is_empty() || after == "." || after == "!") {
+            // Sentence-final vocative ("Good news, Nora." / "Dem sender jeg..., Camilla.").
+            CueDirection::Prev
+        } else {
+            CueDirection::Unclear
+        };
+
+        // Prefer an unambiguous directional cue over PrevOrNext/Unclear.
+        match (best, dir) {
+            (CueDirection::Unclear, d) => best = d,
+            (CueDirection::PrevOrNext, CueDirection::Prev | CueDirection::Next) => best = dir,
+            _ => {}
+        }
+    }
+    best
+}
+
+fn has_recent_cue(before: &str, cues: &[&str]) -> bool {
+    let cleaned = before.trim_end_matches(|c: char| c.is_whitespace() || c == ',');
+    for cue in cues {
+        let Some(pos) = cleaned.rfind(cue) else {
+            continue;
+        };
+        let left_ok = pos == 0
+            || cleaned[..pos]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+        let after_cue = &cleaned[pos + cue.len()..];
+        let right_ok = after_cue
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if left_ok && right_ok && after_cue.split_whitespace().count() <= 4 {
+            return true;
+        }
+    }
+    false
 }
 
 fn clean_name(raw: &str) -> Option<String> {
@@ -513,5 +861,102 @@ mod tests {
             out.contains("I'm Nadia"),
             "late unique candidate name must not be starved by earlier repeats"
         );
+    }
+
+    #[test]
+    fn evidence_supports_checks_self_intro_direction_you_and_missing_quotes() {
+        let s0 = SpeakerId::YOU;
+        let s1 = SpeakerId(0);
+        let s2 = SpeakerId(1);
+        let s3 = SpeakerId(2);
+        let passages = vec![
+            (Some(s0), "Morning everyone, let's start.".to_string()),
+            (
+                Some(s1),
+                "Hey Alex, thanks for setting this up. I'm Elena from platform.".to_string(),
+            ),
+            (
+                Some(s2),
+                "Thanks, Elena. Kevin sent an email yesterday. Over to Priya for QA.".to_string(),
+            ),
+            (
+                Some(s3),
+                "Hej alle, jeg hedder Priya. Tak for det.".to_string(),
+            ),
+        ];
+
+        // Self-introduction (EN & DA): accepted for the speaker who said it, rejected for others.
+        assert!(evidence_supports(
+            &passages,
+            "\"I'm Elena from platform.\"",
+            s1,
+            "Elena"
+        ));
+        assert!(!evidence_supports(
+            &passages,
+            "\"I'm Elena from platform.\"",
+            s2,
+            "Elena"
+        ));
+        assert!(evidence_supports(
+            &passages,
+            "Hej alle, jeg hedder Priya.",
+            s3,
+            "Priya"
+        ));
+
+        // Thanks points to previous speaker (s1), never to the speaker saying thanks (s2).
+        assert!(evidence_supports(&passages, "Thanks, Elena.", s1, "Elena"));
+        assert!(!evidence_supports(&passages, "Thanks, Elena.", s2, "Elena"));
+
+        // Handoff points to next speaker (s3), never to the speaker handing off (s2).
+        assert!(evidence_supports(
+            &passages,
+            "Over to Priya for QA.",
+            s3,
+            "Priya"
+        ));
+        assert!(!evidence_supports(
+            &passages,
+            "Over to Priya for QA.",
+            s2,
+            "Priya"
+        ));
+
+        // Addressing You ("Hey Alex" right after You spoke): never given to any eligible speaker.
+        assert!(!evidence_supports(
+            &passages,
+            "Hey Alex, thanks for setting this up.",
+            s1,
+            "Alex"
+        ));
+        assert!(!evidence_supports(
+            &passages,
+            "Hey Alex, thanks for setting this up.",
+            s2,
+            "Alex"
+        ));
+
+        // Third-party mention ("Kevin sent an email"): never given to any speaker.
+        assert!(!evidence_supports(
+            &passages,
+            "Kevin sent an email yesterday.",
+            s2,
+            "Kevin"
+        ));
+        assert!(!evidence_supports(
+            &passages,
+            "Kevin sent an email yesterday.",
+            s1,
+            "Kevin"
+        ));
+
+        // Non-matching / fabricated quote: rejected.
+        assert!(!evidence_supports(
+            &passages,
+            "Elena mentioned in context of platform",
+            s1,
+            "Elena"
+        ));
     }
 }

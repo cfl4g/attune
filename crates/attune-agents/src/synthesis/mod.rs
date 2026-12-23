@@ -676,11 +676,14 @@ impl Worker {
     }
 
     /// Secondary pass on the post-meeting model: identifies eligible (non-You,
-    /// non-manually-named) speakers from the final-pass transcript, supersedes
-    /// earlier live auto-names (clearing unconfirmed ones) in `meeting.json`,
-    /// and updates `meeting` in place so the upcoming summary and outcomes use
-    /// the resolved names. Best-effort: any error or invalid reply leaves the
-    /// meeting as it is and proceeds to outcomes/summary.
+    /// non-manually-named) speakers from the final-pass transcript, verifies
+    /// each name against its quoted evidence and speaker direction, applies
+    /// checked names to `meeting.json` (replacing earlier live auto-names and
+    /// clearing live auto-names that collide with a checked name, while keeping
+    /// unmentioned live auto-names and all manual names), and updates `meeting`
+    /// in place so the upcoming summary and outcomes use the resolved names.
+    /// Best-effort: any error or invalid reply leaves the meeting as it is and
+    /// proceeds to outcomes/summary.
     fn identify_speakers(&self, id: MeetingId, meeting: &mut SavedMeeting) {
         let eligible = speaker_names::eligible_speakers(meeting);
         let Some(req) = speaker_names::request(meeting, &eligible) else {
@@ -700,9 +703,13 @@ impl Worker {
                 return;
             }
         };
-        let Some(found) = speaker_names::decode_checked(&reply.text, &eligible) else {
+        let Some(found) = speaker_names::decode_checked_verified(&reply.text, meeting, &eligible)
+        else {
             return;
         };
+        if found.is_empty() {
+            return;
+        }
         let eligible_ids: Vec<SpeakerId> = eligible.iter().map(|(id, _)| *id).collect();
         if let Err(error) =
             self.store
@@ -723,10 +730,16 @@ impl Worker {
         let mut proposed: std::collections::HashMap<SpeakerId, (String, u8)> =
             std::collections::HashMap::new();
         for (speaker, name, confidence) in found {
-            if !manual_names.contains(&name.trim().to_lowercase()) {
+            let manually_named = meeting.speaker_names.contains_key(&speaker)
+                && !meeting.speaker_name_confidence.contains_key(&speaker);
+            if !manually_named && !manual_names.contains(&name.trim().to_lowercase()) {
                 proposed.insert(speaker, (name, confidence));
             }
         }
+        let claimed_names: HashSet<String> = proposed
+            .values()
+            .map(|(name, _)| name.trim().to_lowercase())
+            .collect();
         for speaker in eligible_ids {
             let manually_named = meeting.speaker_names.contains_key(&speaker)
                 && !meeting.speaker_name_confidence.contains_key(&speaker);
@@ -736,8 +749,11 @@ impl Worker {
             if let Some((name, confidence)) = proposed.remove(&speaker) {
                 meeting.speaker_names.insert(speaker, name);
                 meeting.speaker_name_confidence.insert(speaker, confidence);
-            } else if meeting.speaker_name_confidence.remove(&speaker).is_some() {
+            } else if let Some(existing) = meeting.speaker_names.get(&speaker)
+                && claimed_names.contains(&existing.trim().to_lowercase())
+            {
                 meeting.speaker_names.remove(&speaker);
+                meeting.speaker_name_confidence.remove(&speaker);
             }
         }
     }
