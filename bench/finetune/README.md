@@ -29,5 +29,5 @@ The live decision model (`/v1/systemone`) pipeline lives beside its benchmark ha
    ```sh
    cargo run --locked -p attune-agents --example export-prompts -- --write-manifest
    ```
-   Python scripts load exact prompts and `prompt_sha256` hashes through `bench/finetune/common/rust_prompts.py` (or `export-prompts MEETINGS.jsonl`).
+   Python scripts load exact prompts and `prompt_sha256` hashes through `bench/finetune/common/rust_prompts.py` (requires a repo checkout with `cargo`, or `ATTUNE_EXPORT_PROMPTS_BIN` pointing to a matching `export-prompts` binary).
 3. **Upload to Colab:** run `bench/finetune/pack.sh` to refresh `target/finetune.zip`.
