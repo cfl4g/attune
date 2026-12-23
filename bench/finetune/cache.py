@@ -571,6 +571,78 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
     print(f"Done: +{added} cached -> {out_path}; {rejected} rejected")
 
 
+def cmd_scan(args: argparse.Namespace) -> None:
+    """Scans a cache directory before public upload for secrets, local paths, machine names, and eval leaks."""
+    cache_dir = Path(args.cache_dir)
+    holdout_path = Path(args.holdout)
+    holdout = json.loads(holdout_path.read_text(encoding="utf-8")) if holdout_path.exists() else {}
+    blocked_ids = set(holdout.get("meeting_ids", []))
+    blocked_hashes = set(holdout.get("transcript_sha256", []))
+
+    # Build 8-gram index from local eval fixtures so no eval text leaks into training.
+    eval_ngrams: set[str] = set()
+    for fx_str in (args.eval_fixtures or []):
+        fx = Path(fx_str)
+        if not fx.exists():
+            continue
+        data = json.loads(fx.read_text(encoding="utf-8"))
+        for p in (data.get("passages") or data.get("turns") or []):
+            words = re.findall(r"[a-zæøå0-9]+", str(p.get("text", "")).lower())
+            for i in range(max(0, len(words) - 7)):
+                eval_ngrams.add(" ".join(words[i : i + 8]))
+
+    secret_patterns = [
+        ("hf_token", re.compile(r"\bhf_[A-Za-z0-9]{16,}\b")),
+        ("gh_token", re.compile(r"\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{16,}\b")),
+        ("openai_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
+        ("local_path", re.compile(r"(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|C:\\\\Users\\\\)")),
+        ("private_desk", re.compile(r"director_t3", re.IGNORECASE)),
+    ]
+    user_token = os.environ.get("USER", "").strip()
+    if user_token and len(user_token) >= 3:
+        secret_patterns.append(("machine_user", re.compile(rf"\b{re.escape(user_token)}\b")))
+
+    issues: list[str] = []
+    files_scanned = 0
+    for p in sorted(cache_dir.rglob("*")):
+        if not p.is_file() or p.name.endswith(".rejected.jsonl"):
+            continue
+        if p.suffix not in (".jsonl", ".json", ".md", ".txt"):
+            continue
+        files_scanned += 1
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for pname, pat in secret_patterns:
+            m = pat.search(text)
+            if m:
+                issues.append(f"{p.relative_to(cache_dir)}: matched {pname} ({m.group(0)[:24]!r})")
+        if p.suffix == ".jsonl":
+            for ln, line in enumerate(text.splitlines(), 1):
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                mid = str(rec.get("id") or rec.get("meeting_id") or "")
+                if mid in blocked_ids:
+                    issues.append(f"{p.relative_to(cache_dir)}:{ln}: blocked eval meeting_id {mid}")
+                if "passages" in rec or "turns" in rec:
+                    h = normalize_transcript_hash(rec)
+                    if h in blocked_hashes:
+                        issues.append(f"{p.relative_to(cache_dir)}:{ln}: blocked transcript hash {mid}")
+                    for psg in (rec.get("passages") or rec.get("turns") or []):
+                        words = re.findall(r"[a-zæøå0-9]+", str(psg.get("text", "")).lower())
+                        for i in range(max(0, len(words) - 7)):
+                            ng = " ".join(words[i : i + 8])
+                            if ng in eval_ngrams:
+                                issues.append(f"{p.relative_to(cache_dir)}:{ln}: eval 8-gram overlap ({ng!r})")
+                                break
+
+    if issues:
+        for iss in issues[:50]:
+            print(f"[SCAN FAIL] {iss}", file=sys.stderr)
+        print(f"Total scan issues: {len(issues)}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"SCAN OK: {files_scanned} files clean (zero secrets, local paths, machine usernames, or eval leaks)")
+
+
 def cmd_pull(args: argparse.Namespace) -> None:
     from huggingface_hub import snapshot_download
 
@@ -637,6 +709,21 @@ def main() -> None:
     p_fd.add_argument("--workers", type=int, default=4)
     p_fd.add_argument("--timeout", type=int, default=300)
     p_fd.set_defaults(func=cmd_fill_decision)
+
+    p_sc = sub.add_parser("scan")
+    p_sc.add_argument("--cache-dir", required=True)
+    p_sc.add_argument("--holdout", default="bench/finetune/eval/eval_holdout.json")
+    p_sc.add_argument(
+        "--eval-fixtures",
+        nargs="*",
+        default=[
+            "bench/finetune/eval/en-4spk-names-coach.json",
+            "bench/finetune/eval/da-team-sync-names.json",
+            "crates/attune-agents/tests/fixtures/sales-call.json",
+            "crates/attune-agents/tests/fixtures/gitlab-key-review.json",
+        ],
+    )
+    p_sc.set_defaults(func=cmd_scan)
 
     p_pl = sub.add_parser("pull")
     p_pl.add_argument("--repo", default="cfl4g/attune-finetune-data")
