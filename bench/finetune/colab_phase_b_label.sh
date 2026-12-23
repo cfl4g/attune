@@ -5,21 +5,75 @@ set -euo pipefail
 
 export ATTUNE_DIR="${ATTUNE_DIR:-/content/attune-rs}"
 export WORK_DIR="${WORK_DIR:-/content/work}"
-TEACHER_FILE=$(cat "$WORK_DIR/teacher_file.txt")
-TEACHER_NAME=$(cat "$WORK_DIR/teacher_name.txt")
-TEACHER_PARALLEL=$(cat "$WORK_DIR/teacher_parallel.txt")
+mkdir -p "$WORK_DIR"/{gguf,runs,eval,cache/corpus,cache/gemma_e4b,cache/lightning,requests}
+
+VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1 | tr -d ' ')
+GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n1)
+echo "Phase B GPU: $GPU_NAME (${VRAM_MIB} MiB)"
+
+# Teacher labelling MUST use Gemma 4 31B Q8_0 (requires >= 48 GiB VRAM, e.g. G4 / H100 / A100-80GB).
+# Never silently downgrade published teacher labels to 26B-A4B or Q4 without explicit user opt-in.
+if [ "${ALLOW_SMALL_TEACHER:-0}" != "1" ] && [ "$VRAM_MIB" -lt 48000 ]; then
+  echo "ERROR: Phase B teacher labelling requires >= 48 GiB VRAM for google/gemma-4-31B-it@Q8_0 (found ${GPU_NAME} with ${VRAM_MIB} MiB)." >&2
+  echo "Provision a G4, H100, or A100-80GB GPU instead (or set ALLOW_SMALL_TEACHER=1 only with explicit approval)." >&2
+  exit 2
+fi
+
+echo "=== Ensuring Python packages and patched llama.cpp (b12823) ==="
+pip -q install -U transformers peft accelerate huggingface_hub gguf sentencepiece protobuf
+cd "$WORK_DIR"
+LLAMA_COMMIT=3ab385146cad1a374dadc40e042dcc50edceb046
+if [ ! -d llama.cpp ]; then
+  curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/${LLAMA_COMMIT}.tar.gz" -o llama.tar.gz
+  mkdir llama.cpp && tar -xzf llama.tar.gz --strip-components=1 -C llama.cpp
+  for p in "$ATTUNE_DIR"/vendor/patches/llama.cpp/*.patch; do
+    if [ -f "$p" ]; then
+      echo "Applying patch: $(basename "$p")"
+      patch -d llama.cpp -p1 < "$p"
+    fi
+  done
+fi
+if [ ! -x "$WORK_DIR/llama.cpp/build/bin/llama-server" ]; then
+  cmake -S llama.cpp -B llama.cpp/build \
+    -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native \
+    -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON \
+    -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+  cmake --build llama.cpp/build --target llama-server llama-quantize llama-imatrix -j "$(nproc)"
+fi
+
+TEACHER_REPO="${TEACHER_REPO:-ggml-org/gemma-4-31B-it-GGUF}"
+TEACHER_FILE="${TEACHER_FILE:-gemma-4-31B-it-Q8_0.gguf}"
+TEACHER_NAME="${TEACHER_NAME:-google/gemma-4-31B-it@Q8_0}"
+TEACHER_PARALLEL="${TEACHER_PARALLEL:-4}"
+if [ "$VRAM_MIB" -lt 70000 ]; then
+  TEACHER_PARALLEL=2
+fi
+echo "$TEACHER_FILE" > "$WORK_DIR/teacher_file.txt"
+echo "$TEACHER_NAME" > "$WORK_DIR/teacher_name.txt"
+echo "$TEACHER_PARALLEL" > "$WORK_DIR/teacher_parallel.txt"
+
+if [ ! -f "$WORK_DIR/gguf/$TEACHER_FILE" ]; then
+  python3 - "$TEACHER_REPO" "$TEACHER_FILE" "$WORK_DIR/gguf" <<'PY'
+import sys
+from huggingface_hub import hf_hub_download
+repo, fname, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+print(f"Downloading teacher {repo}/{fname}...", flush=True)
+hf_hub_download(repo_id=repo, filename=fname, local_dir=out_dir)
+PY
+fi
 
 if ! curl -sf http://127.0.0.1:8000/health >/dev/null; then
   pkill -9 llama-server || true
   sleep 1
   "$WORK_DIR/llama.cpp/build/bin/llama-server" \
     -m "$WORK_DIR/gguf/$TEACHER_FILE" \
-    --port 8000 -ngl 99 -c 16384 --parallel "$TEACHER_PARALLEL" --flash-attn on --jinja \
+    --port 8000 -ngl 99 -c 16384 --parallel "$TEACHER_PARALLEL" --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
     > "$WORK_DIR/teacher.log" 2>&1 &
   for i in $(seq 1 90); do
     curl -sf http://127.0.0.1:8000/health >/dev/null && break
     sleep 2
   done
+  curl -sf http://127.0.0.1:8000/health >/dev/null
 fi
 
 REQ_ALL="$WORK_DIR/requests/requests.jsonl"

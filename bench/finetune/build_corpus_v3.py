@@ -106,6 +106,18 @@ SCENARIOS: list[dict[str, Any]] = [
     {"language": "en", "type": "General", "topic": "Customer onboarding automation launch, churn metrics review, and support escalation runbook"},
     {"language": "en", "type": "Sales call", "topic": "Multi-region payroll platform demo, UK and Nordic tax rules, and legal redlines"},
     {"language": "en", "type": "General", "topic": "AI search relevance tuning, latency budget on edge nodes, and evaluation dataset freeze"},
+    {"language": "en", "type": "General", "topic": "Quarterly cloud infrastructure spend review, reserved instance commitment, and GPU quota limits"},
+    {"language": "en", "type": "General", "topic": "Mobile checkout conversion drop on iOS 19, Apple Pay retry bugs, and release hotfix window"},
+    {"language": "en", "type": "General", "topic": "Customer support ticket backlog spike, self-serve knowledge base refresh, and tier-2 staffing"},
+    {"language": "en", "type": "General", "topic": "Partner API v2 breaking changes, deprecation notices, and sandbox testing schedule"},
+    {"language": "en", "type": "Sales call", "topic": "Manufacturing ERP modernization discovery, multi-warehouse inventory sync, and Q1 implementation budget"},
+    {"language": "en", "type": "Sales call", "topic": "Financial risk reporting renewal, custom audit export add-on, and multi-year price lock"},
+    {"language": "en", "type": "Sales call", "topic": "Enterprise identity provider rollout call, SCIM provisioning gaps, and security questionnaire sign-off"},
+    {"language": "en", "type": "1:1", "topic": "Senior designer 1:1 on design critique cadence, portfolio mentorship, and Q2 conference travel"},
+    {"language": "en", "type": "1:1", "topic": "Account executive 1:1 on enterprise pipeline coverage, stalled legal reviews, and demo prep"},
+    {"language": "en", "type": "HR conversation", "topic": "Mid-year career progression review covering cross-functional leadership, coaching goals, and salary band"},
+    {"language": "en", "type": "General", "topic": "Data retention policy update for EU customers, cold archive migration, and deletion SLA testing"},
+    {"language": "en", "type": "General", "topic": "Annual user conference launch sync, keynote demo stability, and sponsor booth logistics"},
     # Danish scenarios
     {"language": "da", "type": "General", "topic": "Ugentligt driftsmøde om kundeportal, e-conomic fakturasynk og NIS2-logaudit"},
     {"language": "da", "type": "General", "topic": "Projektmøde om ny mobilapp, forsinket MitID-integration og brugerafprøvning"},
@@ -123,6 +135,18 @@ SCENARIOS: list[dict[str, Any]] = [
     {"language": "da", "type": "General", "topic": "Lancering af grøn rapporteringsmodul, datakvalitet fra leverandører og kundepilot"},
     {"language": "da", "type": "Sales call", "topic": "Kontraktforhandling med offentlig kommune om udbudskrav, tilgængelighed og supportvindue"},
     {"language": "da", "type": "General", "topic": "Driftsgennemgang for lagerstyring, stregkodescannere og skift til ny cloud-region"},
+    {"language": "da", "type": "General", "topic": "Budgetopfølgning på cloud-omkostninger, skaleringsregler i spidsbelastning og licensoprydning"},
+    {"language": "da", "type": "General", "topic": "Gennemgang af kundeonboarding i B2B-portal, supporteskaleringsproces og frafaldstal"},
+    {"language": "da", "type": "General", "topic": "Teknisk møde om NemKonto-udbetalinger, fejlhåndtering i batchjob og testmiljø"},
+    {"language": "da", "type": "General", "topic": "Redesign af webshop-checkout, MobilePay-fejlrate på mobil og A/B-test før kampagne"},
+    {"language": "da", "type": "Sales call", "topic": "Tilbudsgennemgang med revisionsfirma om dokumenthåndtering, brugerlicenser og implementeringsplan"},
+    {"language": "da", "type": "Sales call", "topic": "Opfølgende salgsmøde med medicinalvirksomhed om kvalitetssikring, sporbarhed og pilotkontrakt"},
+    {"language": "da", "type": "Sales call", "topic": "Forhandling om rammeaftale for IT-drift med mellemstor handelsvirksomhed og responstider"},
+    {"language": "da", "type": "1:1", "topic": "1:1 med UX-designer om brugerinterviews, designsystem og tværfagligt samarbejde"},
+    {"language": "da", "type": "1:1", "topic": "1:1 med salgskonsulent om pipeline i Q1, tabte udbud og forberedelse til kundemøder"},
+    {"language": "da", "type": "HR conversation", "topic": "Udviklingssamtale om faglig udvikling, trivsel i hybridarbejde og mål for næste halvår"},
+    {"language": "da", "type": "General", "topic": "Forberedelse til kundekonference i Aarhus, live-demo på scenen og opfølgning med partnere"},
+    {"language": "da", "type": "General", "topic": "Datamigrering fra gammelt CRM-system, dubletrensning og plan for skift i weekenden"},
 ]
 
 EN_NAME_POOLS = [
@@ -530,7 +554,7 @@ def main() -> None:
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--model", default="teacher")
     ap.add_argument("--api-key", default="EMPTY")
-    ap.add_argument("--count", type=int, default=64)
+    ap.add_argument("--count", type=int, default=112)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--out", required=True)

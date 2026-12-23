@@ -239,6 +239,12 @@
     "Speaker 2": "Elena",
     "Speaker 3": "Priya"
   },
+  "outcomes": [
+    {"kind": "decision", "title": "Keep fallback read-replica enabled through Monday", "turns": ["t4"]},
+    {"kind": "action_item", "title": "Send zero-downtime billing rollback checklist by Thursday afternoon", "turns": ["t5"]},
+    {"kind": "action_item", "title": "Share updated 15% Horizon annual discount quote with procurement", "turns": ["t8"]}
+  ],
+  "summary": "## Overview\nThe team reviewed Horizon Q4 launch readiness covering API cache latency (down to 140 ms P95), Friday billing migration rollback safety, legal DPA sign-off, and the approved 15% annual procurement discount.",
   "title_terms": [["Horizon", "launch", "readiness", "billing", "migration"]],
   "summary_points": [
     {"id": "latency", "terms": [["140"], ["latency", "cache", "P95"]]},

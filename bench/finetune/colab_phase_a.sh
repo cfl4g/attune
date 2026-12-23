@@ -94,7 +94,7 @@ pkill -9 llama-server || true
 sleep 1
 "$WORK_DIR/llama.cpp/build/bin/llama-server" \
   -m "$WORK_DIR/gguf/$TEACHER_FILE" \
-  --port 8000 -ngl 99 -c 16384 --parallel "$TEACHER_PARALLEL" --flash-attn on --jinja \
+  --port 8000 -ngl 99 -c 16384 --parallel "$TEACHER_PARALLEL" --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
   > "$WORK_DIR/teacher.log" 2>&1 &
 
 for i in $(seq 1 90); do
@@ -106,11 +106,11 @@ for i in $(seq 1 90); do
 done
 curl -sf http://127.0.0.1:8000/health >/dev/null
 
-echo "=== Generating 64 canonical EN+DA v3 meetings ==="
+echo "=== Generating ${CORPUS_COUNT:-112} canonical EN+DA v3 meetings ==="
 python3 -u "$ATTUNE_DIR/bench/finetune/build_corpus_v3.py" \
   --base-url http://127.0.0.1:8000/v1 \
   --model teacher \
-  --count "${CORPUS_COUNT:-64}" \
+  --count "${CORPUS_COUNT:-112}" \
   --workers "$TEACHER_PARALLEL" \
   --out "$WORK_DIR/cache/corpus/meetings.jsonl"
 

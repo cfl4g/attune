@@ -196,6 +196,12 @@
     "Speaker 2": "Mette",
     "Speaker 3": "Freja"
   },
+  "outcomes": [
+    {"kind": "decision", "title": "Flyt kreditnotaer i e-conomic til næste sprint så hovedreleasen går ud fredag", "turns": ["t3"]},
+    {"kind": "action_item", "title": "Lever fuld NIS2-logaudit rapport onsdag eftermiddag", "turns": ["t4"]},
+    {"kind": "action_item", "title": "Send kundeopdatering om fredagsreleasen til teamet og support", "turns": ["t6"]}
+  ],
+  "summary": "## Overblik\nTeamet gennemgik fredagens release af kundeportalen, besluttede at flytte e-conomic kreditnotaer til næste sprint, og udpegede Freja som ansvarlig for NIS2-logauditten inden onsdag eftermiddag.",
   "title_terms": [["release", "e-conomic", "NIS2", "drifts", "kundeportal"]],
   "summary_points": [
     {"id": "kreditnota", "terms": [["kreditnota"], ["sprint", "flytte", "fredag"]]},

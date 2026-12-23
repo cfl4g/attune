@@ -10,7 +10,32 @@ export WORK_DIR="${WORK_DIR:-/content/work}"
 
 pkill -9 llama-server || true
 sleep 1
-nvidia-smi --query-gpu=memory.used,memory.free --format=csv
+VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1 | tr -d ' ')
+nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free --format=csv
+
+if [ "$VRAM_MIB" -lt 36000 ]; then
+  LIGHTNING_BS=1; LIGHTNING_GA=32
+  GEMMA_BS=1; GEMMA_GA=16
+else
+  LIGHTNING_BS=4; LIGHTNING_GA=8
+  GEMMA_BS=2; GEMMA_GA=8
+fi
+
+python3 - "$WORK_DIR/gguf" <<'PY'
+import sys
+from pathlib import Path
+from huggingface_hub import hf_hub_download
+
+out_dir = Path(sys.argv[1])
+out_dir.mkdir(parents=True, exist_ok=True)
+if not (out_dir / "h2o-lightning-4b-Q4_K_M.gguf").exists():
+    hf_hub_download(
+        repo_id="h2oai/h2o-lightning-4b-gguf",
+        filename="h2o-lightning-4b-Q4_K_M.gguf",
+        revision="61f8d8b7a8c2d84426d0d143ca187f65d235934b",
+        local_dir=str(out_dir),
+    )
+PY
 
 if [ -n "${HF_TOKEN:-}" ] && [ "${PUSH_DATASET:-1}" = "1" ]; then
   echo "=== Staging clean dataset (excluding *.rejected.jsonl) and pushing to HF ==="
@@ -84,7 +109,7 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python3 -u "$ATTUNE_DIR/bench/d
   --prose-train "$WORK_DIR/train_lightning/prose_train.jsonl" \
   --prose-weight 0.6 \
   --out-dir "$WORK_DIR/runs/lightning_v3" \
-  --epochs 3 --batch-size 4 --grad-accum 8 --lr 1e-4 \
+  --epochs 3 --batch-size "$LIGHTNING_BS" --grad-accum "$LIGHTNING_GA" --lr 1e-4 \
   --lora-r 16 --lora-alpha 32 --pos-weight 2.0 --max-length 3072 \
   --merge
 
@@ -133,7 +158,7 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python3 -u "$ATTUNE_DIR/bench/f
   --train "$WORK_DIR/train_gemma/train.jsonl" \
   --val "$WORK_DIR/train_gemma/val.jsonl" \
   --out-dir "$WORK_DIR/runs/gemma_e4b_v3" \
-  --epochs 3 --batch-size 2 --grad-accum 8 --lr 1.2e-4 \
+  --epochs 3 --batch-size "$GEMMA_BS" --grad-accum "$GEMMA_GA" --lr 1.2e-4 \
   --lora-r 16 --lora-alpha 32 --max-length 4096 \
   --merge
 
