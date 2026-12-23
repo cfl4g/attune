@@ -111,9 +111,9 @@ def _normalize_quote(raw: str) -> str | None:
     return collapsed
 
 
-def _extract_transcript_lines(user_input: str) -> list[str]:
-    """Extracts normalized lowercased passage text lines from the Rust synthesis prompt."""
-    lines: list[str] = []
+def _extract_transcript_turns(user_input: str) -> list[dict[str, str]]:
+    """Extracts (speaker, text) turns from the Rust synthesis_speaker_names prompt."""
+    turns: list[dict[str, str]] = []
     in_transcript = False
     for raw_line in user_input.splitlines():
         s = raw_line.strip()
@@ -125,11 +125,11 @@ def _extract_transcript_lines(user_input: str) -> list[str]:
         if not in_transcript:
             continue
         if ":" in s:
-            _, text = s.split(":", 1)
-            lines.append(_collapse_ws(text).lower())
+            spk, text = s.split(":", 1)
+            turns.append({"speaker": spk.strip(), "text": text.strip()})
         else:
-            lines.append(_collapse_ws(s).lower())
-    return lines
+            turns.append({"speaker": "", "text": s})
+    return turns
 
 
 def _req_body(req: dict[str, Any]) -> dict[str, Any]:
@@ -206,9 +206,12 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
             return None, ["missing_speakers_array"]
         eligible = set(meta.get("eligible_labels") or meta.get("eligible") or [])
         user_input = body.get("input") if "input" in body else body.get("user", "")
-        transcript_lines = _extract_transcript_lines(str(user_input or ""))
+        transcript_turns = _extract_transcript_turns(str(user_input or ""))
+        transcript_lines = [_collapse_ws(t["text"]).lower() for t in transcript_turns]
         seen_labels: set[str] = set()
         seen_names: set[str] = set()
+        from eval_suite import verify_speaker_evidence
+
         for entry in obj["speakers"]:
             if not isinstance(entry, dict):
                 errors.append("malformed_speaker_entry")
@@ -224,6 +227,8 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
                     errors.append(f"invalid_evidence:{lbl}")
                 elif transcript_lines and not any(norm_q in line for line in transcript_lines):
                     errors.append(f"evidence_not_verbatim:{lbl}")
+                elif transcript_turns and isinstance(conf, int) and conf >= 75 and not verify_speaker_evidence(transcript_turns, ev, lbl, nm):
+                    errors.append(f"evidence_not_supported:{lbl}")
             if eligible and lbl not in eligible:
                 errors.append(f"ineligible_label:{lbl}")
             if lbl in seen_labels:
