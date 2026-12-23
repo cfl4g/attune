@@ -2112,3 +2112,92 @@ fn synthesis_keeps_outcomes_pending_while_chosen_model_downloads_and_runs_once_i
     });
     assert_eq!(fixture.requests(BuiltInModel::Gemma4_26B).len(), 2);
 }
+
+#[test]
+fn post_meeting_speaker_names_supersede_live_guesses_clear_stale_and_keep_manual_names() {
+    use std::sync::atomic::AtomicBool;
+
+    let fixture = Fixture::new("synthesis-speaker-names-overwrite");
+    let mut scripted = vec![
+        json!({
+            "speakers": [
+                {
+                    "evidence": "Speaker 2 thanked Speaker 1 as David",
+                    "label": "Speaker 1",
+                    "name": "David",
+                    "confidence": 85
+                },
+                {
+                    "evidence": "Should be ignored because Speaker 3 is manual",
+                    "label": "Speaker 3",
+                    "name": "Wrong",
+                    "confidence": 99
+                }
+            ]
+        })
+        .to_string()
+        .into(),
+    ];
+    scripted.extend(replies());
+    fixture.script(MODEL, script(&scripted));
+
+    let store = MeetingStore::new(fixture.dir.join("Meetings"));
+    let id = save(&store, Stage::Final);
+    let claim = store.claim(id).unwrap();
+    let mut doc = claim.read().unwrap().unwrap();
+    // Add a third speaker who was manually named by the user.
+    doc.turns.push(SavedTurn {
+        id: TurnId(7),
+        speaker: Some(SpeakerId(2)),
+        words: vec![Word::new("Sounds good.", at(36.0), at(38.0))],
+    });
+    // Live pass wrongly auto-named Speaker 1 with high confidence (95) and
+    // Speaker 2 with confidence (90); user manually named Speaker 3.
+    assert!(doc.auto_rename_speaker(SpeakerId(0), "Sarah", 95));
+    assert!(doc.auto_rename_speaker(SpeakerId(1), "Marcus", 90));
+    doc.rename_speaker(SpeakerId(2), "Elena");
+    claim
+        .save(&mut doc, Timestamp::from_unix(1_762_610_850))
+        .unwrap();
+    drop(claim);
+
+    let server = Arc::new(ModelServer::new(fixture.settings()));
+    let synthesis = Synthesis::spawn(server, MODEL, store.clone(), attune_core::clock::system())
+        .unwrap()
+        .with_speaker_names(Arc::new(AtomicBool::new(true)));
+
+    synthesis.mapped(id, brief());
+    wait(
+        &fixture,
+        "outcomes written with updated speaker names",
+        || matches!(progress(&store, id), Some(Progress::Written(_))),
+    );
+
+    let saved = open(&store, id);
+    assert_eq!(
+        saved.speaker_names.get(&SpeakerId(0)).map(String::as_str),
+        Some("David"),
+        "post-meeting attribution supersedes wrong high-confidence live auto-name"
+    );
+    assert_eq!(saved.speaker_name_confidence.get(&SpeakerId(0)), Some(&85));
+    assert!(
+        !saved.speaker_names.contains_key(&SpeakerId(1)),
+        "unconfirmed live auto-name is cleared"
+    );
+    assert!(!saved.speaker_name_confidence.contains_key(&SpeakerId(1)));
+    assert_eq!(
+        saved.speaker_names.get(&SpeakerId(2)).map(String::as_str),
+        Some("Elena"),
+        "manually named speaker is never overwritten"
+    );
+    assert!(!saved.speaker_name_confidence.contains_key(&SpeakerId(2)));
+
+    // Outcomes pass (second request) saw the updated speaker names in its legend.
+    let requests = fixture.requests(MODEL);
+    assert_eq!(requests.len(), 3);
+    let outcomes_prompt = requests[1]["messages"][1]["content"].as_str().unwrap();
+    assert!(outcomes_prompt.contains("David"), "{outcomes_prompt}");
+    assert!(outcomes_prompt.contains("Elena"), "{outcomes_prompt}");
+    assert!(!outcomes_prompt.contains("Sarah"), "{outcomes_prompt}");
+    assert!(!outcomes_prompt.contains("Marcus"), "{outcomes_prompt}");
+}

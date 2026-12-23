@@ -445,6 +445,33 @@ impl MeetingStore {
         Ok(changed)
     }
 
+    /// Replaces automatic speaker names for `eligible` voices with the
+    /// post-meeting pass's `names`, superseding earlier live auto-names and
+    /// clearing stale auto-names that the full-transcript pass did not confirm.
+    /// Never overwrites manually named speakers or `You`.
+    pub fn replace_auto_speaker_names(
+        &self,
+        id: MeetingId,
+        eligible: &[SpeakerId],
+        names: &[(SpeakerId, String, u8)],
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        if eligible.is_empty() {
+            return Ok(false);
+        }
+        let claim = self.claim(id)?;
+        let path = claim.folder().join(DOCUMENT);
+        let mut document = claim.read()?.ok_or(StoreError::Io {
+            path,
+            error: io::ErrorKind::NotFound.into(),
+        })?;
+        let changed = document.replace_auto_speaker_names(eligible, names);
+        if changed {
+            claim.save(&mut document, now)?;
+        }
+        Ok(changed)
+    }
+
     /// Corrects meeting `id`'s transcript ([`TranscriptEdit`]) and saves it
     /// through the revision check every save makes. Only a meeting whose
     /// transcript is final (or whose final pass failed) is corrected, as
