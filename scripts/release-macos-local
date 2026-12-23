@@ -210,12 +210,11 @@ read_workspace_version() {
             rustup_check="${CARGO_HOME:-$HOME/.cargo}/bin/rustup"
         fi
         if [[ -z "$rustup_check" || ! -x "$rustup_check" ]]; then
-            awk '
+            awk -F '"' '
                 /^\[workspace\.package\]/ { in_ws = 1; next }
                 /^\[/ { in_ws = 0 }
                 in_ws && /^version[[:space:]]*=/ {
-                    gsub(/.*"|".*/, "")
-                    print
+                    print $2
                     exit
                 }
             ' "$root/Cargo.toml"

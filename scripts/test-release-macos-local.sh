@@ -64,6 +64,9 @@ EOF
 chmod +x "$repo_dir/scripts/validate-app.sh"
 
 cat >"$repo_dir/Cargo.toml" <<'EOF'
+[other.section]
+version = "9.9.9"
+
 [workspace.package]
 version = "0.0.9"
 EOF
@@ -435,5 +438,25 @@ fi
 grep -Fq "differs from verified sha256" <<<"$output" || { echo "FAIL: wrong error: $output" >&2; exit 1; }
 [[ "$(cat "$state_dir/is_draft")" == true ]] || { echo "FAIL: published despite tampered DMG" >&2; exit 1; }
 echo "PASS: refused publish when uploaded DMG differed from verified local DMG"
+
+# 18. --publish-draft works without rustup or cargo on PATH, parsing [workspace.package] version from Cargo.toml.
+reset_gh_state
+run_script --draft-only v0.0.9 >/dev/null
+dmg_sha=$(shasum -a 256 "$state_dir/assets/attune-0.0.9-macos-$(uname -m).dmg" | awk '{print $1}')
+mkdir -p "$work/no-rust-bin"
+cp "$bin_dir/gh" "$bin_dir/security" "$bin_dir/codesign" "$bin_dir/hdiutil" "$bin_dir/lipo" "$work/no-rust-bin/"
+output=$(
+    printf 'publish v0.0.9\n' | \
+    CARGO_HOME="$work/empty-cargo" \
+    PATH="$work/no-rust-bin:/usr/bin:/bin" \
+    FAKE_GH_LOG="$gh_log" \
+    FAKE_GH_STATE="$state_dir" \
+    FAKE_PACKAGE_LOG="$pkg_log" \
+    GH_REPO="example/attune" \
+    "$repo_dir/scripts/release-macos-local" --publish-draft --expect-sha256 "$dmg_sha" v0.0.9
+)
+grep -Fq "Published release v0.0.9" <<<"$output"
+[[ "$(cat "$state_dir/is_draft")" == false ]] || { echo "FAIL: --publish-draft without rustup/cargo did not publish" >&2; exit 1; }
+echo "PASS: --publish-draft parsed Cargo.toml without rustup or cargo on PATH and published"
 
 echo "All release-macos-local self-tests passed."
