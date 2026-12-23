@@ -559,11 +559,16 @@ Return a single JSON object with this exact schema:
                 want = str(p_ann.get("stance") or "neutral").strip().lower()
             elif task == "live_speaker_names":
                 cands = meta.get("candidates") or []
-                m = re.match(r"^n(\d+)_(s\d+)$", qkey)
+                m = re.match(r"^n(\d+)$", qkey)
                 if m:
-                    ci, skey = int(m.group(1)), m.group(2)
+                    ci = int(m.group(1))
                     if 0 <= ci < len(cands):
-                        want = "true" if speaker_id_to_name.get(skey) == cands[ci].lower() else "false"
+                        cand_lower = cands[ci].lower()
+                        matched_skey = next(
+                            (sk for sk, nm in speaker_id_to_name.items() if nm == cand_lower),
+                            "none",
+                        )
+                        want = matched_skey if matched_skey in option_keys else "none"
             elif task == "live_recall" and qkey.startswith("c"):
                 rels = alias_to_recall.get(p_alias) or []
                 ci = int(qkey[1:])

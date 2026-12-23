@@ -77,7 +77,36 @@ enum SlotState {
 struct Entry {
     state: String,
     questions: Map<String, Value>,
+    preserve_state: bool,
     reply: Sender<Result<DecisionReply, ModelError>>,
+}
+
+/// Compatibility bucket for coalescing states inside [`LiveBatcher`].
+///
+/// Workers with incompatible context layouts (e.g. `LiveMapper`'s single-passage
+/// `map` state vs `Alerts`'s `PRECEDING CONTEXT` window vs `Sentiment`/`Coach`'s
+/// multi-turn `CONVERSATION:` transcript) must not silently overwrite each
+/// other's state. Entries in the same bucket share one prefill; incompatible
+/// buckets still run serially inside the same batcher turn so they never
+/// compete for parallel GPU slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StateGroup {
+    Generic,
+    Conversation,
+    AlertWindow,
+    LivePassage,
+}
+
+fn state_group(state: &str) -> StateGroup {
+    if state.starts_with("CONVERSATION:\n") {
+        StateGroup::Conversation
+    } else if state.starts_with("PRECEDING CONTEXT") || state.starts_with("NEW PASSAGE:\n") {
+        StateGroup::AlertWindow
+    } else if state.starts_with("LIVE PASSAGE:\n") {
+        StateGroup::LivePassage
+    } else {
+        StateGroup::Generic
+    }
 }
 
 impl LiveBatcher {
@@ -123,14 +152,38 @@ impl LiveBatcher {
     /// before the current batch dispatches (at most once per [`MIN_INTERVAL`]).
     pub fn decide(
         &self,
+        passage: PassageId,
+        request: &DecisionRequest,
+        cancel: &Cancel,
+    ) -> Result<DecisionReply, ModelError> {
+        self.decide_inner(passage, request, false, cancel)
+    }
+
+    /// Evaluates `request` serialized through the batcher's cadence floor
+    /// while preserving `request.state` verbatim (never merged into a sibling
+    /// worker's state). Used by workers whose narrow multi-turn window (such
+    /// as `SpeakerNames`) must stay intact.
+    pub fn decide_preserving_state(
+        &self,
+        passage: PassageId,
+        request: &DecisionRequest,
+        cancel: &Cancel,
+    ) -> Result<DecisionReply, ModelError> {
+        self.decide_inner(passage, request, true, cancel)
+    }
+
+    fn decide_inner(
+        &self,
         _passage: PassageId,
         request: &DecisionRequest,
+        preserve_state: bool,
         cancel: &Cancel,
     ) -> Result<DecisionReply, ModelError> {
         let (reply_tx, reply_rx) = mpsc::channel();
         let mut pending_entry = Some(Entry {
             state: request.state.clone(),
             questions: request.questions.clone(),
+            preserve_state,
             reply: reply_tx,
         });
 
@@ -229,19 +282,52 @@ impl LiveBatcher {
             return;
         }
 
+        // Partition entries into compatible state groups so workers with
+        // incompatible context layouts (e.g. LiveMapper's 1-passage `map`
+        // state vs Sentiment/Coach's multi-turn `CONVERSATION:` vs Alerts'
+        // `PRECEDING CONTEXT` vs SpeakerNames' preserved narrow window) never
+        // overwrite each other's context, while still running serially through
+        // this batcher with zero parallel GPU contention.
+        let mut buckets: Vec<Vec<Entry>> = Vec::new();
+        let mut bucket_groups: Vec<Option<StateGroup>> = Vec::new();
+        for entry in entries {
+            if entry.preserve_state {
+                buckets.push(vec![entry]);
+                bucket_groups.push(None);
+                continue;
+            }
+            let group = state_group(&entry.state);
+            if let Some(pos) = bucket_groups.iter().position(|g| *g == Some(group)) {
+                buckets[pos].push(entry);
+            } else {
+                buckets.push(vec![entry]);
+                bucket_groups.push(Some(group));
+            }
+        }
+
+        for bucket in buckets {
+            if cancel.is_cancelled() {
+                for entry in bucket {
+                    entry.reply.send(Err(ModelError::Cancelled)).ok();
+                }
+                continue;
+            }
+            self.dispatch_bucket(bucket, cancel);
+        }
+        self.record_finished();
+    }
+
+    fn dispatch_bucket(&self, entries: Vec<Entry>, cancel: &Cancel) {
         if entries.len() == 1 {
             let mut iter = entries.into_iter();
             if let Some(only) = iter.next() {
                 let req = DecisionRequest::new(only.state, only.questions);
                 let result = (self.inner.run)(&req, cancel);
-                self.record_finished();
                 only.reply.send(result).ok();
             }
             return;
         }
 
-        // Pick the richest state (e.g. LiveMapper's transcript + loops/agenda)
-        // so every contributor's questions evaluate on one shared KV prefill.
         let shared_state = entries
             .iter()
             .max_by_key(|e| e.state.len())
@@ -258,7 +344,6 @@ impl LiveBatcher {
 
         let merged_request = DecisionRequest::new(shared_state, merged_questions);
         let outcome = (self.inner.run)(&merged_request, cancel);
-        self.record_finished();
         match outcome {
             Ok(reply) => {
                 let input_tokens = reply.input_tokens;
@@ -410,5 +495,82 @@ mod tests {
             elapsed >= Duration::from_millis(100),
             "second dispatch must wait out min_interval, elapsed={elapsed:?}"
         );
+    }
+
+    #[test]
+    fn preserves_incompatible_worker_states_when_coalescing() {
+        let seen_states = Arc::new(Mutex::new(Vec::<(String, Vec<String>)>::new()));
+        let seen_clone = seen_states.clone();
+        let batcher = LiveBatcher::with_runner(
+            Duration::from_millis(200),
+            Duration::ZERO,
+            3,
+            clock::system(),
+            Arc::new(move |req, _| {
+                seen_clone
+                    .lock()
+                    .unwrap()
+                    .push((req.state.clone(), req.questions.keys().cloned().collect()));
+                let mut answers = Map::new();
+                for key in req.questions.keys() {
+                    answers.insert(key.clone(), json!({"type": "noul", "noul": 0.9}));
+                }
+                Ok(DecisionReply {
+                    answers,
+                    input_tokens: 64,
+                })
+            }),
+        );
+
+        let b1 = batcher.clone();
+        let b2 = batcher.clone();
+        let b3 = batcher.clone();
+        let p = PassageId(attune_core::transcript::TurnId(5));
+
+        let h1 = thread::spawn(move || {
+            let mut qs = Map::new();
+            qs.insert("topic".into(), json!({"type": "noul", "instructions": "t"}));
+            let req = DecisionRequest::new(
+                "MEETING: General, held in English.\nRECENT TOPICS:\nT1: Budget\nNEW PASSAGES (most recent last):\n[p5] Speaker 2: Sounds good.",
+                qs,
+            );
+            b1.decide(p, &req, &Cancel::new()).unwrap();
+        });
+        let h2 = thread::spawn(move || {
+            let mut qs = Map::new();
+            qs.insert("n0".into(), json!({"type": "noul", "instructions": "name"}));
+            let req = DecisionRequest::new(
+                "CONVERSATION:\nSpeaker 1: Over to Elena.\nSpeaker 2: Sounds good.",
+                qs,
+            );
+            b2.decide_preserving_state(p, &req, &Cancel::new()).unwrap();
+        });
+        let h3 = thread::spawn(move || {
+            let mut qs = Map::new();
+            qs.insert(
+                "stance".into(),
+                json!({"type": "noul", "instructions": "s"}),
+            );
+            let req = DecisionRequest::new(
+                "CONVERSATION:\nSpeaker 1: Earlier turn.\nSpeaker 1: Over to Elena.\nSpeaker 2: Sounds good.",
+                qs,
+            );
+            b3.decide(p, &req, &Cancel::new()).unwrap();
+        });
+
+        h1.join().unwrap();
+        h2.join().unwrap();
+        h3.join().unwrap();
+
+        let calls = seen_states.lock().unwrap();
+        assert_eq!(
+            calls.len(),
+            3,
+            "LiveMapper map state, SpeakerNames preserved state, and Sentiment CONVERSATION state must not overwrite each other: {calls:?}"
+        );
+        assert!(calls.iter().any(
+            |(s, _)| s.contains("Over to Elena.\nSpeaker 2: Sounds good.")
+                && !s.contains("Earlier turn.")
+        ));
     }
 }

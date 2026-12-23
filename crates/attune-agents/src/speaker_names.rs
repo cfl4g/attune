@@ -312,10 +312,13 @@ impl Worker {
             .map(|k| format!("{}: {}", k.speaker_label, k.text))
             .collect();
         let state = conversation_state(&context);
+        let has_you = window_speakers.contains(&SpeakerId::YOU);
 
-        let request = build_batch_request(&state, &unnamed, &candidates);
+        let request = build_batch_request(&state, &unnamed, has_you, &candidates);
         let reply = match match &self.batcher {
-            Some(batcher) => batcher.decide(passage.id, &request, &self.shared.cancel),
+            Some(batcher) => {
+                batcher.decide_preserving_state(passage.id, &request, &self.shared.cancel)
+            }
             None => self.server.decide(
                 DecisionModel::H2OLightning4B,
                 Priority::Live,
@@ -333,19 +336,8 @@ impl Worker {
         };
         watch.failed_at = None;
         for (ci, name) in candidates.into_iter().enumerate() {
-            let prefix = format!("n{ci}_");
-            let mut sub_answers = Map::new();
-            for (speaker, _) in &unnamed {
-                let key = format!("s{}", speaker.0);
-                if let Some(val) = reply.answers.get(&format!("{prefix}{key}")) {
-                    sub_answers.insert(key, val.clone());
-                }
-            }
-            let sub = DecisionReply {
-                answers: sub_answers,
-                input_tokens: reply.input_tokens,
-            };
-            match pick_attributed_speaker(&sub, &unnamed) {
+            let key = format!("n{ci}");
+            match pick_attributed_speaker(&reply, &key, &unnamed) {
                 Ok(Some((speaker, confidence))) => {
                     let current_conf = watch
                         .auto_confidence
@@ -468,14 +460,15 @@ impl Watch {
             if has_following {
                 return Some(i);
             }
-            // Wait for one following settled passage when a cue addresses the
-            // next speaker ("Over to Sarah", "Hi, Marcus", or "Thanks, Marcus"
-            // with no preceding turn yet). Self-introductions and gratitude
-            // cues with a preceding turn already have the referent in view.
+            // Wait for one following settled passage when a cue may address the
+            // next speaker ("Over to Sarah", "Hi, Marcus", lexical vocatives
+            // like "Martin, what do you think?", or "Thanks, Marcus" with no
+            // preceding turn yet). Self-introductions and gratitude cues with a
+            // preceding turn already have the referent in view.
             let candidates = extract_candidates_with_kind(&k.text);
             let needs_following = candidates.iter().any(|(_, kind)| {
-                matches!(kind, CueKind::Forward)
-                    || (matches!(kind, CueKind::Gratitude | CueKind::Lexical) && i == 0)
+                matches!(kind, CueKind::Forward | CueKind::Lexical)
+                    || (matches!(kind, CueKind::Gratitude) && i == 0)
             });
             if !needs_following {
                 return Some(i);
@@ -489,53 +482,81 @@ pub(crate) fn conversation_state(lines: &[String]) -> String {
     format!("CONVERSATION:\n{}", lines.join("\n"))
 }
 
-pub(crate) fn build_batch_request(
+pub fn build_batch_request(
     state: &str,
     unnamed: &[(SpeakerId, String)],
+    has_you: bool,
     names: &[String],
 ) -> DecisionRequest {
     let mut asked = Map::new();
     for (ci, name) in names.iter().enumerate() {
+        let mut criteria = Map::new();
         for (speaker, label) in unnamed {
-            asked.insert(
-                format!("n{ci}_s{}", speaker.0),
-                json!({
-                    "type": "noul",
-                    "instructions": format!(
-                        "Based on this conversation, is {label} named {name}?"
-                    ),
-                }),
-            );
+            criteria.insert(format!("s{}", speaker.0), json!(label));
         }
+        if has_you {
+            criteria.insert("you".into(), json!("You (the local user speaking as You)"));
+        }
+        criteria.insert(
+            "none".into(),
+            json!("Someone not speaking in this conversation (third party) or unclear"),
+        );
+        asked.insert(
+            format!("n{ci}"),
+            json!({
+                "type": "choice",
+                "instructions": format!(
+                    "Based on this conversation, which speaker is named {name}? \
+                     Self-introductions (\"I'm {name}\", \"jeg hedder {name}\") name the speaker saying it; \
+                     greetings, vocatives, and handoffs (\"Hi {name}\", \"Over to {name}\", \"{name}, what do you think?\") name the replying addressee, NOT the speaker who said the name; \
+                     thanks (\"Thanks, {name}\", \"Tak, {name}\") name the preceding speaker, NOT the speaker saying thanks. \
+                     Choose \"none\" if {name} is a third party not speaking here or ambiguous."
+                ),
+                "criteria": criteria,
+            }),
+        );
     }
     DecisionRequest::new(state.to_string(), asked)
 }
 
-/// Selects the unnamed speaker with the highest P(yes) if it meets
-/// [`NAME_THRESHOLD`] and leads the runner-up by at least [`NAME_MARGIN`].
+/// Selects the unnamed speaker with the highest normalized `choice` probability
+/// if it meets [`NAME_THRESHOLD`] and leads the runner-up across all options
+/// (including `you` and `none`) by at least [`NAME_MARGIN`].
 /// Returns the speaker and its confidence percentage (`0..=100`).
 pub fn pick_attributed_speaker(
     reply: &DecisionReply,
+    question_key: &str,
     unnamed: &[(SpeakerId, String)],
 ) -> Result<Option<(SpeakerId, u8)>, ModelError> {
-    let mut scored: Vec<(SpeakerId, f64)> = Vec::with_capacity(unnamed.len());
-    for (speaker, _) in unnamed {
-        let key = format!("s{}", speaker.0);
-        let p = reply
-            .answers
-            .get(&key)
-            .and_then(|a| a["noul"].as_f64())
-            .ok_or_else(|| ModelError::Invalid(format!("decision reply omitted '{key}'")))?;
-        scored.push((*speaker, p));
+    let probs = reply
+        .answers
+        .get(question_key)
+        .and_then(|a| a.get("probabilities"))
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| {
+            ModelError::Invalid(format!(
+                "decision reply omitted '{question_key}' probabilities"
+            ))
+        })?;
+    let mut all_opts: Vec<(Option<SpeakerId>, f64)> = Vec::with_capacity(probs.len());
+    let unnamed_keys: HashMap<String, SpeakerId> = unnamed
+        .iter()
+        .map(|(s, _)| (format!("s{}", s.0), *s))
+        .collect();
+    for (k, v) in probs {
+        let Some(p) = v.as_f64() else {
+            continue;
+        };
+        all_opts.push((unnamed_keys.get(k).copied(), p));
     }
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let Some(&(best_speaker, best_p)) = scored.first() else {
+    all_opts.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let Some(&(Some(best_speaker), best_p)) = all_opts.first() else {
         return Ok(None);
     };
     if best_p < NAME_THRESHOLD {
         return Ok(None);
     }
-    if let Some(&(_, second_p)) = scored.get(1)
+    if let Some(&(_, second_p)) = all_opts.get(1)
         && best_p - second_p < NAME_MARGIN
     {
         return Ok(None);
@@ -904,30 +925,93 @@ mod tests {
     }
 
     #[test]
+    fn next_unasked_lexical_vocative_waits_for_following_turn() {
+        use attune_core::transcript::TurnId;
+
+        let mut watch = Watch {
+            snapshot: SpeakerNamesSnapshot::default(),
+            known: vec![
+                Known {
+                    id: PassageId(TurnId(1)),
+                    start: StreamTime::ZERO,
+                    speaker: SpeakerId(1),
+                    speaker_label: "Speaker 2".into(),
+                    text: "Let's review the release plan.".into(),
+                },
+                Known {
+                    id: PassageId(TurnId(2)),
+                    start: StreamTime::from_millis(3000),
+                    speaker: SpeakerId(2),
+                    speaker_label: "Speaker 3".into(),
+                    text: "Martin, what do you think about Friday?".into(),
+                },
+            ],
+            manually_named: HashSet::new(),
+            auto_confidence: BTreeMap::new(),
+            assigned_names: HashSet::new(),
+            negative_cache: HashSet::new(),
+            asked: HashMap::from([(
+                PassageId(TurnId(1)),
+                "Let's review the release plan.".into(),
+            )]),
+            failed_at: None,
+            ended: false,
+            finished: false,
+        };
+        // Even with a preceding turn, a lexical vocative must wait for the
+        // addressed speaker's reply so Martin is actually in the window.
+        assert_eq!(watch.next_unasked_index(), None);
+
+        watch.known.push(Known {
+            id: PassageId(TurnId(3)),
+            start: StreamTime::from_millis(6000),
+            speaker: SpeakerId(3),
+            speaker_label: "Speaker 4".into(),
+            text: "Friday works for me.".into(),
+        });
+        assert_eq!(watch.next_unasked_index(), Some(1));
+    }
+
+    #[test]
     fn pick_attributed_speaker_requires_threshold_and_margin() {
         let unnamed = vec![
             (SpeakerId(1), "Speaker 2".into()),
             (SpeakerId(2), "Speaker 3".into()),
         ];
         let clear = DecisionReply {
-            answers: Map::from_iter([
-                ("s1".into(), json!({ "noul": 0.91 })),
-                ("s2".into(), json!({ "noul": 0.12 })),
-            ]),
+            answers: Map::from_iter([(
+                "n0".into(),
+                json!({ "probabilities": { "s1": 0.91, "s2": 0.05, "none": 0.04 } }),
+            )]),
             input_tokens: 0,
         };
         assert_eq!(
-            pick_attributed_speaker(&clear, &unnamed).unwrap(),
+            pick_attributed_speaker(&clear, "n0", &unnamed).unwrap(),
             Some((SpeakerId(1), 91))
         );
 
         let ambiguous = DecisionReply {
-            answers: Map::from_iter([
-                ("s1".into(), json!({ "noul": 0.85 })),
-                ("s2".into(), json!({ "noul": 0.70 })),
-            ]),
+            answers: Map::from_iter([(
+                "n0".into(),
+                json!({ "probabilities": { "s1": 0.55, "s2": 0.40, "none": 0.05 } }),
+            )]),
             input_tokens: 0,
         };
-        assert_eq!(pick_attributed_speaker(&ambiguous, &unnamed).unwrap(), None);
+        assert_eq!(
+            pick_attributed_speaker(&ambiguous, "n0", &unnamed).unwrap(),
+            None
+        );
+
+        let third_party = DecisionReply {
+            answers: Map::from_iter([(
+                "n0".into(),
+                json!({ "probabilities": { "s1": 0.12, "s2": 0.08, "none": 0.80 } }),
+            )]),
+            input_tokens: 0,
+        };
+        assert_eq!(
+            pick_attributed_speaker(&third_party, "n0", &unnamed).unwrap(),
+            None
+        );
     }
 }
