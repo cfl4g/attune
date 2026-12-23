@@ -92,14 +92,16 @@ PY
 echo "=== Starting teacher llama-server ==="
 pkill -9 llama-server || true
 sleep 1
+TEACHER_CTX=$((8192 * TEACHER_PARALLEL))
 "$WORK_DIR/llama.cpp/build/bin/llama-server" \
   -m "$WORK_DIR/gguf/$TEACHER_FILE" \
-  --port 8000 -ngl 99 -c 16384 --parallel "$TEACHER_PARALLEL" --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
+  --port 8000 -ngl 99 -c "$TEACHER_CTX" --parallel "$TEACHER_PARALLEL" --kv-unified --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
   > "$WORK_DIR/teacher.log" 2>&1 &
 
 for i in $(seq 1 90); do
   if curl -sf http://127.0.0.1:8000/health >/dev/null; then
     echo "Teacher server ready!"
+    grep -E 'n_ctx_slot|kv_unified' "$WORK_DIR/teacher.log" | head -n 5 || true
     break
   fi
   sleep 2

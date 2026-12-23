@@ -210,10 +210,7 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
         transcript_lines = [_collapse_ws(t["text"]).lower() for t in transcript_turns]
         seen_labels: set[str] = set()
         seen_names: set[str] = set()
-        try:
-            from eval_suite import verify_speaker_evidence
-        except ImportError:
-            verify_speaker_evidence = None  # type: ignore[assignment]
+        from eval_suite import verify_speaker_evidence
 
         for entry in obj["speakers"]:
             if not isinstance(entry, dict):
@@ -230,13 +227,7 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
                     errors.append(f"invalid_evidence:{lbl}")
                 elif transcript_lines and not any(norm_q in line for line in transcript_lines):
                     errors.append(f"evidence_not_verbatim:{lbl}")
-                elif (
-                    verify_speaker_evidence is not None
-                    and transcript_turns
-                    and isinstance(conf, int)
-                    and conf >= 75
-                    and not verify_speaker_evidence(transcript_turns, ev, lbl, nm)
-                ):
+                elif transcript_turns and not verify_speaker_evidence(transcript_turns, ev, lbl, nm):
                     errors.append(f"evidence_not_supported:{lbl}")
             if eligible and lbl not in eligible:
                 errors.append(f"ineligible_label:{lbl}")
@@ -251,22 +242,40 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
             if not isinstance(conf, int) or not (0 <= conf <= 100):
                 errors.append("bad_confidence")
         # Ground-truth check when synthetic corpus supplies expected_post_speakers / forbidden names.
+        # Check EVERY entry regardless of confidence (even < 75), and reject missing provable speakers.
         forbidden = {n.lower() for n in (meta.get("third_party_names") or []) if n}
         if meta.get("you_name"):
             forbidden.add(str(meta["you_name"]).lower())
         expected_map = meta.get("expected_post_speakers")
+        assigned_high: dict[str, str] = {}
         for entry in obj["speakers"]:
             if not isinstance(entry, dict):
                 continue
             lbl = str(entry.get("label") or "").strip()
             nm = str(entry.get("name") or "").strip()
             conf = int(entry.get("confidence") or 0)
-            if conf >= 75 and nm.lower() in forbidden:
+            if nm.lower() in forbidden:
                 errors.append(f"forbidden_name_assigned:{nm}")
-            if isinstance(expected_map, dict) and conf >= 75:
+            if isinstance(expected_map, dict):
                 exp_nm = expected_map.get(lbl)
                 if exp_nm is None or exp_nm.lower() != nm.lower():
                     errors.append(f"wrong_speaker_attribution:{lbl}={nm}")
+            if conf >= 75:
+                assigned_high[lbl] = nm
+        if isinstance(expected_map, dict):
+            # Only require expected speakers that are provable under decode_verified on this transcript.
+            for exp_lbl, exp_nm in expected_map.items():
+                if eligible and exp_lbl not in eligible:
+                    continue
+                if transcript_turns:
+                    provable = any(
+                        verify_speaker_evidence(transcript_turns, t["text"], exp_lbl, exp_nm)
+                        for t in transcript_turns
+                    )
+                    if not provable:
+                        continue
+                if assigned_high.get(exp_lbl, "").lower() != exp_nm.lower():
+                    errors.append(f"missing_provable_speaker:{exp_lbl}={exp_nm}")
         canonical = json.dumps(obj, ensure_ascii=False)
         return (canonical if not errors else None), errors
 
@@ -316,13 +325,64 @@ def validate_chat_output(req: dict[str, Any], raw: str) -> tuple[str | None, lis
     return cleaned, []
 
 
-def _cache_key(rec: dict[str, Any]) -> tuple[str, str, str, str]:
+def _input_sha256_chat(req: dict[str, Any]) -> str:
+    body = _req_body(req)
+    sys_p = body.get("instructions") if "instructions" in body else body.get("system", "")
+    usr_p = body.get("input") if "input" in body else body.get("user", "")
+    payload = json.dumps(
+        {"system": sys_p, "user": usr_p, "schema": body.get("schema")},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _input_sha256_decision(state: str, question: dict[str, Any]) -> str:
+    payload = json.dumps({"state": state, "question": question}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _cache_key(rec: dict[str, Any], teacher_model: str | None = None, input_sha256: str | None = None) -> tuple[str, str, str, str, str, str]:
+    tm = teacher_model if teacher_model is not None else str(rec.get("teacher_model", ""))
+    ih = input_sha256 if input_sha256 is not None else str(rec.get("input_sha256", ""))
     return (
         str(rec["meeting_id"]),
         str(rec.get("item_id", "0")),
         str(rec["task"]),
         str(rec["prompt_sha256"]),
+        tm,
+        ih,
     )
+
+
+def validate_decision_answer(item: dict[str, Any], ans: str) -> list[str]:
+    """Validates a teacher decision answer against synthetic ground-truth metadata."""
+    errs: list[str] = []
+    if item.get("task") != "live_speaker_names":
+        return errs
+    if ans == "none":
+        return errs
+    meta = item.get("meta") or {}
+    cand = str(meta.get("candidate_name") or "").strip()
+    if not cand:
+        instr = str((item.get("question") or {}).get("instructions") or "")
+        m = re.search(r"Who is ([^?.,!]+?)\?", instr)
+        if m:
+            cand = m.group(1).strip()
+    if not cand:
+        return errs
+    cand_low = cand.lower()
+    third_parties = {str(n).lower() for n in (meta.get("third_party_names") or []) if n}
+    you_name = str(meta.get("you_name") or "").strip().lower()
+    if cand_low in third_parties or (you_name and cand_low == you_name):
+        errs.append(f"third_party_or_you_assigned:{cand}->{ans}")
+        return errs
+    speakers = meta.get("speakers") or {}
+    if isinstance(speakers, dict) and speakers:
+        actual = str(speakers.get(ans) or "").strip().lower()
+        if actual != cand_low:
+            errs.append(f"wrong_live_speaker_attribution:{cand}->{ans}(actual={speakers.get(ans)})")
+    return errs
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -366,20 +426,22 @@ def cmd_fill_chat(args: argparse.Namespace) -> None:
     out_path = Path(args.cache_file)
     rej_path = Path(args.rejected) if args.rejected else out_path.with_suffix(".rejected.jsonl")
 
+    teacher_name = args.teacher_name or args.model
     existing = load_jsonl(out_path)
     have = {_cache_key(r) for r in existing}
-    todo = [r for r in requests if _cache_key(r) not in have]
+    todo = [r for r in requests if _cache_key(r, teacher_name, _input_sha256_chat(r)) not in have]
     print(f"Cache {out_path}: {len(existing)} cached, {len(todo)} missing of {len(requests)} requests", flush=True)
     if not todo:
         return
 
-    def _run_one(req: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    def _run_one(req: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, int] | None]:
         body = _req_body(req)
         sys_p = body.get("instructions") if "instructions" in body else body.get("system", "")
         usr_p = body.get("input") if "input" in body else body.get("user", "")
         schema = body.get("schema")
         max_tokens = int(body.get("max_tokens", 2048))
         thinking = bool(args.teacher_thinking or body.get("thinking"))
+        in_sha = _input_sha256_chat(req)
 
         last_errs: list[str] = []
         last_raw = ""
@@ -409,6 +471,15 @@ def cmd_fill_chat(args: argparse.Namespace) -> None:
             last_raw = raw
             cleaned, errs = validate_chat_output(req, raw)
             if cleaned is not None:
+                spk_score = None
+                if req["task"] in ("post_speaker_names", "synthesis_speaker_names"):
+                    exp_map = (req.get("meta") or {}).get("expected_post_speakers") or {}
+                    obj = json.loads(cleaned)
+                    got = {e["label"]: e["name"] for e in obj.get("speakers") or [] if int(e.get("confidence", 0)) >= 75}
+                    c_ok = sum(1 for k, v in got.items() if exp_map.get(k, "").lower() == v.lower())
+                    c_wrong = sum(1 for k, v in got.items() if exp_map.get(k, "").lower() != v.lower())
+                    c_miss = sum(1 for k, v in exp_map.items() if got.get(k, "").lower() != v.lower())
+                    spk_score = {"correct": c_ok, "wrong": c_wrong, "missing": c_miss, "expected": len(exp_map)}
                 return (
                     {
                         "meeting_id": req["meeting_id"],
@@ -416,7 +487,8 @@ def cmd_fill_chat(args: argparse.Namespace) -> None:
                         "language": (req.get("meta") or {}).get("language") or req.get("language", "en"),
                         "task": req["task"],
                         "prompt_sha256": req["prompt_sha256"],
-                        "teacher_model": args.teacher_name or args.model,
+                        "input_sha256": in_sha,
+                        "teacher_model": teacher_name,
                         "thinking": bool(body.get("thinking", False)),
                         "messages": [
                             {"role": "system", "content": sys_p},
@@ -425,21 +497,39 @@ def cmd_fill_chat(args: argparse.Namespace) -> None:
                         ],
                     },
                     None,
+                    spk_score,
                 )
             last_errs = errs
+        spk_score = None
+        if req["task"] in ("post_speaker_names", "synthesis_speaker_names"):
+            exp_map = (req.get("meta") or {}).get("expected_post_speakers") or {}
+            got = {}
+            try:
+                obj = extract_json(re.sub(r"<think>.*?</think>", "", last_raw, flags=re.S).strip())
+                if isinstance(obj, dict):
+                    got = {str(e.get("label", "")): str(e.get("name", "")) for e in (obj.get("speakers") or []) if isinstance(e, dict) and int(e.get("confidence", 0)) >= 75}
+            except Exception:
+                pass
+            c_ok = sum(1 for k, v in got.items() if exp_map.get(k, "").lower() == v.lower())
+            c_wrong = sum(1 for k, v in got.items() if exp_map.get(k, "").lower() != v.lower())
+            c_miss = sum(1 for k, v in exp_map.items() if got.get(k, "").lower() != v.lower())
+            spk_score = {"correct": c_ok, "wrong": c_wrong, "missing": c_miss, "expected": len(exp_map)}
         return None, {
             "meeting_id": req["meeting_id"],
             "item_id": req.get("item_id", "0"),
             "task": req["task"],
             "prompt_sha256": req["prompt_sha256"],
+            "input_sha256": in_sha,
+            "teacher_model": teacher_name,
             "errors": last_errs,
             "raw_preview": last_raw[:400],
-        }
+        }, spk_score
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     added = 0
     rejected = 0
     err_counts: Counter[str] = Counter()
+    spk_totals = {"correct": 0, "wrong": 0, "missing": 0, "expected": 0}
     with (
         open(out_path, "a", encoding="utf-8") as fout,
         open(rej_path, "a", encoding="utf-8") as frej,
@@ -447,7 +537,10 @@ def cmd_fill_chat(args: argparse.Namespace) -> None:
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
             futs = [pool.submit(_run_one, req) for req in todo]
             for idx, fut in enumerate(as_completed(futs), 1):
-                ok_rec, bad_rec = fut.result()
+                ok_rec, bad_rec, spk_score = fut.result()
+                if spk_score is not None:
+                    for k in spk_totals:
+                        spk_totals[k] += spk_score[k]
                 if ok_rec is not None:
                     fout.write(json.dumps(ok_rec, ensure_ascii=False) + "\n")
                     fout.flush()
@@ -460,7 +553,10 @@ def cmd_fill_chat(args: argparse.Namespace) -> None:
                         err_counts[e.split(":")[0]] += 1
                 if idx % 10 == 0 or idx == len(todo):
                     print(f"[{idx}/{len(todo)}] +{added} cached, {rejected} rejected", flush=True)
-    print(f"Done: +{added} cached -> {out_path}; {rejected} rejected ({dict(err_counts)})")
+    msg = f"Done: +{added} cached -> {out_path}; {rejected} rejected ({dict(err_counts)})"
+    if spk_totals["expected"] or spk_totals["wrong"]:
+        msg += f" | teacher speaker_names: correct={spk_totals['correct']}/{spk_totals['expected']} wrong={spk_totals['wrong']} missing={spk_totals['missing']}"
+    print(msg)
 
 
 def _decision_kind(task: str, qkey: str) -> str:
@@ -513,7 +609,9 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
                     "item_id": item_id,
                     "task": req["task"],
                     "prompt_sha256": req["prompt_sha256"],
+                    "input_sha256": _input_sha256_decision(state, qobj),
                     "language": (req.get("meta") or {}).get("language") or req.get("language", "en"),
+                    "meta": req.get("meta") or {},
                     "qkey": qkey,
                     "qkind": _decision_kind(req["task"], qkey),
                     "state": state,
@@ -521,9 +619,10 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
                 }
             )
 
+    teacher_name = args.teacher_name or args.model
     existing = load_jsonl(out_path)
     have = {_cache_key(r) for r in existing}
-    todo = [r for r in flat_items if _cache_key(r) not in have]
+    todo = [r for r in flat_items if _cache_key(r, teacher_name, r["input_sha256"]) not in have]
     print(
         f"Decision cache {out_path}: {len(existing)} cached, {len(todo)} missing of {len(flat_items)} questions",
         flush=True,
@@ -582,6 +681,10 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
                 if ans not in option_keys:
                     last_err = f"bad_answer:{ans}"
                     continue
+                dec_errs = validate_decision_answer(item, ans)
+                if dec_errs:
+                    last_err = ",".join(dec_errs)
+                    continue
                 conf = float(obj.get("confidence", 0.88))
                 conf = max(0.55, min(0.98, conf))
                 t_idx = option_keys.index(ans)
@@ -596,7 +699,8 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
                         "question_key": item["qkey"],
                         "question_kind": item["qkind"],
                         "prompt_sha256": item["prompt_sha256"],
-                        "teacher_model": args.teacher_name or args.model,
+                        "input_sha256": item["input_sha256"],
+                        "teacher_model": teacher_name,
                         "language": item["language"],
                         "state": item["state"],
                         "prompt": prompt,
@@ -616,6 +720,8 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
             "item_id": item["item_id"],
             "task": item["task"],
             "prompt_sha256": item["prompt_sha256"],
+            "input_sha256": item["input_sha256"],
+            "teacher_model": teacher_name,
             "error": last_err,
         }
 

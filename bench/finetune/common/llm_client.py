@@ -87,9 +87,12 @@ def chat_complete(
             req = urllib.request.Request(url, data=data, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 body = json.load(resp)
-            content = body["choices"][0]["message"].get("content") or ""
+            choice = body["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise RuntimeError(f"truncated reply (finish_reason=length, max_tokens={max_tokens})")
+            content = choice["message"].get("content") or ""
             return content.strip()
-        except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
+        except (urllib.error.URLError, TimeoutError, KeyError, json.JSONDecodeError, RuntimeError) as exc:
             last_err = exc
             if attempt < retries:
                 time.sleep(2.0 * (attempt + 1))

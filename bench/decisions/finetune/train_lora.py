@@ -41,13 +41,17 @@ class DecisionDataset(Dataset):
     ) -> None:
         self.items: list[dict[str, Any]] = []
         skipped = 0
+        truncated = 0
+        max_seen = 0
         for rec in records:
             enc = tokenizer(rec["prompt"], add_special_tokens=False)
             input_ids = enc["input_ids"]
+            max_seen = max(max_seen, len(input_ids))
             if len(input_ids) > max_length:
                 # Truncate from the left (oldest transcript context) while keeping
                 # the question + options + `Answer:` suffix intact.
                 input_ids = input_ids[-max_length:]
+                truncated += 1
             n_opts = len(rec["option_keys"])
             cand_ids = label_token_ids[:n_opts]
             target_idx = int(rec["target_index"])
@@ -70,8 +74,11 @@ class DecisionDataset(Dataset):
                     "qtype": rec["qtype"],
                 }
             )
-        if skipped:
-            print(f"[warn] skipped {skipped} malformed records")
+        print(
+            f"[DecisionDataset] loaded={len(self.items)} truncated={truncated} skipped={skipped} "
+            f"max_seen_tokens={max_seen} (max_length={max_length})",
+            flush=True,
+        )
 
     def __len__(self) -> int:
         return len(self.items)
@@ -131,6 +138,9 @@ def resolve_label_token_ids(tokenizer: Any) -> list[int]:
     return ids
 
 
+# Only upweight sparse/recall-limited binary event kinds. Leave asked_you
+# (precision-limited at 0.50), dateless_commitment, role, and speaker_name
+# unweighted so we do not inflate false positives or wrong speaker names.
 POSITIVE_WEIGHT_KINDS = {
     "loop",
     "live_map_loop",
@@ -144,13 +154,6 @@ POSITIVE_WEIGHT_KINDS = {
     "stance",
     "stance_window",
     "live_sentiment_stance",
-    "role",
-    "live_sentiment_role",
-    "asked_you",
-    "dateless_commitment",
-    "live_coach",
-    "speaker_name",
-    "live_speaker_names",
     "recall",
     "live_recall",
 }

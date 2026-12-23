@@ -37,7 +37,7 @@ if not (out_dir / "h2o-lightning-4b-Q4_K_M.gguf").exists():
     )
 PY
 
-if [ -n "${HF_TOKEN:-}" ] && [ "${PUSH_DATASET:-1}" = "1" ]; then
+if [ -n "${HF_TOKEN:-}" ] && [ "${PUSH_DATASET:-0}" = "1" ]; then
   echo "=== Staging clean dataset (excluding *.rejected.jsonl) and pushing to HF ==="
   rm -rf "$WORK_DIR/cache_clean"
   cp -r "$WORK_DIR/cache" "$WORK_DIR/cache_clean"
@@ -77,9 +77,8 @@ for name in (
     if not p.exists():
         continue
     recs = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
-    mult = 2 if name in ("live_speaker_names", "live_coach") else 1
-    for _ in range(mult):
-        all_recs.extend(recs)
+    # Keep live_speaker_names and live_coach at 1x (do not duplicate or upweight) to avoid inflating wrong names / FP.
+    all_recs.extend(recs)
 
 prose_recs = []
 for name in ("live_topic_prose_title", "live_topic_prose_title_and_summary", "live_topic_prose_summary"):

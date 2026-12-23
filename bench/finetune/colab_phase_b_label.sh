@@ -65,24 +65,29 @@ fi
 if ! curl -sf http://127.0.0.1:8000/health >/dev/null; then
   pkill -9 llama-server || true
   sleep 1
+  TEACHER_CTX=$((8192 * TEACHER_PARALLEL))
   "$WORK_DIR/llama.cpp/build/bin/llama-server" \
     -m "$WORK_DIR/gguf/$TEACHER_FILE" \
-    --port 8000 -ngl 99 -c 16384 --parallel "$TEACHER_PARALLEL" --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
+    --port 8000 -ngl 99 -c "$TEACHER_CTX" --parallel "$TEACHER_PARALLEL" --kv-unified --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
     > "$WORK_DIR/teacher.log" 2>&1 &
   for i in $(seq 1 90); do
     curl -sf http://127.0.0.1:8000/health >/dev/null && break
     sleep 2
   done
   curl -sf http://127.0.0.1:8000/health >/dev/null
+  grep -E 'n_ctx_slot|kv_unified' "$WORK_DIR/teacher.log" | head -n 5 || true
 fi
 
 REQ_ALL="$WORK_DIR/requests/requests.jsonl"
 test -f "$REQ_ALL"
 
-echo "=== Attaching synthetic ground-truth guard metadata for zero-noise validation ==="
-python3 - "$WORK_DIR/cache/corpus/meetings.jsonl" "$REQ_ALL" <<'PY'
+echo "=== Attaching synthetic ground-truth guard metadata (provable under decode_verified) ==="
+python3 - "$WORK_DIR/cache/corpus/meetings.jsonl" "$REQ_ALL" "$ATTUNE_DIR/bench/finetune" <<'PY'
 import json, sys
 from pathlib import Path
+
+sys.path.insert(0, sys.argv[3])
+from eval_suite import verify_speaker_evidence
 
 meetings = {
     rec["id"]: rec
@@ -90,6 +95,8 @@ meetings = {
 }
 req_path = Path(sys.argv[2])
 out_lines = []
+provable_kept = 0
+provable_dropped = 0
 for line in req_path.read_text(encoding="utf-8").splitlines():
     if not line.strip():
         continue
@@ -101,11 +108,20 @@ for line in req_path.read_text(encoding="utf-8").splitlines():
         meta.setdefault("third_party_names", m.get("third_party_names") or [])
         meta.setdefault("you_name", m.get("you_name") or "")
         if rec.get("task") == "synthesis_speaker_names":
-            meta["expected_post_speakers"] = m.get("expected_post_speakers")
+            raw_exp = m.get("expected_post_speakers") or {}
+            passages = m.get("passages") or []
+            provable = {}
+            for lbl, nm in raw_exp.items():
+                if any(verify_speaker_evidence(passages, str(p.get("text") or ""), lbl, nm) for p in passages):
+                    provable[lbl] = nm
+                    provable_kept += 1
+                else:
+                    provable_dropped += 1
+            meta["expected_post_speakers"] = provable
         rec["meta"] = meta
     out_lines.append(json.dumps(rec, ensure_ascii=False))
 req_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-print(f"Enriched {len(out_lines)} requests with corpus validation metadata")
+print(f"Enriched {len(out_lines)} requests (provable post speakers: kept={provable_kept}, unprovable_dropped={provable_dropped})")
 PY
 
 echo "=== Phase B1: Fill Gemma 4 E4B post-meeting teacher cache ==="
