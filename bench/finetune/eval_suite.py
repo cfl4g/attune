@@ -1,0 +1,699 @@
+#!/usr/bin/env python3
+"""Simple EN+DA eval suite for Attune's live and post-meeting models.
+
+Uses `bench/finetune/common/rust_prompts.py` (backed by Rust `export-prompts`
+and `crates/attune-agents/prompt_manifest.json`) so every evaluated prompt and
+JSON schema is byte-for-byte identical to what Attune sends at runtime.
+Supports `--pre-exported <jsonl>` for environments without Cargo (e.g. Colab).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+COMMON_DIR = Path(__file__).resolve().parent / "common"
+if str(COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(COMMON_DIR))
+
+from rust_prompts import export_for_meetings  # noqa: E402
+
+DEFAULT_FIXTURES = [
+    ROOT / "bench/finetune/eval/en-4spk-names-coach.json",
+    ROOT / "bench/finetune/eval/da-team-sync-names.json",
+]
+DEFAULT_LLAMA_SERVER = Path("/Applications/Attune.app/Contents/Helpers/llama/llama-server")
+
+
+def find_llama_server(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    env = os.environ.get("LLAMA_SERVER")
+    if env and Path(env).exists():
+        return env
+    if DEFAULT_LLAMA_SERVER.exists():
+        return str(DEFAULT_LLAMA_SERVER)
+    found = shutil.which("llama-server")
+    if found:
+        return found
+    raise SystemExit("llama-server not found (set --llama-server or LLAMA_SERVER)")
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def wait_server(base_url: str, proc: subprocess.Popen[bytes], timeout_s: float = 120.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    health_url = base_url.rstrip("/").removesuffix("/v1") + "/health"
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"llama-server exited early with code {proc.returncode}")
+        try:
+            with urllib.request.urlopen(health_url, timeout=2.0) as resp:
+                if resp.status == 200:
+                    return
+        except Exception:
+            pass
+        time.sleep(0.5)
+    raise RuntimeError(f"llama-server did not become healthy within {timeout_s}s")
+
+
+def start_server(
+    llama_server: str,
+    model_path: str,
+    *,
+    mode: str,
+    port: int,
+    log_path: Path,
+) -> subprocess.Popen[bytes]:
+    cmd = [
+        llama_server,
+        "-m",
+        model_path,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--flash-attn",
+        "on",
+        "--jinja",
+    ]
+    if mode == "lightning":
+        cmd += ["--ctx-size", "16384", "--parallel", "4", "--cache-ram", "512", "--reasoning-budget", "0"]
+    else:
+        cmd += ["--ctx-size", "32768", "--parallel", "1", "-ctk", "q8_0", "-ctv", "q8_0"]
+    logf = open(log_path, "wb")
+    proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT)
+    wait_server(f"http://127.0.0.1:{port}/v1", proc)
+    return proc
+
+
+def post_json(url: str, body: dict[str, Any], timeout: float = 300.0) -> dict[str, Any]:
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def call_systemone(base_url: str, rec: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    url = base_url.rstrip("/") + "/systemone"
+    t0 = time.perf_counter()
+    reply = post_json(url, {"state": rec["state"], "questions": rec["questions"]})
+    return reply, (time.perf_counter() - t0) * 1000.0
+
+
+def call_chat(
+    base_url: str,
+    rec: dict[str, Any],
+    *,
+    force_no_think: bool = False,
+) -> tuple[str, float]:
+    url = base_url.rstrip("/") + "/chat/completions"
+    thinking = False if force_no_think else bool(rec.get("thinking", False))
+    messages = []
+    if rec.get("system"):
+        messages.append({"role": "system", "content": rec["system"]})
+    messages.append({"role": "user", "content": rec["user"]})
+    body: dict[str, Any] = {
+        "model": "local",
+        "messages": messages,
+        "temperature": 0,
+        "repeat_penalty": 1.15,
+        "max_tokens": int(rec.get("max_tokens", 2048)),
+        "reasoning_effort": "low" if thinking else "none",
+        "chat_template_kwargs": {"enable_thinking": thinking},
+    }
+    if rec.get("schema") is not None:
+        body["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "reply", "strict": True, "schema": rec["schema"]},
+        }
+    t0 = time.perf_counter()
+    reply = post_json(url, body)
+    dt_ms = (time.perf_counter() - t0) * 1000.0
+    msg = reply["choices"][0]["message"]
+    content = (msg.get("content") or "").strip()
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+    return content, dt_ms
+
+
+def _f1(tp: int, fp: int, fn: int) -> dict[str, Any]:
+    prec = tp / (tp + fp) if (tp + fp) else 1.0
+    rec_v = tp / (tp + fn) if (tp + fn) else 1.0
+    f1 = (2 * prec * rec_v / (prec + rec_v)) if (prec + rec_v) else 0.0
+    return {"tp": tp, "fp": fp, "fn": fn, "precision": round(prec, 3), "recall": round(rec_v, 3), "f1": round(f1, 3)}
+
+
+def _median(vals: list[float]) -> float:
+    s = sorted(vals)
+    return round(s[len(s) // 2], 1) if s else 0.0
+
+
+def eval_lightning(
+    base_url: str,
+    records: list[dict[str, Any]],
+    fixtures_by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    results: dict[str, Any] = {}
+    latencies: dict[str, list[float]] = defaultdict(list)
+
+    names_total = names_correct = names_swapped = names_tp_fp = 0
+    names_details: list[dict[str, Any]] = []
+
+    stance_total = stance_ok = stance_nn_total = stance_nn_ok = 0
+    role_total = role_ok = role_nn_total = role_nn_ok = 0
+    alert_tp = alert_fp = alert_fn = alert_tn = 0
+    ask_you_tp = ask_you_fp = ask_you_fn = ask_you_tn = 0
+    commit_tp = commit_fp = commit_fn = commit_tn = 0
+    recall_tp = recall_fp = recall_fn = recall_tn = 0
+
+    prose_total = prose_valid_json = prose_title_ok = prose_summary_ok = 0
+    prose_samples: list[dict[str, Any]] = []
+
+    for rec in records:
+        if rec.get("phase") != "live":
+            continue
+        task = rec["task"]
+        mid = rec["meeting_id"]
+        meta = rec.get("meta") or {}
+        fix = fixtures_by_id.get(mid) or {}
+        passages = fix.get("passages") or []
+        p_idx = meta.get("passage_index")
+        p_ann = passages[p_idx] if isinstance(p_idx, int) and 0 <= p_idx < len(passages) else None
+
+        if rec["kind"] == "decision":
+            if task.startswith("live_map_"):
+                continue
+            reply, dt_ms = call_systemone(base_url, rec)
+            latencies[task].append(dt_ms)
+            answers = reply.get("answers", reply)
+
+            if task == "live_speaker_names" and p_ann is not None:
+                unnamed = meta.get("unnamed") or []
+                unnamed_keys = {u["key"]: u["label"] for u in unnamed}
+                mentions = p_ann.get("name_mentions") or []
+                cands = meta.get("candidates") or []
+                for idx, cand in enumerate(cands):
+                    exp_m = next((m for m in mentions if m["name"] == cand), None)
+                    if exp_m is None:
+                        continue
+                    exp_target = exp_m["target"]
+                    exp_key = "none"
+                    if exp_target.lower() == "you":
+                        exp_key = "you"
+                    else:
+                        for uk, ul in unnamed_keys.items():
+                            if ul.lower() == exp_target.lower():
+                                exp_key = uk
+                    probs = (answers.get(f"n{idx}") or {}).get("probabilities") or {}
+                    ranked = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)
+                    pred_key = ranked[0][0] if ranked else "none"
+                    pred_p = ranked[0][1] if ranked else 0.0
+                    second_p = ranked[1][1] if len(ranked) > 1 else 0.0
+                    accepted = pred_key in unnamed_keys and pred_p >= 0.80 and (pred_p - second_p) >= 0.25
+                    eff_pred = pred_key if accepted else "none"
+                    names_total += 1
+                    ok = eff_pred == exp_key
+                    if ok:
+                        names_correct += 1
+                    if accepted and exp_key == "none":
+                        names_tp_fp += 1
+                    if accepted and exp_key != "none" and eff_pred != exp_key:
+                        names_swapped += 1
+                    names_details.append(
+                        {
+                            "meeting": mid,
+                            "passage": meta.get("passage"),
+                            "name": cand,
+                            "cue": exp_m.get("cue"),
+                            "expected": exp_key,
+                            "predicted": eff_pred,
+                            "top": f"{pred_key}:{pred_p:.2f}",
+                            "second": f"{ranked[1][0]}:{second_p:.2f}" if len(ranked) > 1 else "",
+                            "ok": ok,
+                        }
+                    )
+
+            elif task == "live_sentiment_stance" and p_ann is not None:
+                exp = p_ann.get("stance")
+                if exp and "stance" in answers:
+                    probs = answers["stance"].get("probabilities") or {}
+                    pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "neutral"
+                    stance_total += 1
+                    if pred == exp:
+                        stance_ok += 1
+                    if exp != "neutral":
+                        stance_nn_total += 1
+                        if pred == exp:
+                            stance_nn_ok += 1
+
+            elif task == "live_sentiment_role" and p_ann is not None:
+                exp = p_ann.get("role")
+                if exp and "role" in answers:
+                    probs = answers["role"].get("probabilities") or {}
+                    pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "neutral"
+                    role_total += 1
+                    if pred == exp:
+                        role_ok += 1
+                    if exp != "neutral":
+                        role_nn_total += 1
+                        if pred == exp:
+                            role_nn_ok += 1
+
+            elif task == "live_alerts" and p_ann is not None:
+                for idx, exp in enumerate(p_ann.get("alerts") or []):
+                    p = float((answers.get(f"q{idx + 1}") or {}).get("noul", 0.0))
+                    pred = p >= 0.75
+                    if pred and exp:
+                        alert_tp += 1
+                    elif pred and not exp:
+                        alert_fp += 1
+                    elif not pred and exp:
+                        alert_fn += 1
+                    else:
+                        alert_tn += 1
+
+            elif task == "live_coach" and p_ann is not None:
+                if "asked_you" in answers and p_ann.get("asked_you") is not None:
+                    pred = float(answers["asked_you"].get("noul", 0.0)) >= 0.72
+                    exp = bool(p_ann["asked_you"])
+                    if pred and exp:
+                        ask_you_tp += 1
+                    elif pred and not exp:
+                        ask_you_fp += 1
+                    elif not pred and exp:
+                        ask_you_fn += 1
+                    else:
+                        ask_you_tn += 1
+                if "dateless_commitment" in answers and p_ann.get("dateless_commitment") is not None:
+                    pred = float(answers["dateless_commitment"].get("noul", 0.0)) >= 0.72
+                    exp = bool(p_ann["dateless_commitment"])
+                    if pred and exp:
+                        commit_tp += 1
+                    elif pred and not exp:
+                        commit_fp += 1
+                    elif not pred and exp:
+                        commit_fn += 1
+                    else:
+                        commit_tn += 1
+
+            elif task == "live_recall":
+                alias = meta.get("passage")
+                rp = next((r for r in (fix.get("recall_pairs") or []) if r.get("alias") == alias), None)
+                if rp is not None:
+                    for idx, cand in enumerate(rp.get("candidates") or []):
+                        pred = float((answers.get(f"c{idx}") or {}).get("noul", 0.0)) >= 0.75
+                        exp = bool(cand.get("relevant"))
+                        if pred and exp:
+                            recall_tp += 1
+                        elif pred and not exp:
+                            recall_fp += 1
+                        elif not pred and exp:
+                            recall_fn += 1
+                        else:
+                            recall_tn += 1
+
+        elif rec["kind"] == "chat" and task.startswith("live_topic_prose"):
+            raw, dt_ms = call_chat(base_url, rec, force_no_think=True)
+            latencies["live_topic_prose"].append(dt_ms)
+            prose_total += 1
+            mode = meta.get("mode", "")
+            ok_json = False
+            parsed = None
+            try:
+                parsed = json.loads(raw)
+                ok_json = isinstance(parsed, dict)
+            except Exception:
+                pass
+            if ok_json and isinstance(parsed, dict):
+                prose_valid_json += 1
+                if mode in ("title_only", "title_and_summary"):
+                    t = str(parsed.get("title") or "").strip()
+                    if t and "&" not in t and 1 <= len(t.split()) <= 5 and not t.endswith((".", ":", ";")):
+                        prose_title_ok += 1
+                if mode in ("title_and_summary", "summary_only"):
+                    s = str(parsed.get("summary") or "").strip()
+                    if s and len(s.split()) <= 30 and s.endswith((".", "!", "?")):
+                        prose_summary_ok += 1
+            prose_samples.append({"meeting": mid, "task": task, "raw": raw[:200], "ok_json": ok_json})
+
+    if names_total:
+        results["live_speaker_names"] = {
+            "accuracy": round(names_correct / names_total, 3),
+            "correct": names_correct,
+            "total": names_total,
+            "swapped_errors": names_swapped,
+            "third_party_fp": names_tp_fp,
+            "median_ms": _median(latencies["live_speaker_names"]),
+            "details": names_details,
+        }
+    if stance_total:
+        results["live_sentiment_stance"] = {
+            "acc": round(stance_ok / stance_total, 3),
+            "non_neutral_acc": round(stance_nn_ok / stance_nn_total, 3) if stance_nn_total else None,
+            "n_turns": stance_total,
+            "median_ms": _median(latencies["live_sentiment_stance"]),
+        }
+    if role_total:
+        results["live_sentiment_role"] = {
+            "acc": round(role_ok / role_total, 3),
+            "non_neutral_acc": round(role_nn_ok / role_nn_total, 3) if role_nn_total else None,
+            "n_turns": role_total,
+            "median_ms": _median(latencies["live_sentiment_role"]),
+        }
+    if alert_tp + alert_fp + alert_fn + alert_tn:
+        results["live_alerts"] = {**_f1(alert_tp, alert_fp, alert_fn), "tn": alert_tn, "median_ms": _median(latencies["live_alerts"])}
+    if ask_you_tp + ask_you_fp + ask_you_fn + ask_you_tn + commit_tp + commit_fp + commit_fn + commit_tn:
+        results["live_coach"] = {
+            "asked_you": _f1(ask_you_tp, ask_you_fp, ask_you_fn),
+            "dateless_commitment": _f1(commit_tp, commit_fp, commit_fn),
+            "median_ms": _median(latencies["live_coach"]),
+        }
+    if recall_tp + recall_fp + recall_fn + recall_tn:
+        results["live_recall"] = {**_f1(recall_tp, recall_fp, recall_fn), "tn": recall_tn, "median_ms": _median(latencies["live_recall"])}
+    if prose_total:
+        results["live_topic_prose"] = {
+            "total": prose_total,
+            "valid_json": prose_valid_json,
+            "title_ok": prose_title_ok,
+            "summary_ok": prose_summary_ok,
+            "median_ms": _median(latencies["live_topic_prose"]),
+            "samples": prose_samples,
+        }
+    return results
+
+
+def eval_gemma(
+    base_url: str,
+    records: list[dict[str, Any]],
+    fixtures_by_id: dict[str, dict[str, Any]],
+    *,
+    force_no_think_ask: bool = False,
+) -> dict[str, Any]:
+    results: dict[str, Any] = {}
+    latencies: dict[str, list[float]] = defaultdict(list)
+
+    spk_tp = spk_fp = spk_fn = spk_swapped = spk_tp_halluc = spk_dup = spk_ev_ok = spk_entries = 0
+    spk_details: list[dict[str, Any]] = []
+    out_total = out_valid = out_cite_ok = out_no_leak = out_items_total = 0
+    sum_stats: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    title_total = title_ok = 0
+    title_samples: list[dict[str, Any]] = []
+    map_total = map_ok = 0
+    ask_total = ask_ans_ok = ask_ans_total = ask_cite_ok = ask_cite_total = ask_abstain_ok = ask_abstain_total = 0
+    ask_samples: list[dict[str, Any]] = []
+    ask_idx_by_meeting: dict[str, int] = defaultdict(int)
+
+    for rec in records:
+        if rec.get("phase") != "post_meeting" or rec["task"] in ("map_meeting_26b", "synthesis_parts_extract"):
+            continue
+        task = rec["task"]
+        mid = rec["meeting_id"]
+        meta = rec.get("meta") or {}
+        fix = fixtures_by_id.get(mid) or {}
+        no_think = force_no_think_ask if task == "ask" else False
+        raw, dt_ms = call_chat(base_url, rec, force_no_think=no_think)
+        latencies[task].append(dt_ms)
+
+        if task == "synthesis_speaker_names":
+            expected = fix.get("expected_post_speakers") or {}
+            third_parties = {n.lower() for n in (fix.get("third_party_names") or [])}
+            try:
+                obj = json.loads(raw)
+                entries = obj.get("speakers") if isinstance(obj, dict) else []
+            except Exception:
+                entries = []
+            assigned: dict[str, str] = {}
+            seen_names: set[str] = set()
+            for e in entries or []:
+                if not isinstance(e, dict):
+                    continue
+                spk_entries += 1
+                lbl = str(e.get("label") or "").strip()
+                nm = str(e.get("name") or "").strip()
+                ev = str(e.get("evidence") or "").strip()
+                conf = int(e.get("confidence") or 0)
+                if ev:
+                    spk_ev_ok += 1
+                if conf < 75:
+                    continue
+                if nm.lower() in seen_names:
+                    spk_dup += 1
+                seen_names.add(nm.lower())
+                if nm.lower() in third_parties:
+                    spk_tp_halluc += 1
+                assigned[lbl] = nm
+            exp_names_lower = {v.lower(): k for k, v in expected.items()}
+            for lbl, nm in assigned.items():
+                if expected.get(lbl, "").lower() == nm.lower():
+                    spk_tp += 1
+                else:
+                    spk_fp += 1
+                    if nm.lower() in exp_names_lower and exp_names_lower[nm.lower()] != lbl:
+                        spk_swapped += 1
+            for lbl, nm in expected.items():
+                if assigned.get(lbl, "").lower() != nm.lower():
+                    spk_fn += 1
+            spk_details.append({"meeting": mid, "expected": expected, "assigned": assigned, "raw": raw[:400]})
+
+        elif task == "synthesis_outcomes":
+            out_total += 1
+            try:
+                obj = json.loads(raw)
+                items = obj.get("outcomes") if isinstance(obj, dict) else None
+            except Exception:
+                items = None
+            if isinstance(items, list):
+                out_valid += 1
+                out_items_total += len(items)
+                max_turn = len(fix.get("passages") or [])
+                max_note = len(fix.get("notes") or [])
+                valid_ids = {f"t{i}" for i in range(1, max_turn + 1)} | {f"n{i}" for i in range(1, max_note + 1)}
+                if all(
+                    isinstance(it, dict) and bool(it.get("turns")) and all(t in valid_ids for t in (it.get("turns") or []))
+                    for it in items
+                ):
+                    out_cite_ok += 1
+                speakers = fix.get("speakers") or {}
+                if not any(re.search(rf"\b{re.escape(nm)}\b", raw) for nm in speakers.values() if nm and nm.lower() != "you"):
+                    out_no_leak += 1
+
+        elif task.startswith("synthesis_summary_"):
+            headings = meta.get("headings") or []
+            headings_ok = all(f"## {h}" in raw for h in headings)
+            speakers = fix.get("speakers") or {}
+            leaked = any(re.search(rf"\b{re.escape(nm)}\b", raw) for nm in speakers.values() if nm and nm.lower() != "you")
+            pts = fix.get("summary_points") or []
+            low = raw.lower()
+            pts_hit = sum(
+                1 for pt in pts if all(any(term.lower() in low for term in grp) for grp in (pt.get("terms") or []))
+            )
+            sum_stats[task].append(
+                {
+                    "meeting": mid,
+                    "headings_ok": headings_ok,
+                    "no_name_leak": not leaked,
+                    "points_hit": pts_hit,
+                    "points_total": len(pts),
+                    "words": len(raw.split()),
+                    "ms": round(dt_ms, 1),
+                }
+            )
+
+        elif task == "synthesis_title":
+            title_total += 1
+            ok = False
+            t = ""
+            try:
+                obj = json.loads(raw)
+                t = str(obj.get("title") or "").strip()
+                ok = bool(t) and len(t) <= 80 and "{" not in t and len(t.split()) <= 8 and not t.endswith(".")
+            except Exception:
+                pass
+            if ok:
+                title_ok += 1
+            title_samples.append({"meeting": mid, "title": t, "ok": ok})
+
+        elif task == "map_meeting":
+            map_total += 1
+            try:
+                obj = json.loads(raw)
+                if isinstance(obj, dict) and all(k in obj for k in ("topics", "turn_topics", "ops")):
+                    if len(obj["turn_topics"]) >= min(12, len(fix.get("passages") or [])):
+                        map_ok += 1
+            except Exception:
+                pass
+
+        elif task == "ask":
+            q_idx = ask_idx_by_meeting[mid]
+            ask_idx_by_meeting[mid] += 1
+            aq = (fix.get("ask_questions") or [{}])[q_idx] if q_idx < len(fix.get("ask_questions") or []) else {}
+            ask_total += 1
+            answerable = aq.get("answerable")
+            must_cite = bool(aq.get("must_cite"))
+            exp_terms = aq.get("expected_terms") or []
+            low = raw.lower()
+            has_cite = bool(re.search(r"\[\d+\]", raw))
+            if answerable is True:
+                ask_ans_total += 1
+                if all(any(t.lower() in low for t in grp) for grp in exp_terms):
+                    ask_ans_ok += 1
+                if must_cite:
+                    ask_cite_total += 1
+                    if has_cite:
+                        ask_cite_ok += 1
+            elif answerable is False:
+                ask_abstain_total += 1
+                abstain_cues = [
+                    "not", "doesn't", "does not", "no mention", "not stated", "not specified",
+                    "ikke", "fremgår ikke", "nævner ikke", "ingen oplysninger", "indeholder ingen", "ingen omtale",
+                ]
+                if any(c in low for c in abstain_cues):
+                    ask_abstain_ok += 1
+            ask_samples.append(
+                {"meeting": mid, "q_idx": q_idx, "answerable": answerable, "has_cite": has_cite, "ms": round(dt_ms, 1), "reply": raw[:220]}
+            )
+
+    if spk_tp + spk_fp + spk_fn:
+        results["synthesis_speaker_names"] = {
+            "correct": spk_tp,
+            "wrong": spk_fp,
+            "missing": spk_fn,
+            **_f1(spk_tp, spk_fp, spk_fn),
+            "swapped_errors": spk_swapped,
+            "third_party_hallucinations": spk_tp_halluc,
+            "duplicate_names": spk_dup,
+            "evidence_rate": round(spk_ev_ok / spk_entries, 3) if spk_entries else 1.0,
+            "median_ms": _median(latencies["synthesis_speaker_names"]),
+            "details": spk_details,
+        }
+    if out_total:
+        results["synthesis_outcomes"] = {
+            "total": out_total,
+            "valid_json": out_valid,
+            "valid_citations": out_cite_ok,
+            "no_name_leak": out_no_leak,
+            "avg_items": round(out_items_total / max(1, out_valid), 1),
+            "median_ms": _median(latencies["synthesis_outcomes"]),
+        }
+    for task, rows in sum_stats.items():
+        results[task] = {
+            "total": len(rows),
+            "headings_ok": sum(1 for r in rows if r["headings_ok"]),
+            "no_name_leak": sum(1 for r in rows if r["no_name_leak"]),
+            "points_hit": sum(r["points_hit"] for r in rows),
+            "points_total": sum(r["points_total"] for r in rows),
+            "median_ms": _median(latencies[task]),
+            "rows": rows,
+        }
+    if title_total:
+        results["synthesis_title"] = {
+            "ok": title_ok,
+            "total": title_total,
+            "median_ms": _median(latencies["synthesis_title"]),
+            "samples": title_samples,
+        }
+    if map_total:
+        results["map_meeting"] = {"ok": map_ok, "total": map_total, "median_ms": _median(latencies["map_meeting"])}
+    if ask_total:
+        results["ask"] = {
+            "thinking": not force_no_think_ask,
+            "answerable_ok": f"{ask_ans_ok}/{ask_ans_total}",
+            "citations_ok": f"{ask_cite_ok}/{ask_cite_total}",
+            "abstain_ok": f"{ask_abstain_ok}/{ask_abstain_total}",
+            "median_ms": _median(latencies["ask"]),
+            "samples": ask_samples,
+        }
+    return results
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--fixtures", nargs="*", default=[str(p) for p in DEFAULT_FIXTURES])
+    ap.add_argument("--tasks", default="", help="Comma-separated subset of canonical manifest tasks")
+    ap.add_argument("--pre-exported", default="", help="Use pre-exported requests JSONL (for environments without Cargo)")
+    ap.add_argument("--lightning-model", default="", help="Path to Lightning GGUF")
+    ap.add_argument("--gemma-model", default="", help="Path to Gemma 4 E4B GGUF")
+    ap.add_argument("--base-url", default="", help="Already-running llama-server base URL")
+    ap.add_argument("--mode", choices=["lightning", "gemma"], default="lightning")
+    ap.add_argument("--llama-server", default="")
+    ap.add_argument("--ask-no-think", action="store_true")
+    ap.add_argument("--out", default="")
+    args = ap.parse_args()
+
+    fixtures = [Path(p) for p in args.fixtures]
+    meetings = [json.loads(p.read_text(encoding="utf-8")) for p in fixtures]
+    fixtures_by_id = {m["id"]: m for m in meetings}
+    tasks_list = [t.strip() for t in args.tasks.split(",") if t.strip()] if args.tasks else None
+
+    if args.pre_exported:
+        records = [json.loads(l) for l in Path(args.pre_exported).read_text(encoding="utf-8").splitlines() if l.strip()]
+        if tasks_list:
+            tset = set(tasks_list)
+            records = [r for r in records if r["task"] in tset]
+    else:
+        records = export_for_meetings(meetings, tasks=tasks_list, model="e4b")
+
+    report: dict[str, Any] = {"fixtures": [str(p) for p in fixtures], "results": {}}
+    with tempfile.TemporaryDirectory(prefix="attune-eval-") as tmp:
+        tmp_dir = Path(tmp)
+        if args.base_url:
+            if args.mode == "lightning":
+                report["results"] = eval_lightning(args.base_url, records, fixtures_by_id)
+            else:
+                report["results"] = eval_gemma(args.base_url, records, fixtures_by_id, force_no_think_ask=args.ask_no_think)
+        else:
+            llama_bin = find_llama_server(args.llama_server or None)
+            if args.lightning_model:
+                port = free_port()
+                proc = start_server(llama_bin, args.lightning_model, mode="lightning", port=port, log_path=tmp_dir / "lightning.log")
+                try:
+                    report["lightning_model"] = Path(args.lightning_model).name
+                    report["results"].update(eval_lightning(f"http://127.0.0.1:{port}/v1", records, fixtures_by_id))
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=15)
+            if args.gemma_model:
+                port = free_port()
+                proc = start_server(llama_bin, args.gemma_model, mode="gemma", port=port, log_path=tmp_dir / "gemma.log")
+                try:
+                    report["gemma_model"] = Path(args.gemma_model).name
+                    report["results"].update(eval_gemma(f"http://127.0.0.1:{port}/v1", records, fixtures_by_id, force_no_think_ask=args.ask_no_think))
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=15)
+
+    summary_view = {
+        k: {sk: sv for sk, sv in v.items() if sk not in ("details", "samples", "rows")}
+        for k, v in report["results"].items()
+    }
+    print(json.dumps(summary_view, indent=2, ensure_ascii=False))
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"\nFull report written to {out_path}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

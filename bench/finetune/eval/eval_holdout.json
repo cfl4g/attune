@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "description": "Held-out eval meeting IDs and normalized transcript SHA-256 hashes that must never enter training splits.",
+  "meeting_ids": [
+    "ES2002a",
+    "ES2004a",
+    "IS1009a",
+    "TS3003a",
+    "da-team-sync-names",
+    "en-4spk-names-coach",
+    "en-gitlab-key-review",
+    "en-sales-call",
+    "gitlab-key-review",
+    "sales-call"
+  ],
+  "transcript_sha256": [
+    "02111764bcdc4999e40dc1dc440a8313cc35950d9709ec56753119ef4607003a",
+    "453fa06a08c47e53f173b061d8454c94cb30a6c93986ee53d5a617004ef2a761",
+    "63bf25d5a5ed96c0ff68376aff82df44f7411c5812e404608c11166e4cdbfb1b",
+    "74f34ed6df0c1d1d35440cd31a038e25c8b9302374677951dea9302571571d64",
+    "aeafc21e098b3eecc852a0791f3487ba0aa8acb95265ac63c1ba489e49ff9bb6"
+  ]
+}
