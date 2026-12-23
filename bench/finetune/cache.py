@@ -355,34 +355,85 @@ def _cache_key(rec: dict[str, Any], teacher_model: str | None = None, input_sha2
     )
 
 
+def _resolve_live_candidate(item: dict[str, Any]) -> str | None:
+    meta = item.get("meta") or {}
+    qkey = str(item.get("qkey") or "")
+    cands = meta.get("candidates")
+    if isinstance(cands, list) and qkey.startswith("n") and qkey[1:].isdigit():
+        idx = int(qkey[1:])
+        if 0 <= idx < len(cands) and str(cands[idx]).strip():
+            return str(cands[idx]).strip()
+    if meta.get("candidate_name") and str(meta["candidate_name"]).strip():
+        return str(meta["candidate_name"]).strip()
+    instr = str((item.get("question") or {}).get("instructions") or "")
+    m = re.search(r"which speaker is named ([^?.,!]+?)\?", instr, re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return None
+
+
 def validate_decision_answer(item: dict[str, Any], ans: str) -> list[str]:
-    """Validates a teacher decision answer against synthetic ground-truth metadata."""
+    """Validates a teacher decision answer against real Rust-exported live_speaker_names metadata."""
     errs: list[str] = []
     if item.get("task") != "live_speaker_names":
         return errs
-    if ans == "none":
-        return errs
     meta = item.get("meta") or {}
-    cand = str(meta.get("candidate_name") or "").strip()
+    cand = _resolve_live_candidate(item)
     if not cand:
-        instr = str((item.get("question") or {}).get("instructions") or "")
-        m = re.search(r"Who is ([^?.,!]+?)\?", instr)
-        if m:
-            cand = m.group(1).strip()
-    if not cand:
-        return errs
+        return ["missing_candidate_name"]
     cand_low = cand.lower()
     third_parties = {str(n).lower() for n in (meta.get("third_party_names") or []) if n}
     you_name = str(meta.get("you_name") or "").strip().lower()
-    if cand_low in third_parties or (you_name and cand_low == you_name):
-        errs.append(f"third_party_or_you_assigned:{cand}->{ans}")
-        return errs
     speakers = meta.get("speakers") or {}
+
+    if ans == "none":
+        return errs
+
+    if ans == "you":
+        if you_name and cand_low == you_name:
+            return errs
+        return [f"wrong_live_speaker_attribution:{cand}->you(you_name={meta.get('you_name') or ''})"]
+
+    if cand_low in third_parties:
+        return [f"third_party_assigned:{cand}->{ans}"]
+    if you_name and cand_low == you_name:
+        return [f"you_assigned_to_other_speaker:{cand}->{ans}"]
+
+    # Map option key (e.g. s0, s1) -> speaker label (e.g. "Speaker 1") via meta.unnamed / question.criteria.
+    key_to_label: dict[str, str] = {}
+    for u in meta.get("unnamed") or []:
+        if isinstance(u, dict) and u.get("key") and u.get("label"):
+            key_to_label[str(u["key"])] = str(u["label"])
+    criteria = (item.get("question") or {}).get("criteria") or {}
+    if isinstance(criteria, dict):
+        for k, v in criteria.items():
+            if k not in ("none", "you") and k not in key_to_label and isinstance(v, str):
+                key_to_label[str(k)] = v.strip()
+
+    label = key_to_label.get(ans)
+    if not label:
+        return [f"unknown_option_label:{ans}"]
     if isinstance(speakers, dict) and speakers:
-        actual = str(speakers.get(ans) or "").strip().lower()
+        actual = str(speakers.get(label) or "").strip().lower()
         if actual != cand_low:
-            errs.append(f"wrong_live_speaker_attribution:{cand}->{ans}(actual={speakers.get(ans)})")
+            return [f"wrong_live_speaker_attribution:{cand}->{ans}({label}={speakers.get(label)})"]
     return errs
+
+
+def _is_addressed_in_passage(item: dict[str, Any]) -> bool:
+    """True when corpus name_mentions for this passage says the candidate addressed a present speaker."""
+    cand = _resolve_live_candidate(item)
+    if not cand:
+        return False
+    cand_low = cand.lower()
+    for m in (item.get("meta") or {}).get("passage_name_mentions") or []:
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("name") or "").strip().lower() == cand_low:
+            tgt = str(m.get("target") or "").strip()
+            if tgt and tgt.lower() != "none":
+                return True
+    return False
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -727,25 +778,35 @@ def cmd_fill_decision(args: argparse.Namespace) -> None:
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     added = rejected = 0
+    addressed_total = addressed_none = 0
     with (
         open(out_path, "a", encoding="utf-8") as fout,
         open(rej_path, "a", encoding="utf-8") as frej,
     ):
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
             futs = [pool.submit(_run_one, it) for it in todo]
+            fut_to_item = {f: it for f, it in zip(futs, todo)}
             for idx, fut in enumerate(as_completed(futs), 1):
+                it = fut_to_item[fut]
                 ok_rec, bad_rec = fut.result()
                 if ok_rec is not None:
                     fout.write(json.dumps(ok_rec, ensure_ascii=False) + "\n")
                     fout.flush()
                     added += 1
+                    if it.get("task") == "live_speaker_names" and _is_addressed_in_passage(it):
+                        addressed_total += 1
+                        if ok_rec.get("target_key") == "none":
+                            addressed_none += 1
                 elif bad_rec is not None:
                     frej.write(json.dumps(bad_rec, ensure_ascii=False) + "\n")
                     frej.flush()
                     rejected += 1
                 if idx % 25 == 0 or idx == len(todo):
                     print(f"[{idx}/{len(todo)}] +{added} cached, {rejected} rejected", flush=True)
-    print(f"Done: +{added} cached -> {out_path}; {rejected} rejected")
+    msg = f"Done: +{added} cached -> {out_path}; {rejected} rejected"
+    if addressed_total:
+        msg += f" | live_speaker_names addressed->none: {addressed_none}/{addressed_total} ({addressed_none / addressed_total * 100:.1f}%)"
+    print(msg)
 
 
 def cmd_scan(args: argparse.Namespace) -> None:

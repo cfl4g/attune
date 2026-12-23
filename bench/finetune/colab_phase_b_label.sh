@@ -107,6 +107,11 @@ for line in req_path.read_text(encoding="utf-8").splitlines():
         meta.setdefault("speakers", m.get("speakers") or {})
         meta.setdefault("third_party_names", m.get("third_party_names") or [])
         meta.setdefault("you_name", m.get("you_name") or "")
+        if rec.get("task") == "live_speaker_names":
+            p_idx = meta.get("passage_index")
+            passages = m.get("passages") or []
+            if isinstance(p_idx, int) and 0 <= p_idx < len(passages):
+                meta["passage_name_mentions"] = passages[p_idx].get("name_mentions") or []
         if rec.get("task") == "synthesis_speaker_names":
             raw_exp = m.get("expected_post_speakers") or {}
             passages = m.get("passages") or []
