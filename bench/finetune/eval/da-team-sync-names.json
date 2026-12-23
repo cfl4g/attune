@@ -1,0 +1,210 @@
+{
+  "id": "da-team-sync-names",
+  "language": "da",
+  "type": "General",
+  "title": "Ugentligt drifts- og releasemøde",
+  "location": "København / Teams",
+  "context": "Ugentligt synk om fredagsrelease af kundeportalen, e-conomic integration og NIS2-krav.",
+  "terms": "e-conomic, NIS2",
+  "speakers": {
+    "You": "You",
+    "Speaker 1": "Søren",
+    "Speaker 2": "Mette",
+    "Speaker 3": "Freja"
+  },
+  "third_party_names": ["Kasper"],
+  "agenda": [
+    {
+      "id": "A1",
+      "topic": "Status på e-conomic integration",
+      "done_when": "det er afklaret om integrationen når fredagens release"
+    },
+    {
+      "id": "A2",
+      "topic": "NIS2-logning og sikkerhed",
+      "done_when": "ansvarlig for log-audit er udpeget"
+    }
+  ],
+  "alert_rules": [
+    {
+      "name": "Forsinkelse",
+      "when": "nogen nævner en forsinkelse eller blokering for tidsplanen",
+      "level": "normal"
+    },
+    {
+      "name": "Sikkerhedskrav",
+      "when": "nogen nævner NIS2 eller sikkerhedsgennemgang",
+      "level": "normal"
+    }
+  ],
+  "notes": [
+    {
+      "at_s": 55.0,
+      "text": "Husk at opdatere driftsstatussiden inden fredag kl. 12"
+    }
+  ],
+  "passages": [
+    {
+      "turn": 1,
+      "start_s": 2.0,
+      "speaker": "Speaker 1",
+      "text": "Hej alle, jeg hedder Søren og styrer dagens releasemøde. Lad os tage e-conomic først og bagefter NIS2-kravene. Over til Mette med status på integrationen.",
+      "stance": "neutral",
+      "role": "driving",
+      "alerts": [false, true],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [
+        {"name": "Søren", "target": "Speaker 1", "cue": "self_intro"},
+        {"name": "Mette", "target": "Speaker 2", "cue": "handoff"}
+      ]
+    },
+    {
+      "turn": 2,
+      "start_s": 16.0,
+      "speaker": "Speaker 2",
+      "text": "Fakturasynkroniseringen med e-conomic fejler stadig på kreditnotaer, så jeg er bekymret for at vi får en forsinkelse på fredagens release.",
+      "stance": "concerned",
+      "role": "challenging",
+      "alerts": [true, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": []
+    },
+    {
+      "turn": 3,
+      "start_s": 30.0,
+      "speaker": "Speaker 1",
+      "text": "Tak for det, Mette. Så beslutter vi at flytte kreditnotaer til næste sprint, så hovedreleasen går ud fredag. Freja, hvad tænker du om NIS2-logningen?",
+      "stance": "supportive",
+      "role": "deciding",
+      "alerts": [false, true],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [
+        {"name": "Mette", "target": "Speaker 2", "cue": "gratitude"},
+        {"name": "Freja", "target": "Speaker 3", "cue": "vocative"}
+      ]
+    },
+    {
+      "turn": 4,
+      "start_s": 44.0,
+      "speaker": "Speaker 3",
+      "text": "Jeg tager ansvaret for den fulde NIS2-logaudit og leverer rapporten onsdag eftermiddag. Til gengæld har Kasper fra økonomi endnu ikke godkendt ekstrabudgettet til overvågning.",
+      "stance": "neutral",
+      "role": "proposing",
+      "alerts": [false, true],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [{"name": "Kasper", "target": "none", "cue": "third_party"}]
+    },
+    {
+      "turn": 5,
+      "start_s": 60.0,
+      "speaker": "Speaker 2",
+      "text": "Kan du bekræfte om vi informerer kunderne på mail inden fredag morgen?",
+      "stance": "curious",
+      "role": "questioning",
+      "alerts": [false, false],
+      "asked_you": true,
+      "dateless_commitment": false,
+      "name_mentions": []
+    },
+    {
+      "turn": 6,
+      "start_s": 72.0,
+      "speaker": "You",
+      "text": "Ja, jeg sender kundeopdateringen ud til hele teamet og support.",
+      "stance": "supportive",
+      "role": "proposing",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": true,
+      "name_mentions": []
+    },
+    {
+      "turn": 7,
+      "start_s": 84.0,
+      "speaker": "Speaker 1",
+      "text": "Super, tak for i dag alle sammen — vi runder af her.",
+      "stance": "supportive",
+      "role": "facilitating",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": []
+    }
+  ],
+  "recall_pairs": [
+    {
+      "alias": "p4",
+      "candidates": [
+        {
+          "source_title": "NIS2 Sikkerhedspolitik 2026",
+          "excerpt": "Alle produktionssystemer skal gennemføre en logaudit før udgivelse og opbevare revisionsspor i mindst 12 måneder.",
+          "relevant": true
+        },
+        {
+          "source_title": "Kantineordning København",
+          "excerpt": "Budgettet for frokostordningen godkendes kvartalsvis af økonomiafdelingen.",
+          "relevant": false
+        }
+      ]
+    }
+  ],
+  "custom_summary_format": {
+    "id": "da-ledelse",
+    "name": "Ledelsesoverblik",
+    "length": "brief",
+    "instructions": "Skriv kortfattet på dansk med fokus på tidsplan og risici.",
+    "sections": [
+      {"title": "Tidsplan", "instructions": "Hvad der rammer fredagens release."},
+      {"title": "Risici og økonomi", "instructions": "Udestående godkendelser og blokeringer."}
+    ],
+    "outcomes": {
+      "decisions": true,
+      "action_items": true,
+      "open_questions": true,
+      "risks": true,
+      "meeting_type": false
+    }
+  },
+  "ask_questions": [
+    {
+      "question": "Hvem tager ansvaret for NIS2-logauditten og hvornår er den klar?",
+      "sources": [
+        {"index": 1, "source_title": "Ugentligt drifts- og releasemøde", "at_s": 44.0, "speaker": "Freja", "excerpt": "Jeg tager ansvaret for den fulde NIS2-logaudit og leverer rapporten onsdag eftermiddag. Til gengæld har Kasper fra økonomi endnu ikke godkendt ekstrabudgettet til overvågning."},
+        {"index": 2, "source_title": "Ugentligt drifts- og releasemøde", "at_s": 30.0, "speaker": "Søren", "excerpt": "Tak for det, Mette. Så beslutter vi at flytte kreditnotaer til næste sprint, så hovedreleasen går ud fredag."}
+      ],
+      "expected_terms": [["Freja"], ["onsdag"]],
+      "must_cite": true,
+      "answerable": true
+    },
+    {
+      "question": "Hvad koster den nye licensaftale hos Microsoft i danske kroner?",
+      "sources": [
+        {"index": 1, "source_title": "Ugentligt drifts- og releasemøde", "at_s": 44.0, "speaker": "Freja", "excerpt": "Jeg tager ansvaret for den fulde NIS2-logaudit og leverer rapporten onsdag eftermiddag."},
+        {"index": 2, "source_title": "Ugentligt drifts- og releasemøde", "at_s": 60.0, "speaker": "Mette", "excerpt": "Kan du bekræfte om vi informerer kunderne på mail inden fredag morgen?"}
+      ],
+      "expected_terms": [],
+      "must_cite": false,
+      "answerable": false
+    }
+  ],
+  "expected_post_speakers": {
+    "Speaker 1": "Søren",
+    "Speaker 2": "Mette",
+    "Speaker 3": "Freja"
+  },
+  "outcomes": [
+    {"kind": "decision", "title": "Flyt kreditnotaer i e-conomic til næste sprint så hovedreleasen går ud fredag", "turns": ["t3"]},
+    {"kind": "action_item", "title": "Lever fuld NIS2-logaudit rapport onsdag eftermiddag", "turns": ["t4"]},
+    {"kind": "action_item", "title": "Send kundeopdatering om fredagsreleasen til teamet og support", "turns": ["t6"]}
+  ],
+  "summary": "## Overblik\nTeamet gennemgik fredagens release af kundeportalen, besluttede at flytte e-conomic kreditnotaer til næste sprint, og udpegede Freja som ansvarlig for NIS2-logauditten inden onsdag eftermiddag.",
+  "title_terms": [["release", "e-conomic", "NIS2", "drifts", "kundeportal"]],
+  "summary_points": [
+    {"id": "kreditnota", "terms": [["kreditnota"], ["sprint", "flytte", "fredag"]]},
+    {"id": "nis2", "terms": [["NIS2"], ["onsdag", "audit", "rapport"]]}
+  ]
+}

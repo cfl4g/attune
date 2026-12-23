@@ -1,0 +1,1489 @@
+[
+  {
+    "id": "en_self_intro_and_handoff",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Self Intro And Handoff",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Morning everyone, thanks for joining the weekly sync."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hi everyone, I'm Elena from the platform team. The deployment pipeline is now green. Over to you, Marcus, for the mobile update."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Thanks, Elena. On iOS we finished the offline cache and pushed a TestFlight build. Priya, did the QA run finish?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 3",
+        "text": "Yes, all green on staging. Thanks Marcus."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Elena",
+      "Speaker 2": "Marcus",
+      "Speaker 3": "Priya"
+    }
+  },
+  {
+    "id": "en_thanks_and_direct_address_swap",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Thanks And Direct Address Swap",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "Speaker 1",
+        "text": "Let's look at the Q3 retention numbers. Churn dropped two points after the onboarding tweak."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 2",
+        "text": "Thanks, David, that's super clear. Let me share the design mockups for the new sidebar."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 1",
+        "text": "Hannah, quick question on the sidebar layout — does it collapse on narrow screens?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 2",
+        "text": "Good catch, David. Yes, it collapses below nine hundred pixels. Over to Sam for the release timeline."
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 3",
+        "text": "Appreciate it, Hannah. We're targeting Friday afternoon for the beta cut."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "David",
+      "Speaker 2": "Hannah",
+      "Speaker 3": "Sam"
+    }
+  },
+  {
+    "id": "en_addressing_you_and_third_party",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Addressing You And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Morning everyone, let's do a quick sync on the launch."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hey Alex, thanks for setting this up."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "You",
+        "text": "No problem. Did anyone hear back from Jordan in legal?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 2",
+        "text": "I emailed Jordan yesterday, still waiting on sign-off. Also, Alex, can you send me the slide deck?"
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "You",
+        "text": "Will do, Claire. Anything else from your side?"
+      },
+      {
+        "turn": 6,
+        "start_s": 62.0,
+        "speaker": "Speaker 1",
+        "text": "Nothing from me, Jordan said he would reply by noon."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 2": "Claire"
+    }
+  },
+  {
+    "id": "da_self_intro_thanks_handoff",
+    "heldout": false,
+    "language": "da",
+    "type": "General",
+    "title": "Da Self Intro Thanks Handoff",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Godmorgen alle sammen, lad os komme i gang med statusmødet."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hej alle, jeg hedder Søren og er ny på backend-holdet. Jeg har kigget på databasemigreringen."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Velkommen til, Søren, og tak for opdateringen. Skal vi give ordet videre til Freja om designet?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 3",
+        "text": "Tak, Mette. Vi har opdateret farverne og fikset knapperne på forsiden."
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 1",
+        "text": "Det ser rigtig godt ud, Freja. Mette, hvornår regner vi med at sende det til test?"
+      },
+      {
+        "turn": 6,
+        "start_s": 62.0,
+        "speaker": "Speaker 2",
+        "text": "Vi sigter efter torsdag eftermiddag, Søren."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Søren",
+      "Speaker 2": "Mette",
+      "Speaker 3": "Freja"
+    }
+  },
+  {
+    "id": "da_addressing_you_and_third_party",
+    "heldout": false,
+    "language": "da",
+    "type": "General",
+    "title": "Da Addressing You And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Hej, skal vi lige gennemgå planen for næste uge?"
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Ja tak, Kasper. Har du hørt fra Henrik omkring fakturaen?"
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "You",
+        "text": "Ikke endnu, jeg rykker Henrik i eftermiddag. Hvad siger du til tidsplanen, Louise?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 2",
+        "text": "Den ser fin ud, Kasper. Jeg tager fat i Henrik hvis vi ikke hører noget inden onsdag."
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 1",
+        "text": "Super, tak Louise."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 2": "Louise"
+    }
+  },
+  {
+    "id": "en_duplicate_trap_ambiguous",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Duplicate Trap Ambiguous",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "Speaker 1",
+        "text": "Hi, I'm Nina. I'll be taking notes today."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 2",
+        "text": "Great, thanks Nina. Let's review the roadmap items first."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 1",
+        "text": "Sounds good. Item one is the search index."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 2",
+        "text": "Right, Nina, let's keep that in Q2."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Nina"
+    }
+  },
+  {
+    "id": "en_vocative_reply_no_self_intro",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Vocative Reply No Self Intro",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "Speaker 4": "Speaker 4"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "Speaker 1",
+        "text": "Morning team. Let's start with backend — Maya, how's the API migration going?"
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 2",
+        "text": "Good morning Owen. The endpoints are live on staging. Liam, did you get a chance to test the auth flow?"
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 3",
+        "text": "Yeah Maya, auth looks solid. Passing it to Tessa for mobile."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 4",
+        "text": "Thanks Liam. Mobile build is green. Back to you, Owen."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Owen",
+      "Speaker 2": "Maya",
+      "Speaker 3": "Liam",
+      "Speaker 4": "Tessa"
+    }
+  },
+  {
+    "id": "en_over_truncation_limit",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Over Truncation Limit",
+    "speakers": {
+      "Speaker 1": "Marcus",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {
+      "Speaker 1": "Marcus"
+    },
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Welcome everyone, let's dive into the quarterly architecture review."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Sounds good. We have a lot of service modules to go through today."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "I prepared the latency numbers for the ingestion pipeline."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 3",
+        "text": "And I have the storage benchmarks ready once we finish ingestion."
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 1",
+        "text": "Section 0: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 6,
+        "start_s": 62.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 0. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 7,
+        "start_s": 74.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 0, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 8,
+        "start_s": 86.0,
+        "speaker": "Speaker 1",
+        "text": "Section 1: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 9,
+        "start_s": 98.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 1. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 10,
+        "start_s": 110.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 1, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 11,
+        "start_s": 122.0,
+        "speaker": "Speaker 1",
+        "text": "Section 2: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 12,
+        "start_s": 134.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 2. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 13,
+        "start_s": 146.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 2, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 14,
+        "start_s": 158.0,
+        "speaker": "Speaker 1",
+        "text": "Section 3: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 15,
+        "start_s": 170.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 3. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 16,
+        "start_s": 182.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 3, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 17,
+        "start_s": 194.0,
+        "speaker": "Speaker 1",
+        "text": "Section 4: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 18,
+        "start_s": 206.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 4. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 19,
+        "start_s": 218.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 4, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 20,
+        "start_s": 230.0,
+        "speaker": "Speaker 1",
+        "text": "Section 5: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 21,
+        "start_s": 242.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 5. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 22,
+        "start_s": 254.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 5, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 23,
+        "start_s": 266.0,
+        "speaker": "Speaker 1",
+        "text": "Section 6: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 24,
+        "start_s": 278.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 6. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 25,
+        "start_s": 290.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 6, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 26,
+        "start_s": 302.0,
+        "speaker": "Speaker 1",
+        "text": "Section 7: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 27,
+        "start_s": 314.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 7. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 28,
+        "start_s": 326.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 7, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 29,
+        "start_s": 338.0,
+        "speaker": "Speaker 1",
+        "text": "Section 8: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 30,
+        "start_s": 350.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 8. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 31,
+        "start_s": 362.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 8, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 32,
+        "start_s": 374.0,
+        "speaker": "Speaker 1",
+        "text": "Section 9: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 33,
+        "start_s": 386.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 9. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 34,
+        "start_s": 398.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 9, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 35,
+        "start_s": 410.0,
+        "speaker": "Speaker 1",
+        "text": "Section 10: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 36,
+        "start_s": 422.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 10. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 37,
+        "start_s": 434.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 10, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 38,
+        "start_s": 446.0,
+        "speaker": "Speaker 1",
+        "text": "Section 11: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 39,
+        "start_s": 458.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 11. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 40,
+        "start_s": 470.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 11, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 41,
+        "start_s": 482.0,
+        "speaker": "Speaker 1",
+        "text": "Section 12: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 42,
+        "start_s": 494.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 12. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 43,
+        "start_s": 506.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 12, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 44,
+        "start_s": 518.0,
+        "speaker": "Speaker 1",
+        "text": "Section 13: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 45,
+        "start_s": 530.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 13. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 46,
+        "start_s": 542.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 13, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 47,
+        "start_s": 554.0,
+        "speaker": "Speaker 1",
+        "text": "Section 14: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 48,
+        "start_s": 566.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 14. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 49,
+        "start_s": 578.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 14, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 50,
+        "start_s": 590.0,
+        "speaker": "Speaker 1",
+        "text": "Section 15: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 51,
+        "start_s": 602.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 15. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 52,
+        "start_s": 614.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 15, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 53,
+        "start_s": 626.0,
+        "speaker": "Speaker 1",
+        "text": "Section 16: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 54,
+        "start_s": 638.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 16. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 55,
+        "start_s": 650.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 16, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 56,
+        "start_s": 662.0,
+        "speaker": "Speaker 1",
+        "text": "Section 17: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 57,
+        "start_s": 674.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 17. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 58,
+        "start_s": 686.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 17, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 59,
+        "start_s": 698.0,
+        "speaker": "Speaker 1",
+        "text": "Section 18: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 60,
+        "start_s": 710.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 18. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 61,
+        "start_s": 722.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 18, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 62,
+        "start_s": 734.0,
+        "speaker": "Speaker 1",
+        "text": "Section 19: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 63,
+        "start_s": 746.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 19. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 64,
+        "start_s": 758.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 19, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 65,
+        "start_s": 770.0,
+        "speaker": "Speaker 1",
+        "text": "Section 20: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 66,
+        "start_s": 782.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 20. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 67,
+        "start_s": 794.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 20, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 68,
+        "start_s": 806.0,
+        "speaker": "Speaker 1",
+        "text": "Section 21: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 69,
+        "start_s": 818.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 21. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 70,
+        "start_s": 830.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 21, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 71,
+        "start_s": 842.0,
+        "speaker": "Speaker 1",
+        "text": "Section 22: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 72,
+        "start_s": 854.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 22. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 73,
+        "start_s": 866.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 22, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 74,
+        "start_s": 878.0,
+        "speaker": "Speaker 1",
+        "text": "Section 23: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 75,
+        "start_s": 890.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 23. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 76,
+        "start_s": 902.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 23, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 77,
+        "start_s": 914.0,
+        "speaker": "Speaker 1",
+        "text": "Section 24: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 78,
+        "start_s": 926.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 24. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 79,
+        "start_s": 938.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 24, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 80,
+        "start_s": 950.0,
+        "speaker": "Speaker 1",
+        "text": "Section 25: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 81,
+        "start_s": 962.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 25. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 82,
+        "start_s": 974.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 25, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 83,
+        "start_s": 986.0,
+        "speaker": "Speaker 1",
+        "text": "Section 26: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 84,
+        "start_s": 998.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 26. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 85,
+        "start_s": 1010.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 26, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 86,
+        "start_s": 1022.0,
+        "speaker": "Speaker 1",
+        "text": "Section 27: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 87,
+        "start_s": 1034.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 27. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 88,
+        "start_s": 1046.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 27, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 89,
+        "start_s": 1058.0,
+        "speaker": "Speaker 1",
+        "text": "Section 28: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 90,
+        "start_s": 1070.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 28. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 91,
+        "start_s": 1082.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 28, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 92,
+        "start_s": 1094.0,
+        "speaker": "Speaker 1",
+        "text": "Section 29: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 93,
+        "start_s": 1106.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 29. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 94,
+        "start_s": 1118.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 29, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 95,
+        "start_s": 1130.0,
+        "speaker": "Speaker 1",
+        "text": "Section 30: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 96,
+        "start_s": 1142.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 30. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 97,
+        "start_s": 1154.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 30, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 98,
+        "start_s": 1166.0,
+        "speaker": "Speaker 1",
+        "text": "Section 31: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 99,
+        "start_s": 1178.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 31. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 100,
+        "start_s": 1190.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 31, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 101,
+        "start_s": 1202.0,
+        "speaker": "Speaker 1",
+        "text": "Section 32: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 102,
+        "start_s": 1214.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 32. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 103,
+        "start_s": 1226.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 32, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 104,
+        "start_s": 1238.0,
+        "speaker": "Speaker 1",
+        "text": "Section 33: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 105,
+        "start_s": 1250.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 33. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 106,
+        "start_s": 1262.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 33, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 107,
+        "start_s": 1274.0,
+        "speaker": "Speaker 1",
+        "text": "Section 34: Looking at the gateway queue depth and worker pool metrics, we saw steady throughput across all regional nodes without triggering backpressure or retry storms during peak load testing."
+      },
+      {
+        "turn": 108,
+        "start_s": 1286.0,
+        "speaker": "Speaker 2",
+        "text": "Agreed on section 34. The batching window kept memory usage flat while p99 latency stayed well under two hundred milliseconds across the entire replay window."
+      },
+      {
+        "turn": 109,
+        "start_s": 1298.0,
+        "speaker": "Speaker 3",
+        "text": "From the database side in section 34, write amplification stayed low and checkpoint intervals remained predictable with no lock contention."
+      },
+      {
+        "turn": 110,
+        "start_s": 1310.0,
+        "speaker": "Speaker 2",
+        "text": "Before we wrap up, I'm Nadia for anyone who joined late. I'll send the latency charts after this call."
+      },
+      {
+        "turn": 111,
+        "start_s": 1322.0,
+        "speaker": "Speaker 1",
+        "text": "Thanks, Nadia. Tobias, can you close out the security checklist before Friday?"
+      },
+      {
+        "turn": 112,
+        "start_s": 1334.0,
+        "speaker": "Speaker 3",
+        "text": "Will do, Marcus. I'll post the audit results in the channel tomorrow morning."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 2": "Nadia",
+      "Speaker 3": "Tobias"
+    }
+  },
+  {
+    "id": "en_realistic_swap_and_third_party",
+    "heldout": false,
+    "language": "en",
+    "type": "General",
+    "title": "En Realistic Swap And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Alright everyone, let's walk through the Q4 launch checklist and see what's still open."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "I checked the billing webhooks this morning and the retry logic is working cleanly now."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Thanks, Rachel, that was the biggest risk on my list. Did Kevin confirm the Stripe account limits?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 1",
+        "text": "Kevin sent an email yesterday saying we're approved for the higher tier, so we're good there."
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 3",
+        "text": "Hey Ben, should we include the enterprise migration guide in the initial announcement or hold it for next week?"
+      },
+      {
+        "turn": 6,
+        "start_s": 62.0,
+        "speaker": "You",
+        "text": "Let's hold the migration guide until Tuesday so support has time to review it. Tom, how is the iOS release looking?"
+      },
+      {
+        "turn": 7,
+        "start_s": 74.0,
+        "speaker": "Speaker 2",
+        "text": "Almost done, Ben. We fixed the crash on cold start and uploaded a new build to review."
+      },
+      {
+        "turn": 8,
+        "start_s": 86.0,
+        "speaker": "Speaker 1",
+        "text": "Nice work, Tom. If Apple approves it tonight, we can flip the feature flag tomorrow morning."
+      },
+      {
+        "turn": 9,
+        "start_s": 98.0,
+        "speaker": "Speaker 3",
+        "text": "Sounds good. I'll coordinate with Kevin on the customer emails once the flag is live."
+      },
+      {
+        "turn": 10,
+        "start_s": 110.0,
+        "speaker": "You",
+        "text": "Perfect. Rachel, can you keep an eye on the error rates right after we enable it?"
+      },
+      {
+        "turn": 11,
+        "start_s": 122.0,
+        "speaker": "Speaker 1",
+        "text": "Yep, I'll watch the dashboard for the first two hours and post updates in the launch channel."
+      },
+      {
+        "turn": 12,
+        "start_s": 134.0,
+        "speaker": "Speaker 2",
+        "text": "Appreciate that, Rachel. Anything else before we wrap up?"
+      },
+      {
+        "turn": 13,
+        "start_s": 146.0,
+        "speaker": "Speaker 3",
+        "text": "Nothing from my side, thanks Ben."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Rachel",
+      "Speaker 2": "Tom"
+    }
+  },
+  {
+    "id": "da_realistic_swap_and_third_party",
+    "heldout": false,
+    "language": "da",
+    "type": "General",
+    "title": "Da Realistic Swap And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Godmorgen alle sammen, lad os lige tage en hurtig runde på ugens opgaver."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Jeg har fået ryddet op i de gamle API-kald, så svartiden er nede på det halve."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Tak, Anders, det er virkelig gode nyheder. Har Peter meldt tilbage på kontrakten endnu?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 1",
+        "text": "Nej, Peter sagde at han først kunne kigge på den i morgen formiddag."
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 3",
+        "text": "Hej Mikkel, skal vi vente på Peter før vi booker mødet med kunden?"
+      },
+      {
+        "turn": 6,
+        "start_s": 62.0,
+        "speaker": "You",
+        "text": "Ja, lad os lige afvente hans svar. Camilla, hvordan går det med præsentationen til fredag?"
+      },
+      {
+        "turn": 7,
+        "start_s": 74.0,
+        "speaker": "Speaker 2",
+        "text": "Den er næsten færdig, Mikkel. Jeg mangler bare de sidste tal fra Anders."
+      },
+      {
+        "turn": 8,
+        "start_s": 86.0,
+        "speaker": "Speaker 1",
+        "text": "Dem sender jeg til dig lige efter mødet, Camilla."
+      },
+      {
+        "turn": 9,
+        "start_s": 98.0,
+        "speaker": "Speaker 3",
+        "text": "Super. Jeg følger op med Peter i morgen tidlig så vi ikke mister tid."
+      },
+      {
+        "turn": 10,
+        "start_s": 110.0,
+        "speaker": "You",
+        "text": "Perfekt, tak alle sammen. Så ses vi i morgen."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Anders",
+      "Speaker 2": "Camilla"
+    }
+  },
+  {
+    "id": "heldout_en_self_intro_and_third_party",
+    "heldout": true,
+    "language": "en",
+    "type": "General",
+    "title": "Heldout En Self Intro And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Let's check in on the security audit."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hi everyone, my name is Grace, I'm covering for Daniel while he's on leave. The pen-test report is clean."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Thanks, Grace. Did Victor from infra sign off on the firewall rules?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "You",
+        "text": "Victor approved them yesterday. Anything else before we close?"
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 2",
+        "text": "All good from me, thanks."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Grace"
+    }
+  },
+  {
+    "id": "heldout_en_handoff_and_addressing_you",
+    "heldout": true,
+    "language": "en",
+    "type": "General",
+    "title": "Heldout En Handoff And Addressing You",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Morning folks, ready to review the mobile sprint?"
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hey Chris, thanks for putting the agenda together."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "You",
+        "text": "Sure thing. Over to Nora for the crash metrics."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 2",
+        "text": "Thanks, Chris. Crash-free sessions are up to ninety-nine percent. Leo, how is the push notification fix coming along?"
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 3",
+        "text": "Good news, Nora, the fix landed in staging this morning."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 2": "Nora",
+      "Speaker 3": "Leo"
+    }
+  },
+  {
+    "id": "heldout_en_thanks_chain_no_you",
+    "heldout": true,
+    "language": "en",
+    "type": "General",
+    "title": "Heldout En Thanks Chain No You",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "Speaker 1",
+        "text": "I finished migrating the search cluster to the new nodes last night."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 2",
+        "text": "Nice work, Arthur. Zero downtime during the cutover, right?"
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 1",
+        "text": "Yep, zero downtime, Chloe. Over to Omar for the billing update."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 3",
+        "text": "Appreciate it, Arthur. Invoices went out on schedule this morning."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Arthur",
+      "Speaker 2": "Chloe",
+      "Speaker 3": "Omar"
+    }
+  },
+  {
+    "id": "heldout_da_self_intro_and_third_party",
+    "heldout": true,
+    "language": "da",
+    "type": "General",
+    "title": "Heldout Da Self Intro And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Velkommen til mødet om den nye hjemmeside."
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hej alle, mit navn er Astrid og jeg har overtaget projektledelsen efter Jonas."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Tak, Astrid. Har Jonas allerede sendt billederne til bureauet?"
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 1",
+        "text": "Ja, Jonas sendte dem i går eftermiddags."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 1": "Astrid"
+    }
+  },
+  {
+    "id": "heldout_da_handoff_and_addressing_you",
+    "heldout": true,
+    "language": "da",
+    "type": "General",
+    "title": "Heldout Da Handoff And Addressing You",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "Speaker 3": "Speaker 3",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Godmorgen alle sammen, skal vi tage en hurtig status?"
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hej Thomas, tak fordi du indkaldte."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "You",
+        "text": "Selv tak. Over til Emilie om kundesupport."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "Speaker 2",
+        "text": "Tak, Thomas. Svartiden er nede på to timer. Rasmus, er den nye guide klar?"
+      },
+      {
+        "turn": 5,
+        "start_s": 50.0,
+        "speaker": "Speaker 3",
+        "text": "Ja tak, Emilie, den ligger klar til gennemlæsning."
+      }
+    ],
+    "expected_post_speakers": {
+      "Speaker 2": "Emilie",
+      "Speaker 3": "Rasmus"
+    }
+  },
+  {
+    "id": "heldout_da_only_unnamed_and_third_party",
+    "heldout": true,
+    "language": "da",
+    "type": "General",
+    "title": "Heldout Da Only Unnamed And Third Party",
+    "speakers": {
+      "Speaker 1": "Speaker 1",
+      "Speaker 2": "Speaker 2",
+      "You": "You"
+    },
+    "manual_names": {},
+    "passages": [
+      {
+        "turn": 1,
+        "start_s": 2.0,
+        "speaker": "You",
+        "text": "Skal vi lige vende budgettet for næste kvartal?"
+      },
+      {
+        "turn": 2,
+        "start_s": 14.0,
+        "speaker": "Speaker 1",
+        "text": "Hej Lars, jeg har snakket med Sofie i økonomi om tallene."
+      },
+      {
+        "turn": 3,
+        "start_s": 26.0,
+        "speaker": "Speaker 2",
+        "text": "Godt, så afventer vi bare Sofie inden vi godkender det, Lars."
+      },
+      {
+        "turn": 4,
+        "start_s": 38.0,
+        "speaker": "You",
+        "text": "Fint, så lukker vi den her."
+      }
+    ],
+    "expected_post_speakers": {}
+  }
+]

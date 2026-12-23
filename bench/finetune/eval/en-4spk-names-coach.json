@@ -1,0 +1,254 @@
+{
+  "id": "en-4spk-names-coach",
+  "language": "en",
+  "type": "General",
+  "title": "Q4 Launch Readiness Review",
+  "location": "Zoom / Engineering Room B",
+  "context": "Weekly launch readiness sync for the Horizon billing rollout. Focus on API latency, migration safety, and procurement quote.",
+  "terms": "Horizon, DPA, SLA",
+  "speakers": {
+    "You": "You",
+    "Speaker 1": "Marcus",
+    "Speaker 2": "Elena",
+    "Speaker 3": "Priya"
+  },
+  "third_party_names": ["David"],
+  "agenda": [
+    {
+      "id": "A1",
+      "topic": "API latency and caching",
+      "done_when": "the team agrees whether latency is ready for Monday traffic"
+    },
+    {
+      "id": "A2",
+      "topic": "Billing migration safety",
+      "done_when": "a rollback plan owner is assigned"
+    },
+    {
+      "id": "A3",
+      "topic": "Procurement quote and legal DPA",
+      "done_when": "the 15% discount tier and DPA next steps are settled"
+    }
+  ],
+  "alert_rules": [
+    {
+      "name": "SLA risk",
+      "when": "someone mentions an SLA breach or database table lock risk",
+      "level": "normal"
+    },
+    {
+      "name": "Discount tier",
+      "when": "someone mentions a percentage discount or pricing tier",
+      "level": "normal"
+    }
+  ],
+  "notes": [
+    {
+      "at_s": 72.0,
+      "text": "Ask DevOps to double check staging replica lag before Friday"
+    }
+  ],
+  "passages": [
+    {
+      "turn": 1,
+      "start_s": 2.0,
+      "speaker": "You",
+      "text": "Hi Marcus, thanks for pulling everyone together for the Horizon launch review.",
+      "stance": "supportive",
+      "role": "facilitating",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [{"name": "Marcus", "target": "Speaker 1", "cue": "greeting"}]
+    },
+    {
+      "turn": 2,
+      "start_s": 10.0,
+      "speaker": "Speaker 1",
+      "text": "Glad everyone could make it. Let's start with API latency and caching, then migration safety, and close with procurement. Over to Elena on the load test numbers.",
+      "stance": "neutral",
+      "role": "driving",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [{"name": "Elena", "target": "Speaker 2", "cue": "handoff"}]
+    },
+    {
+      "turn": 3,
+      "start_s": 22.0,
+      "speaker": "Speaker 2",
+      "text": "P95 latency dropped from 420 ms to 140 ms after the new cache layer, though I'm still skeptical the cache hit rate will hold under Monday morning traffic spikes.",
+      "stance": "skeptical",
+      "role": "challenging",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": []
+    },
+    {
+      "turn": 4,
+      "start_s": 36.0,
+      "speaker": "Speaker 1",
+      "text": "Thanks, Elena. We decided to keep the fallback read-replica enabled through Monday so we have headroom. Priya, what do you think about rolling out the billing migration on Friday?",
+      "stance": "supportive",
+      "role": "deciding",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [
+        {"name": "Elena", "target": "Speaker 2", "cue": "gratitude"},
+        {"name": "Priya", "target": "Speaker 3", "cue": "vocative"}
+      ]
+    },
+    {
+      "turn": 5,
+      "start_s": 50.0,
+      "speaker": "Speaker 3",
+      "text": "Honestly I'm really concerned about Friday. If the schema migration locks the billing table for more than two minutes, we will breach our customer SLA. I'll send the zero-downtime rollback checklist by Thursday afternoon.",
+      "stance": "concerned",
+      "role": "challenging",
+      "alerts": [true, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": []
+    },
+    {
+      "turn": 6,
+      "start_s": 66.0,
+      "speaker": "Speaker 2",
+      "text": "That makes sense. Can we also check whether we need a dry run on staging first? By the way, David from legal still hasn't signed off on the DPA amendment.",
+      "stance": "curious",
+      "role": "questioning",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [{"name": "David", "target": "none", "cue": "third_party"}]
+    },
+    {
+      "turn": 7,
+      "start_s": 80.0,
+      "speaker": "Speaker 3",
+      "text": "Good catch, Elena. Let's park the staging dry-run schedule until after the rollback checklist is reviewed tomorrow.",
+      "stance": "supportive",
+      "role": "proposing",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": [{"name": "Elena", "target": "Speaker 2", "cue": "gratitude"}]
+    },
+    {
+      "turn": 8,
+      "start_s": 92.0,
+      "speaker": "Speaker 1",
+      "text": "Before we wrap up, can you confirm whether we are offering procurement the 15 percent annual discount tier on Horizon?",
+      "stance": "curious",
+      "role": "questioning",
+      "alerts": [false, true],
+      "asked_you": true,
+      "dateless_commitment": false,
+      "name_mentions": []
+    },
+    {
+      "turn": 9,
+      "start_s": 104.0,
+      "speaker": "You",
+      "text": "Yes, we approved the 15 percent annual tier yesterday. I'll follow up with procurement and share the updated quote.",
+      "stance": "supportive",
+      "role": "deciding",
+      "alerts": [false, true],
+      "asked_you": false,
+      "dateless_commitment": true,
+      "name_mentions": []
+    },
+    {
+      "turn": 10,
+      "start_s": 116.0,
+      "speaker": "Speaker 1",
+      "text": "Perfect, thanks everyone — I think we're good to close here and reconvene Thursday.",
+      "stance": "supportive",
+      "role": "facilitating",
+      "alerts": [false, false],
+      "asked_you": false,
+      "dateless_commitment": false,
+      "name_mentions": []
+    }
+  ],
+  "recall_pairs": [
+    {
+      "alias": "p8",
+      "candidates": [
+        {
+          "source_title": "Q3 Pricing Committee Notes",
+          "excerpt": "Enterprise Horizon annual contracts above 50 seats qualify for up to a 15% discount tier with VP Finance sign-off.",
+          "relevant": true
+        },
+        {
+          "source_title": "Office Catering Policy",
+          "excerpt": "Weekly team lunches have a 15% tip cap on vendor invoices.",
+          "relevant": false
+        },
+        {
+          "source_title": "Horizon Logo Brand Guide",
+          "excerpt": "Never scale the Horizon wordmark below 15% of header width.",
+          "relevant": false
+        }
+      ]
+    }
+  ],
+  "custom_summary_format": {
+    "id": "exec-brief",
+    "name": "Executive Launch Brief",
+    "length": "brief",
+    "instructions": "Write crisp bullets focused on launch risks and executive decisions.",
+    "sections": [
+      {"title": "Launch status", "instructions": "Current readiness and key metrics."},
+      {"title": "Top blockers", "instructions": "What could delay the rollout."}
+    ],
+    "outcomes": {
+      "decisions": true,
+      "action_items": true,
+      "open_questions": false,
+      "risks": true,
+      "meeting_type": false
+    }
+  },
+  "ask_questions": [
+    {
+      "question": "What happened to API P95 latency after the cache layer change?",
+      "sources": [
+        {"index": 1, "source_title": "Q4 Launch Readiness Review", "at_s": 22.0, "speaker": "Elena", "excerpt": "P95 latency dropped from 420 ms to 140 ms after the new cache layer, though I'm still skeptical the cache hit rate will hold under Monday morning traffic spikes."},
+        {"index": 2, "source_title": "Q4 Launch Readiness Review", "at_s": 36.0, "speaker": "Marcus", "excerpt": "Thanks, Elena. We decided to keep the fallback read-replica enabled through Monday so we have headroom."}
+      ],
+      "expected_terms": [["140"], ["420", "cache"]],
+      "must_cite": true,
+      "answerable": true
+    },
+    {
+      "question": "What is the exact price of the enterprise support add-on in euros?",
+      "sources": [
+        {"index": 1, "source_title": "Q4 Launch Readiness Review", "at_s": 92.0, "speaker": "Marcus", "excerpt": "Before we wrap up, can you confirm whether we are offering procurement the 15 percent annual discount tier on Horizon?"},
+        {"index": 2, "source_title": "Q4 Launch Readiness Review", "at_s": 104.0, "speaker": "You", "excerpt": "Yes, we approved the 15 percent annual tier yesterday. I'll follow up with procurement and share the updated quote."}
+      ],
+      "expected_terms": [],
+      "must_cite": false,
+      "answerable": false
+    }
+  ],
+  "expected_post_speakers": {
+    "Speaker 1": "Marcus",
+    "Speaker 2": "Elena",
+    "Speaker 3": "Priya"
+  },
+  "outcomes": [
+    {"kind": "decision", "title": "Keep fallback read-replica enabled through Monday", "turns": ["t4"]},
+    {"kind": "action_item", "title": "Send zero-downtime billing rollback checklist by Thursday afternoon", "turns": ["t5"]},
+    {"kind": "action_item", "title": "Share updated 15% Horizon annual discount quote with procurement", "turns": ["t8"]}
+  ],
+  "summary": "## Overview\nThe team reviewed Horizon Q4 launch readiness covering API cache latency (down to 140 ms P95), Friday billing migration rollback safety, legal DPA sign-off, and the approved 15% annual procurement discount.",
+  "title_terms": [["Horizon", "launch", "readiness", "billing", "migration"]],
+  "summary_points": [
+    {"id": "latency", "terms": [["140"], ["latency", "cache", "P95"]]},
+    {"id": "rollback", "terms": [["rollback", "checklist"], ["Thursday"]]},
+    {"id": "discount", "terms": [["15", "15%"], ["discount", "tier", "quote"]]}
+  ]
+}
