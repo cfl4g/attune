@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# Builds, signs, validates, and uploads the macOS DMG to a draft GitHub release
+# created by `.github/workflows/release.yml` in local macOS mode
+# (`ATTUNE_MACOS_RELEASE_BUILD=local`), then publishes the release after an
+# explicit typed confirmation.
+#
+#   scripts/release-macos-local [options] <tag>
+#
+# Options:
+#   --repo <owner/name>     GitHub repository (default: GH_REPO or a github.com
+#                           git remote)
+#   --identity <name>       codesign identity (default: ATTUNE_CODESIGN_IDENTITY
+#                           or "Attune Release Signing")
+#   --build-number <N>      CFBundleVersion (default: ATTUNE_BUILD_NUMBER, else
+#                           the tag's Release workflow run number on GitHub,
+#                           else the commit count)
+#   --draft-only            upload the DMG to the draft release and stop
+#   --dry-run               run all checks and print the plan; change nothing
+#                           remote and skip building
+#   -h, --help              show this help
+#
+# Uses whatever `gh` authentication the caller provides (such as GH_TOKEN).
+# Never modifies keychains or /Applications.
+set -euo pipefail
+
+usage() {
+    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+fail() {
+    echo "release-macos-local: $*" >&2
+    exit 1
+}
+
+repo=${GH_REPO:-}
+identity=${ATTUNE_CODESIGN_IDENTITY:-Attune Release Signing}
+build_number=${ATTUNE_BUILD_NUMBER:-}
+draft_only=false
+dry_run=false
+tag=""
+
+while (($# > 0)); do
+    case "$1" in
+        --repo)
+            (($# >= 2)) || fail "--repo requires an owner/name argument"
+            repo=$2
+            shift 2
+            ;;
+        --identity)
+            (($# >= 2)) || fail "--identity requires a signing identity name"
+            identity=$2
+            shift 2
+            ;;
+        --build-number)
+            (($# >= 2)) || fail "--build-number requires a positive integer"
+            build_number=$2
+            shift 2
+            ;;
+        --draft-only)
+            draft_only=true
+            shift
+            ;;
+        --dry-run)
+            dry_run=true
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        -*)
+            fail "unknown option: $1 (run with --help for usage)"
+            ;;
+        *)
+            if [[ -n "$tag" ]]; then
+                fail "unexpected extra argument: $1"
+            fi
+            tag=$1
+            shift
+            ;;
+    esac
+done
+
+[[ -n "$tag" ]] || fail "missing <tag> argument (e.g. v0.0.9); run with --help for usage"
+[[ "$tag" == v?* ]] || fail "tag must start with 'v' (got: $tag)"
+
+if [[ "$(uname -s)" != Darwin ]]; then
+    fail "this script runs on macOS only (got $(uname -s))"
+fi
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/app-identity.sh
+. "$root/scripts/app-identity.sh"
+
+# Check required tools early with actionable messages.
+command -v gh >/dev/null 2>&1 || fail "gh CLI is missing from PATH"
+
+rustup_bin=$(command -v rustup || true)
+if [[ -z "$rustup_bin" && -x "${CARGO_HOME:-$HOME/.cargo}/bin/rustup" ]]; then
+    rustup_bin="${CARGO_HOME:-$HOME/.cargo}/bin/rustup"
+fi
+if [[ -z "$rustup_bin" || ! -x "$rustup_bin" ]]; then
+    fail "rustup is missing from PATH (and not at \${CARGO_HOME:-\$HOME/.cargo}/bin/rustup). Add rustup's bin directory to PATH before running."
+fi
+
+if ! command -v cmake >/dev/null 2>&1; then
+    fail "cmake is missing from PATH. cmake is required to build the bundled llama-server; add cmake's bin directory to PATH before running."
+fi
+
+command -v security >/dev/null 2>&1 || fail "macOS security tool is missing from PATH"
+command -v codesign >/dev/null 2>&1 || fail "macOS codesign tool is missing from PATH"
+
+# Resolve GitHub repository (owner/name).
+if [[ -z "$repo" ]]; then
+    while IFS= read -r line; do
+        url=$(awk '{print $2}' <<<"$line")
+        case "$url" in
+            https://github.com/*/*)
+                candidate=${url#https://github.com/}
+                candidate=${candidate%.git}
+                repo=$candidate
+                break
+                ;;
+            git@github.com:*/*)
+                candidate=${url#git@github.com:}
+                candidate=${candidate%.git}
+                repo=$candidate
+                break
+                ;;
+        esac
+    done < <(git -C "$root" remote -v 2>/dev/null || true)
+fi
+if [[ -z "$repo" || "$repo" != */* ]]; then
+    fail "GitHub repository not specified. Pass --repo owner/name or set GH_REPO."
+fi
+
+# Clean working tree check.
+if [[ -n "$(git -C "$root" status --porcelain)" ]]; then
+    fail "working tree is not clean; commit, stash, or remove changes before releasing."
+fi
+
+# Local tag and HEAD check.
+tag_commit=$(git -C "$root" rev-list -n 1 "refs/tags/$tag" 2>/dev/null || true)
+if [[ -z "$tag_commit" ]]; then
+    fail "local tag $tag does not exist. Fetch tags and check out $tag first."
+fi
+head_commit=$(git -C "$root" rev-parse HEAD)
+if [[ "$head_commit" != "$tag_commit" ]]; then
+    fail "HEAD ($head_commit) is not at tag $tag ($tag_commit). Check out $tag first."
+fi
+
+# Workspace version check (run attune_build_environment in a subshell so this
+# script's GH_TOKEN and PATH are preserved).
+version=$(
+    attune_build_environment "$root"
+    attune_version "$root"
+)
+[[ -n "$version" ]] || fail "could not read attune-app's version from Cargo.toml"
+if [[ "${tag#v}" != "$version" ]]; then
+    fail "tag $tag does not match Cargo.toml workspace version $version"
+fi
+
+# Verify signing identity exists in the user's keychain (read-only).
+# Omit -v so self-signed certificates are matched as in release.yml.
+available_identities=$(security find-identity -p codesigning 2>/dev/null \
+    | sed -n 's/^ *[0-9][0-9]*) [0-9A-F]\{40\} "\([^"]*\)".*/\1/p' || true)
+if ! grep -qxF -- "$identity" <<<"$available_identities"; then
+    fail "signing identity \"$identity\" was not found in the keychain (checked via security find-identity -p codesigning)."
+fi
+
+# Verify tag on GitHub points to the exact same commit.
+remote_ref=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.type + " " + .object.sha' 2>/dev/null || true)
+if [[ -z "$remote_ref" ]]; then
+    fail "tag $tag was not found on GitHub repository $repo (or gh authentication failed)."
+fi
+remote_type=${remote_ref%% *}
+remote_sha=${remote_ref#* }
+if [[ "$remote_type" == tag ]]; then
+    remote_commit=$(gh api "repos/$repo/git/tags/$remote_sha" --jq '.object.sha' 2>/dev/null || true)
+elif [[ "$remote_type" == commit ]]; then
+    remote_commit=$remote_sha
+else
+    fail "unexpected GitHub tag object type '$remote_type' for $tag on $repo"
+fi
+if [[ -z "$remote_commit" || "$remote_commit" != "$head_commit" ]]; then
+    fail "GitHub tag $tag on $repo points to ${remote_commit:-<unknown>}, which does not match local HEAD $head_commit"
+fi
+
+# Verify the draft release exists, is still a draft, and has the expected Linux
+# and Windows assets.
+release_meta=$(gh release view "$tag" --repo "$repo" \
+    --json isDraft,isPrerelease,url \
+    --jq '[.isDraft, .isPrerelease, .url] | @tsv' 2>/dev/null || true)
+if [[ -z "$release_meta" ]]; then
+    fail "draft release $tag does not exist on $repo. Wait for the Release workflow's publish job to create it."
+fi
+IFS=$'\t' read -r is_draft is_prerelease release_url <<<"$release_meta"
+if [[ "$is_draft" != true ]]; then
+    fail "release $tag on $repo is already published ($release_url); refusing to modify a published release."
+fi
+
+existing_assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null || true)
+expected_assets=(
+    "attune-${version}-linux-x86_64.tar.gz"
+    "attune-${version}-linux-x86_64.tar.gz.sha256"
+    "attune-${version}-windows-x86_64.msi"
+    "attune-${version}-windows-x86_64.msi.sha256"
+)
+missing_assets=()
+for asset in "${expected_assets[@]}"; do
+    if ! grep -qxF -- "$asset" <<<"$existing_assets"; then
+        missing_assets+=("$asset")
+    fi
+done
+if ((${#missing_assets[@]} > 0)); then
+    fail "draft release $tag on $repo is missing expected Linux/Windows assets: ${missing_assets[*]}"
+fi
+
+arch=$(uname -m)
+expected_dmg_name="attune-${version}-macos-${arch}.dmg"
+if grep -qxF -- "$expected_dmg_name" <<<"$existing_assets"; then
+    fail "draft release $tag on $repo already has $expected_dmg_name. Delete the existing asset on GitHub first if you mean to replace it."
+fi
+
+# Resolve CFBundleVersion (ATTUNE_BUILD_NUMBER): prefer explicit flag/env, then
+# the Release workflow's run number for this tag (matching hosted builds), else
+# the commit count.
+build_number_source="explicit"
+if [[ -z "$build_number" ]]; then
+    run_number=$(gh run list --repo "$repo" --workflow release.yml --event push \
+        --commit "$head_commit" --json number,headBranch \
+        --jq "[.[] | select(.headBranch == \"$tag\")][0].number // empty" 2>/dev/null || true)
+    if [[ -n "$run_number" ]]; then
+        build_number=$run_number
+        build_number_source="release workflow run number"
+    else
+        build_number=$(git -C "$root" rev-list --count HEAD)
+        build_number_source="commit count (no Release workflow run number found)"
+    fi
+fi
+if [[ ! "$build_number" =~ ^[0-9]+$ ]]; then
+    fail "build number must be a positive integer (got: $build_number)"
+fi
+
+# Match release.yml: default ATTUNE_RELEASES_REPO to the GitHub repository when
+# unset so the macOS binary's in-app updater follows this repository's releases.
+releases_repo=${ATTUNE_RELEASES_REPO:-$repo}
+
+if [[ "$dry_run" == true ]]; then
+    cat <<EOF
+Dry run — all preconditions passed; nothing remote was modified and nothing was built.
+
+  Tag:              $tag (version $version)
+  Commit:           $head_commit
+  Repository:       $repo
+  Draft release:    $release_url
+  Prerelease:       $is_prerelease
+  Update feed repo: $releases_repo
+  Signing identity: $identity
+  Build number:     $build_number ($build_number_source)
+  Expected DMG:     dist/$expected_dmg_name
+  Existing assets:
+EOF
+    while IFS= read -r name; do
+        [[ -n "$name" ]] && printf '    - %s\n' "$name"
+    done <<<"$existing_assets"
+    if [[ "$draft_only" == true ]]; then
+        echo "  Mode:             --draft-only (would upload DMG and leave release as draft)"
+    else
+        echo "  Mode:             upload DMG and prompt for confirmation before publishing"
+    fi
+    exit 0
+fi
+
+# Build, sign, validate, and package the macOS DMG.
+dmg=$(
+    ATTUNE_CODESIGN_IDENTITY="$identity" \
+    ATTUNE_RELEASES_REPO="$releases_repo" \
+    ATTUNE_BUILD_NUMBER="$build_number" \
+    ATTUNE_BUILD_PROFILE=release \
+    "$root/scripts/package-app.sh"
+)
+[[ -f "$dmg" ]] || fail "package-app.sh did not produce a DMG at: $dmg"
+dmg_name=$(basename "$dmg")
+if [[ "$dmg_name" != "$expected_dmg_name" ]]; then
+    fail "unexpected DMG filename '$dmg_name' (expected '$expected_dmg_name')"
+fi
+
+bundle="$root/target/app/$ATTUNE_APP_NAME.app"
+"$root/scripts/validate-app.sh" "$bundle" >/dev/null
+codesign --verify --strict --verbose=2 "$bundle" >&2
+codesign --verify --strict --verbose=2 "$dmg" >&2
+
+dmg_sha256=$(shasum -a 256 "$dmg" | awk '{print $1}')
+dmg_size=$(wc -c <"$dmg" | tr -d ' ')
+
+# Upload the DMG to the draft release.
+gh release upload "$tag" "$dmg" --repo "$repo"
+
+cat <<EOF
+
+Release summary (DMG uploaded to draft):
+  Tag:              $tag (version $version)
+  Commit:           $head_commit
+  Repository:       $repo
+  Draft release:    $release_url
+  Prerelease:       $is_prerelease
+  Update feed repo: $releases_repo
+  Signing identity: $identity
+  Build number:     $build_number ($build_number_source)
+  Uploaded DMG:     $dmg_name ($dmg_size bytes, sha256: $dmg_sha256)
+  Existing assets:
+EOF
+while IFS= read -r name; do
+    [[ -n "$name" ]] && printf '    - %s\n' "$name"
+done <<<"$existing_assets"
+
+if [[ "$draft_only" == true ]]; then
+    echo ""
+    echo "Stopped at draft (--draft-only). Release $tag remains a draft at: $release_url"
+    exit 0
+fi
+
+echo ""
+printf 'Type "publish %s" to publish this release (anything else leaves it as a draft): ' "$tag"
+if ! IFS= read -r confirmation; then
+    echo ""
+    echo "No confirmation received. Release $tag remains a draft with $dmg_name uploaded: $release_url" >&2
+    exit 1
+fi
+if [[ "$confirmation" != "publish $tag" ]]; then
+    echo "Confirmation did not match \"publish $tag\". Release $tag remains a draft with $dmg_name uploaded: $release_url" >&2
+    exit 1
+fi
+
+gh release edit "$tag" --repo "$repo" --draft=false
+echo "Published release $tag: $release_url"

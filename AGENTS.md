@@ -296,11 +296,41 @@ GitHub repository secrets and variables (Settings > Secrets and variables > Acti
 - `ATTUNE_ALLOW_UNSIGNED_RELEASE` (optional variable, `true`): opt in to publishing an
   unsigned or unnotarized macOS release. Without it, missing signing or notarization
   secrets fail the run before building.
+- `ATTUNE_MACOS_RELEASE_BUILD` (optional variable, `local`): skip the hosted `macos` job
+  in `release.yml`. When `linux` and `windows` succeed on a tag push, `publish` creates or
+  updates a **draft** GitHub release with the Linux and Windows artifacts and stops (it
+  never publishes without a macOS DMG, and fails clearly if a separate
+  `ATTUNE_RELEASES_REPO` is configured). Unset the variable to switch back to hosted
+  `macos-15` builds publishing all three platforms together.
 - `RELEASES_REPO_TOKEN` (optional secret, a fine-grained GitHub token with Contents read
   and write on that repository alone), with the optional repository variable
   `ATTUNE_RELEASES_REPO` (`owner/name`), also publishes the release there and stamps it
   into the macOS app for in-app update checks. When `ATTUNE_RELEASES_REPO` is unset,
   the public GitHub repository itself is stamped into the macOS app.
+
+#### Releasing in local macOS mode
+
+When `ATTUNE_MACOS_RELEASE_BUILD=local` is set on GitHub:
+
+1. Tag and push the release commit as usual (`git tag v0.2.0 && git push origin v0.2.0`).
+   Wait for the GitHub `Release` workflow to finish `linux`, `windows`, and `publish`,
+   which creates a draft release containing the Linux and Windows assets.
+2. On a Mac with `rustup`, `cmake`, `gh` authentication (`GH_TOKEN`), and the
+   `"Attune Release Signing"` identity in the keychain, check out the tag cleanly and run:
+   ```sh
+   scripts/release-macos-local --repo cfl4g/attune v0.2.0
+   ```
+   The script verifies that `HEAD` and the GitHub tag point to the same commit, the tree
+   is clean, the version matches `Cargo.toml`, and the draft release has all Linux and
+   Windows assets; builds and signs the DMG via `scripts/package-app.sh` (stamping
+   `ATTUNE_RELEASES_REPO` and using the `Release` workflow's run number as
+   `CFBundleVersion` to match hosted builds); validates the app bundle and codesign
+   signatures; uploads the DMG to the draft; and publishes only after an explicit typed
+   confirmation (`publish <tag>`). Pass `--dry-run` to check preconditions without
+   building or changing anything remote, or `--draft-only` to upload the DMG and leave the
+   release as a draft.
+3. To switch back to hosted macOS releases, delete or unset the
+   `ATTUNE_MACOS_RELEASE_BUILD` repository variable on GitHub.
 
 ## The speech models
 

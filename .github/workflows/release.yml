@@ -17,6 +17,11 @@ name: Release
 #       into the macOS app as the repository its update check reads.
 #   ATTUNE_ALLOW_UNSIGNED_RELEASE (variable, "true")   opt in to publishing an
 #       unsigned or unnotarized macOS release.
+#   ATTUNE_MACOS_RELEASE_BUILD (variable, "local")   skip the hosted macOS job;
+#       `publish` creates or updates a draft GitHub release with Linux and
+#       Windows assets only, leaving the signed macOS DMG to
+#       `scripts/release-macos-local`. Unset runs the hosted macOS build and
+#       publishes all three platforms together.
 
 on:
   push:
@@ -33,6 +38,7 @@ permissions:
 
 jobs:
   macos:
+    if: vars.ATTUNE_MACOS_RELEASE_BUILD != 'local'
     runs-on: macos-15
     timeout-minutes: 120
     defaults:
@@ -336,7 +342,20 @@ jobs:
 
   publish:
     needs: [macos, linux, windows]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # `!cancelled()` overrides GitHub Actions' implicit `success()` so `publish`
+    # can run when `macos` is intentionally skipped in local mode, while still
+    # refusing to run if any required build failed, was cancelled, or was
+    # skipped in hosted mode.
+    if: >-
+      !cancelled() &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.linux.result == 'success' &&
+      needs.windows.result == 'success' &&
+      (
+        (vars.ATTUNE_MACOS_RELEASE_BUILD != 'local' && needs.macos.result == 'success') ||
+        (vars.ATTUNE_MACOS_RELEASE_BUILD == 'local' && needs.macos.result == 'skipped')
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -344,9 +363,18 @@ jobs:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
+      MACOS_RELEASE_BUILD: ${{ vars.ATTUNE_MACOS_RELEASE_BUILD }}
       RELEASES_REPO: ${{ vars.ATTUNE_RELEASES_REPO }}
       RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
     steps:
+      - name: Check local-mode release configuration
+        if: env.MACOS_RELEASE_BUILD == 'local'
+        run: |
+          if [[ -n "${RELEASES_REPO:-}" && "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::ATTUNE_MACOS_RELEASE_BUILD=local does not support publishing to a separate ATTUNE_RELEASES_REPO ($RELEASES_REPO). Unset ATTUNE_RELEASES_REPO or switch back to hosted macOS builds."
+            exit 1
+          fi
+
       - name: Download release artifacts
         run: |
           mkdir -p dist-assets
@@ -356,10 +384,32 @@ jobs:
         run: |
           tag=$GITHUB_REF_NAME
           title="Attune ${tag#v}"
+          local_macos=false
+          if [[ "${MACOS_RELEASE_BUILD:-}" == local ]]; then
+            local_macos=true
+          fi
           prerelease=()
           if [[ "$tag" == *-* ]]; then prerelease=(--prerelease); fi
+          draft=()
+          if [[ "$local_macos" == true ]]; then draft=(--draft); fi
 
           shopt -s nullglob
+          linux_files=(dist-assets/release-linux/*)
+          windows_files=(dist-assets/release-windows/*)
+          macos_files=(dist-assets/release-macos/*.dmg)
+          if ((${#linux_files[@]} == 0)); then
+            echo "::error::Missing Linux release artifacts."
+            exit 1
+          fi
+          if ((${#windows_files[@]} == 0)); then
+            echo "::error::Missing Windows release artifacts."
+            exit 1
+          fi
+          if [[ "$local_macos" != true && ${#macos_files[@]} -eq 0 ]]; then
+            echo "::error::Refusing to publish a hosted release without a macOS DMG."
+            exit 1
+          fi
+
           files=(dist-assets/*/*)
           if ((${#files[@]} == 0)); then
             echo "::error::No release artifacts found to publish."
@@ -381,11 +431,16 @@ jobs:
               done
             else
               GH_TOKEN=$token gh release create "$tag" "${files[@]}" --repo "$repo" \
-                --title "$title" ${prerelease[@]+"${prerelease[@]}"} "$@"
+                --title "$title" ${draft[@]+"${draft[@]}"} ${prerelease[@]+"${prerelease[@]}"} "$@"
             fi
           }
 
           publish_repo "$GITHUB_REPOSITORY" "$GH_TOKEN" --verify-tag --generate-notes
+
+          if [[ "$local_macos" == true ]]; then
+            echo "::notice::Draft release $tag updated with Linux and Windows artifacts. Run scripts/release-macos-local $tag on macOS to build, sign, upload the DMG, and publish."
+            exit 0
+          fi
 
           if [[ -n "${RELEASES_REPO:-}" && -n "${RELEASES_REPO_TOKEN:-}" && "$RELEASES_REPO" != "$GITHUB_REPOSITORY" ]]; then
             notes="$RUNNER_TEMP/release-notes.md"
