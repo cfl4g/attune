@@ -116,9 +116,9 @@
       "phase": "live",
       "source": "crates/attune-agents/src/speaker_names.rs",
       "question_types": [
-        "noul"
+        "choice"
       ],
-      "prompt_sha256": "a171a00a9538de35df38279cccf159c2c0c33839da3c49db9fd35e52eb8cd8ae"
+      "prompt_sha256": "f26fa754347a071e78713e7d3c5c9b7acdc3bbe8e5924a62c8f2f18a9ce05912"
     },
     "live_topic_prose_summary": {
       "kind": "chat",

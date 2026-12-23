@@ -182,7 +182,7 @@ pub fn build_manifest() -> Value {
         "live_speaker_names",
         "crates/attune-agents/src/speaker_names.rs",
         &live_names_probe,
-        &["noul"],
+        &["choice"],
     );
 
     // --- Live /v1/chat/completions tasks ---
@@ -603,50 +603,93 @@ pub fn export_meeting(meeting: &Value, options: &ExportOptions) -> Result<Vec<Va
 
     // 6. Live Speaker Names (`live_speaker_names`)
     if options.wants("live_speaker_names") {
-        let unnamed: Vec<(SpeakerId, String)> = parsed
-            .speakers_ordered
-            .iter()
-            .filter(|&&s| s != SpeakerId::YOU)
-            .map(|&s| (s, s.to_string()))
-            .collect();
         let known_names: Vec<String> = parsed.speaker_names.values().cloned().collect();
-        if !unnamed.is_empty() && !known_names.is_empty() {
-            for idx in 0..parsed.passages.len() {
-                let text = parsed.passages[idx].text();
-                let lower = text.to_lowercase();
-                let mentioned: Vec<String> = known_names
+        let third_parties: Vec<String> = meeting
+            .get("third_party_names")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let raw_passages = meeting
+            .get("passages")
+            .or_else(|| meeting.get("turns"))
+            .and_then(Value::as_array);
+        for idx in 0..parsed.passages.len() {
+            let text = parsed.passages[idx].text();
+            let lower = text.to_lowercase();
+            let explicit_mentions: Vec<String> = raw_passages
+                .and_then(|arr| arr.get(idx))
+                .and_then(|p| p.get("name_mentions"))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m.get("name").and_then(Value::as_str).map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mentioned: Vec<String> = if !explicit_mentions.is_empty() {
+                explicit_mentions
+            } else {
+                let mut names: Vec<String> = known_names
                     .iter()
+                    .chain(third_parties.iter())
                     .filter(|n| n.len() >= 2 && lower.contains(&n.to_lowercase()))
                     .cloned()
                     .collect();
-                if mentioned.is_empty() {
-                    continue;
+                if names.is_empty() {
+                    names = speaker_names::extract_candidate_names(&text);
                 }
-                let lo = idx.saturating_sub(3);
-                let hi = (idx + 2).min(parsed.passages.len());
-                let lines: Vec<String> = parsed.passages[lo..hi]
-                    .iter()
-                    .map(|p| {
-                        let lbl = p
-                            .speaker
-                            .map_or_else(|| "Speaker".into(), |s| s.to_string());
-                        format!("{lbl}: {}", p.text())
-                    })
-                    .collect();
-                let state = speaker_names::conversation_state(&lines);
-                let req = speaker_names::build_batch_request(&state, &unnamed, &mentioned);
-                records.push(decision_record(
-                    &parsed.id,
-                    "live_speaker_names",
-                    &hash_of("live_speaker_names"),
-                    &req,
-                    json!({
-                        "passage_index": idx,
-                        "passage": format!("p{}", idx + 1),
-                        "candidates": mentioned,
-                    }),
-                ));
+                names
+            };
+            if mentioned.is_empty() {
+                continue;
             }
+            let lo = idx.saturating_sub(1);
+            let hi = (idx + 2).min(parsed.passages.len());
+            let mut seen_win = BTreeSet::new();
+            let mut unnamed = Vec::new();
+            let mut has_you = false;
+            let lines: Vec<String> = parsed.passages[lo..hi]
+                .iter()
+                .map(|p| {
+                    if let Some(s) = p.speaker {
+                        if s == SpeakerId::YOU {
+                            has_you = true;
+                        } else if seen_win.insert(s) {
+                            unnamed.push((s, s.to_string()));
+                        }
+                    }
+                    let lbl = p
+                        .speaker
+                        .map_or_else(|| "Speaker".into(), |s| s.to_string());
+                    format!("{lbl}: {}", p.text())
+                })
+                .collect();
+            if unnamed.is_empty() {
+                continue;
+            }
+            let state = speaker_names::conversation_state(&lines);
+            let req = speaker_names::build_batch_request(&state, &unnamed, has_you, &mentioned);
+            records.push(decision_record(
+                &parsed.id,
+                "live_speaker_names",
+                &hash_of("live_speaker_names"),
+                &req,
+                json!({
+                    "passage_index": idx,
+                    "passage": format!("p{}", idx + 1),
+                    "candidates": mentioned,
+                    "has_you": has_you,
+                    "unnamed": unnamed
+                        .iter()
+                        .map(|(s, l)| json!({"key": format!("s{}", s.0), "label": l}))
+                        .collect::<Vec<_>>(),
+                }),
+            ));
         }
     }
 
@@ -1268,7 +1311,7 @@ fn probe_live_speaker_names() -> Value {
         (SpeakerId(1), "Speaker 2".to_string()),
     ];
     let names = vec!["<CANDIDATE_NAME>".to_string()];
-    let req = speaker_names::build_batch_request(&state, &unnamed, &names);
+    let req = speaker_names::build_batch_request(&state, &unnamed, true, &names);
     decision_hash_payload(&req)
 }
 
