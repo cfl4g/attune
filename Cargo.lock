@@ -391,6 +391,7 @@ dependencies = [
  "attune-asr",
  "attune-core",
  "serde_json",
+ "sha2",
  "uuid",
 ]
 

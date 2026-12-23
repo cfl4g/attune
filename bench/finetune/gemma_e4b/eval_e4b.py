@@ -23,12 +23,7 @@ if str(COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(COMMON_DIR))
 
 from llm_client import chat_complete, extract_json  # noqa: E402
-from prompts import (  # noqa: E402
-    SUMMARY_FORMATS,
-    build_outcomes_prompt,
-    build_summary_prompt,
-    build_title_prompt,
-)
+from rust_prompts import export_one  # noqa: E402
 
 
 def _leaked_speaker_names(text: str, speakers: dict[str, str]) -> list[str]:
@@ -49,7 +44,8 @@ def eval_meeting(meeting: dict[str, Any], base_url: str, model: str, api_key: st
     speakers = meeting.get("speakers", {})
 
     # 1. Outcomes
-    sys_o, usr_o, sch_o = build_outcomes_prompt(meeting)
+    rec_o = export_one(meeting, "synthesis_outcomes")
+    sys_o, usr_o, sch_o = rec_o["system"], rec_o["user"], rec_o["schema"]
     raw_o = chat_complete(base_url, model, sys_o, usr_o, api_key=api_key, temperature=0.0, max_tokens=2048, schema=sch_o)
     outcomes_list: list[dict[str, Any]] = []
     try:
@@ -70,11 +66,13 @@ def eval_meeting(meeting: dict[str, Any], base_url: str, model: str, api_key: st
         res["outcomes_name_leaks"] = 0
 
     # 2. Summary (Standard)
-    sys_s, usr_s = build_summary_prompt(meeting, outcomes_list, fmt="standard")
+    meeting_with_outcomes = {**meeting, "outcomes": outcomes_list}
+    rec_s = export_one(meeting_with_outcomes, "synthesis_summary_standard")
+    sys_s, usr_s = rec_s["system"], rec_s["user"]
     raw_s = chat_complete(base_url, model, sys_s, usr_s, api_key=api_key, temperature=0.0, max_tokens=1536)
     raw_s = re.sub(r"<think>.*?</think>", "", raw_s, flags=re.S).strip()
-    _, secs = SUMMARY_FORMATS["standard"]
-    res["summary_headings_ok"] = all(f"## {t}" in raw_s for t, _ in secs)
+    headings = list(rec_s.get("meta", {}).get("headings") or [])
+    res["summary_headings_ok"] = all(f"## {t}" in raw_s for t in headings)
     res["summary_has_refs"] = bool(re.search(r"\{P\d+\}", raw_s))
     res["summary_name_leaks"] = len(_leaked_speaker_names(raw_s, speakers))
     res["summary_words"] = len(raw_s.split())
@@ -87,8 +85,18 @@ def eval_meeting(meeting: dict[str, Any], base_url: str, model: str, api_key: st
         res["summary_points_total"] = len(summary_points)
 
     # 3. Title
-    sys_t, usr_t, sch_t = build_title_prompt(meeting, raw_s, outcomes_list)
-    raw_t = chat_complete(base_url, model, sys_t, usr_t, api_key=api_key, temperature=0.0, max_tokens=64, schema=sch_t)
+    rec_t = export_one({**meeting_with_outcomes, "summary": raw_s}, "synthesis_title")
+    sys_t, usr_t, sch_t = rec_t["system"], rec_t["user"], rec_t["schema"]
+    raw_t = chat_complete(
+        base_url,
+        model,
+        sys_t,
+        usr_t,
+        api_key=api_key,
+        temperature=0.0,
+        max_tokens=int(rec_t.get("max_tokens", 128)),
+        schema=sch_t,
+    )
     try:
         obj_t = extract_json(raw_t)
         title = (obj_t.get("title") or "").strip()

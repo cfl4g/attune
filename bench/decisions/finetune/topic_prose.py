@@ -36,76 +36,30 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "bench" / "finetune"))
 
 from common.llm_client import chat_complete  # noqa: E402
+from common.rust_prompts import export_one  # noqa: E402
 
-LANGUAGE_NAMES = {
-    "en": "English",
-    "da": "Danish",
-    "English": "English",
-    "Danish": "Danish",
+MODE_TO_TASK = {
+    "title_only": "live_topic_prose_title",
+    "title_and_summary": "live_topic_prose_title_and_summary",
+    "summary_only": "live_topic_prose_summary",
 }
 
 SPEAKER_RE = re.compile(r"\b(?:Speaker\s+\d+|Taler\s+\d+|\{P\d+\})\b", re.IGNORECASE)
 
 
 def build_prompt(mode: str, language: str, excerpts: list[str]) -> tuple[str, str, dict[str, Any], int]:
-    """Exact mirror of `Mapper::topic_prose_request` in `decision.rs`."""
-    lang = LANGUAGE_NAMES.get(language, language or "English")
-    user_text = "\n".join(excerpts)
-
-    if mode == "title_and_summary":
-        instructions = (
-            f"Write a meeting topic title and a one-sentence live summary in {lang} for these passages. "
-            'Reply with JSON only: {"title": "...", "summary": "..."}. '
-            "Title: 2 to 4 short words naming the single main theme; never join two unrelated fragments with '&', "
-            "no speaker names, no quotes, no trailing punctuation. "
-            "Summary: one short complete sentence (at most 25 words) stating what is being discussed or decided, "
-            "grounded in the passages."
-        )
-        schema = {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string", "maxLength": 80},
-                "summary": {"type": "string", "maxLength": 420},
-            },
-            "required": ["title", "summary"],
-            "additionalProperties": False,
-        }
-        return instructions, user_text, schema, 160
-
-    if mode == "summary_only":
-        instructions = (
-            f"Write a one-sentence live summary in {lang} for these meeting passages. "
-            'Reply with JSON only: {"summary": "..."}. '
-            "One short complete sentence (at most 25 words) stating what is being discussed or decided, "
-            "grounded in the passages."
-        )
-        schema = {
-            "type": "object",
-            "properties": {
-                "summary": {"type": "string", "maxLength": 420},
-            },
-            "required": ["summary"],
-            "additionalProperties": False,
-        }
-        return instructions, user_text, schema, 140
-
-    if mode == "title_only":
-        instructions = (
-            f"Write one concise 2 to 4 word meeting topic heading in {lang} naming the single main theme. "
-            'Reply with JSON only: {"title": "..."}. '
-            "Never join two unrelated fragments with '&', no speaker names, no quotes, no trailing punctuation."
-        )
-        schema = {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string", "maxLength": 80},
-            },
-            "required": ["title"],
-            "additionalProperties": False,
-        }
-        return instructions, user_text, schema, 32
-
-    raise ValueError(f"Unknown topic prose mode: {mode!r}")
+    """Exports the exact `Mapper::topic_prose_request` prompt from Rust."""
+    task = MODE_TO_TASK.get(mode)
+    if task is None:
+        raise ValueError(f"Unknown topic prose mode: {mode!r}")
+    meeting = {
+        "id": "topic-prose",
+        "language": language,
+        "passages": [{"turn": 1, "start_s": 0.0, "speaker": "P1", "text": "placeholder"}],
+        "topic_prose_windows": [{"mode": mode, "excerpts": excerpts}],
+    }
+    rec = export_one(meeting, task)
+    return rec["system"], rec["user"], rec["schema"], int(rec["max_tokens"])
 
 
 def validate_reply(mode: str, raw: str) -> tuple[dict[str, str] | None, list[str]]:

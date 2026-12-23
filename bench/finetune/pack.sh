@@ -10,6 +10,7 @@ rm -f target/finetune.zip
 zip -qr target/finetune.zip \
   bench/finetune \
   bench/decisions \
+  crates/attune-agents/prompt_manifest.json \
   crates/attune-agents/tests/fixtures/sales-call.json \
   -x '*/__pycache__/*' '*.pyc'
 

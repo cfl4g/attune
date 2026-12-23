@@ -27,12 +27,7 @@ if str(COMMON_DIR) not in sys.path:
     sys.path.insert(0, str(COMMON_DIR))
 
 from llm_client import chat_complete, extract_json  # noqa: E402
-from prompts import (  # noqa: E402
-    SUMMARY_FORMATS,
-    build_outcomes_prompt,
-    build_summary_prompt,
-    build_title_prompt,
-)
+from rust_prompts import export_one  # noqa: E402
 
 
 def _valid_outcomes(obj: Any, meeting: dict[str, Any]) -> bool:
@@ -51,11 +46,10 @@ def _valid_outcomes(obj: Any, meeting: dict[str, Any]) -> bool:
     return True
 
 
-def _valid_summary(text: str, fmt: str) -> bool:
+def _valid_summary(text: str, headings: list[str]) -> bool:
     if len(text.strip()) < 40:
         return False
-    _, sections = SUMMARY_FORMATS[fmt]
-    for title, _ in sections:
+    for title in headings:
         if f"## {title}" not in text:
             return False
     return True
@@ -117,7 +111,7 @@ def _critic_outcomes(
 def _critic_summary(
     meeting: dict[str, Any],
     summary_md: str,
-    fmt: str,
+    headings_list: list[str],
     base_url: str,
     model: str,
     api_key: str,
@@ -125,8 +119,7 @@ def _critic_summary(
 ) -> str:
     """Critic pass: tightens summary, enforces {P1} refs, headings, and idiomatic language."""
     lang = "Danish" if meeting.get("language") == "da" else "English"
-    _, sections = SUMMARY_FORMATS[fmt]
-    headings = ", ".join(f"## {t}" for t, _ in sections)
+    headings = ", ".join(f"## {t}" for t in headings_list)
     sys_c = (
         "You are a strict editor polishing a meeting summary. Keep ONLY these exact Markdown "
         f"headings in order ({headings}). Replace any participant's real name with their "
@@ -166,7 +159,8 @@ def distill_meeting(
     speakers = meeting.get("speakers", {})
 
     # 1. Outcomes pass (teacher may reason internally; we strip <think> before SFT)
-    sys_o, usr_o, sch_o = build_outcomes_prompt(meeting)
+    rec_o = export_one(meeting, "synthesis_outcomes")
+    sys_o, usr_o, sch_o = rec_o["system"], rec_o["user"], rec_o["schema"]
     raw_o = chat_complete(
         base_url,
         model,
@@ -190,7 +184,8 @@ def distill_meeting(
         {
             "meeting_id": mid,
             "language": lang,
-            "task": "outcomes",
+            "task": "synthesis_outcomes",
+            "prompt_sha256": rec_o["prompt_sha256"],
             "messages": [
                 {"role": "system", "content": sys_o},
                 {"role": "user", "content": usr_o},
@@ -204,8 +199,12 @@ def distill_meeting(
     # 2. Summary passes: always Standard + one of (Brief, Detailed)
     formats = ["standard", rng.choice(["brief", "detailed"])]
     standard_md = ""
+    meeting_with_outcomes = {**meeting, "outcomes": outcomes_list}
     for fmt in formats:
-        sys_s, usr_s = build_summary_prompt(meeting, outcomes_list, fmt=fmt)
+        task_s = f"synthesis_summary_{fmt}"
+        rec_s = export_one(meeting_with_outcomes, task_s)
+        sys_s, usr_s = rec_s["system"], rec_s["user"]
+        headings = list(rec_s.get("meta", {}).get("headings") or [])
         raw_s = chat_complete(
             base_url,
             model,
@@ -218,8 +217,8 @@ def distill_meeting(
         )
         raw_s = re.sub(r"<think>.*?</think>", "", raw_s, flags=re.S).strip()
         if critic:
-            raw_s = _critic_summary(meeting, raw_s, fmt, base_url, model, api_key, teacher_thinking)
-        if not _valid_summary(raw_s, fmt) or _has_name_leak(raw_s, speakers):
+            raw_s = _critic_summary(meeting, raw_s, headings, base_url, model, api_key, teacher_thinking)
+        if not _valid_summary(raw_s, headings) or _has_name_leak(raw_s, speakers):
             continue
         if fmt == "standard":
             standard_md = raw_s
@@ -227,7 +226,8 @@ def distill_meeting(
             {
                 "meeting_id": mid,
                 "language": lang,
-                "task": f"summary_{fmt}",
+                "task": task_s,
+                "prompt_sha256": rec_s["prompt_sha256"],
                 "messages": [
                     {"role": "system", "content": sys_s},
                     {"role": "user", "content": usr_s},
@@ -238,15 +238,26 @@ def distill_meeting(
 
     # 3. Title pass (from Standard summary + outcomes)
     if standard_md:
-        sys_t, usr_t, sch_t = build_title_prompt(meeting, standard_md, outcomes_list)
-        raw_t = chat_complete(base_url, model, sys_t, usr_t, api_key=api_key, temperature=0.0, max_tokens=64, schema=sch_t)
+        rec_t = export_one({**meeting_with_outcomes, "summary": standard_md}, "synthesis_title")
+        sys_t, usr_t, sch_t = rec_t["system"], rec_t["user"], rec_t["schema"]
+        raw_t = chat_complete(
+            base_url,
+            model,
+            sys_t,
+            usr_t,
+            api_key=api_key,
+            temperature=0.0,
+            max_tokens=int(rec_t.get("max_tokens", 128)),
+            schema=sch_t,
+        )
         obj_t = extract_json(raw_t)
         if _valid_title(obj_t):
             records.append(
                 {
                     "meeting_id": mid,
                     "language": lang,
-                    "task": "title",
+                    "task": "synthesis_title",
+                    "prompt_sha256": rec_t["prompt_sha256"],
                     "messages": [
                         {"role": "system", "content": sys_t},
                         {"role": "user", "content": usr_t},

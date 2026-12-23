@@ -138,6 +138,83 @@ struct Plan {
     sentences: Vec<String>,
 }
 
+/// Which live topic-prose prompt variant `topic_prose_request` builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TopicProseMode {
+    TitleOnly,
+    TitleAndSummary,
+    SummaryOnly,
+}
+
+/// Builds the exact `/v1/chat/completions` request for one live topic-prose
+/// variant from `excerpts` in `language`.
+pub(crate) fn topic_prose_chat(
+    mode: TopicProseMode,
+    language: Language,
+    excerpts: &[String],
+) -> ChatRequest {
+    let lang = language.name();
+    match mode {
+        TopicProseMode::TitleAndSummary => {
+            let instructions = format!(
+                "Write a meeting topic title and a one-sentence live summary in {lang} for these passages. \
+                 Reply with JSON only: {{\"title\": \"...\", \"summary\": \"...\"}}. \
+                 Title: 2 to 4 short words naming the single main theme; never join two unrelated fragments with '&', \
+                 no speaker names, no quotes, no trailing punctuation. \
+                 Summary: one short complete sentence (at most 25 words) stating what is being discussed or decided, grounded in the passages."
+            );
+            let mut request =
+                ChatRequest::new(instructions, excerpts.join("\n")).with_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "maxLength": 80},
+                        "summary": {"type": "string", "maxLength": 420}
+                    },
+                    "required": ["title", "summary"],
+                    "additionalProperties": false
+                }));
+            request.max_tokens = 160;
+            request
+        }
+        TopicProseMode::SummaryOnly => {
+            let instructions = format!(
+                "Write a one-sentence live summary in {lang} for these meeting passages. \
+                 Reply with JSON only: {{\"summary\": \"...\"}}. \
+                 One short complete sentence (at most 25 words) stating what is being discussed or decided, grounded in the passages."
+            );
+            let mut request =
+                ChatRequest::new(instructions, excerpts.join("\n")).with_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "summary": {"type": "string", "maxLength": 420}
+                    },
+                    "required": ["summary"],
+                    "additionalProperties": false
+                }));
+            request.max_tokens = 140;
+            request
+        }
+        TopicProseMode::TitleOnly => {
+            let instructions = format!(
+                "Write one concise 2 to 4 word meeting topic heading in {lang} naming the single main theme. \
+                 Reply with JSON only: {{\"title\": \"...\"}}. \
+                 Never join two unrelated fragments with '&', no speaker names, no quotes, no trailing punctuation."
+            );
+            let mut request =
+                ChatRequest::new(instructions, excerpts.join("\n")).with_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "maxLength": 80}
+                    },
+                    "required": ["title"],
+                    "additionalProperties": false
+                }));
+            request.max_tokens = 32;
+            request
+        }
+    }
+}
+
 /// Stateful per-meeting mapper driven by `/v1/systemone` probability answers.
 pub struct Mapper {
     nlp: TopicNlpIndex,
@@ -230,64 +307,15 @@ impl Mapper {
         if excerpts.is_empty() {
             return None;
         }
-        let lang = self.language.name();
         let include_title = needs_title || (!note.is_agenda() && topic.summary.is_none());
-
-        if needs_summary && include_title {
-            let instructions = format!(
-                "Write a meeting topic title and a one-sentence live summary in {lang} for these passages. \
-                 Reply with JSON only: {{\"title\": \"...\", \"summary\": \"...\"}}. \
-                 Title: 2 to 4 short words naming the single main theme; never join two unrelated fragments with '&', \
-                 no speaker names, no quotes, no trailing punctuation. \
-                 Summary: one short complete sentence (at most 25 words) stating what is being discussed or decided, grounded in the passages."
-            );
-            let mut request =
-                ChatRequest::new(instructions, excerpts.join("\n")).with_schema(json!({
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "maxLength": 80},
-                        "summary": {"type": "string", "maxLength": 420}
-                    },
-                    "required": ["title", "summary"],
-                    "additionalProperties": false
-                }));
-            request.max_tokens = 160;
-            Some(request)
+        let mode = if needs_summary && include_title {
+            TopicProseMode::TitleAndSummary
         } else if needs_summary {
-            let instructions = format!(
-                "Write a one-sentence live summary in {lang} for these meeting passages. \
-                 Reply with JSON only: {{\"summary\": \"...\"}}. \
-                 One short complete sentence (at most 25 words) stating what is being discussed or decided, grounded in the passages."
-            );
-            let mut request =
-                ChatRequest::new(instructions, excerpts.join("\n")).with_schema(json!({
-                    "type": "object",
-                    "properties": {
-                        "summary": {"type": "string", "maxLength": 420}
-                    },
-                    "required": ["summary"],
-                    "additionalProperties": false
-                }));
-            request.max_tokens = 140;
-            Some(request)
+            TopicProseMode::SummaryOnly
         } else {
-            let instructions = format!(
-                "Write one concise 2 to 4 word meeting topic heading in {lang} naming the single main theme. \
-                 Reply with JSON only: {{\"title\": \"...\"}}. \
-                 Never join two unrelated fragments with '&', no speaker names, no quotes, no trailing punctuation."
-            );
-            let mut request =
-                ChatRequest::new(instructions, excerpts.join("\n")).with_schema(json!({
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "maxLength": 80}
-                    },
-                    "required": ["title"],
-                    "additionalProperties": false
-                }));
-            request.max_tokens = 32;
-            Some(request)
-        }
+            TopicProseMode::TitleOnly
+        };
+        Some(topic_prose_chat(mode, self.language, &excerpts))
     }
 
     /// Applies an abstractive title and/or 1-sentence summary JSON reply for

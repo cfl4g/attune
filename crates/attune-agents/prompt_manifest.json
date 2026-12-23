@@ -1,0 +1,259 @@
+{
+  "schema_version": 1,
+  "tasks": {
+    "ask": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/ask.rs",
+      "thinking": true,
+      "has_schema": false,
+      "max_tokens": 1536,
+      "prompt_sha256": "19441d47cbfaa0b3d4eb6266ff5f58281f27d36f5ce7b4a3a0b60dba7289ad2e"
+    },
+    "live_alerts": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/alerts.rs",
+      "question_types": [
+        "noul"
+      ],
+      "prompt_sha256": "aa1a1ccdd7058edfe29a281b394d6a547315cadf7d03a15776118d2d7d65de5e"
+    },
+    "live_coach": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/coach.rs",
+      "question_types": [
+        "noul"
+      ],
+      "prompt_sha256": "87e2a0b6d0753b3db845d48ebd102aca19c5f942fdb83c526ee88eca201599c8"
+    },
+    "live_map_agenda": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "question_types": [
+        "choice",
+        "noul"
+      ],
+      "prompt_sha256": "90d10b1b1998cf3039571fa9b54c3208d8d0ea8b4cc72c5cec61c93fd0d47a9f"
+    },
+    "live_map_closes": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "question_types": [
+        "choice"
+      ],
+      "prompt_sha256": "55dff0a6ec973579c7d67d105dc450f2780aec3782b5cd733a15fa5ae4be29c5"
+    },
+    "live_map_loop": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "question_types": [
+        "choice"
+      ],
+      "prompt_sha256": "54d96cb94b65a4600f4ac1cfd889b49395d693ce90b0edd18400d76b0b2fc57d"
+    },
+    "live_map_name": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "question_types": [
+        "choice"
+      ],
+      "prompt_sha256": "b68616c4de35c637fe1f237af1e9f9752da50990c8ada7accb34955a9d126b12"
+    },
+    "live_map_outcomes": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "question_types": [
+        "choice",
+        "noul"
+      ],
+      "prompt_sha256": "2a23f0eabdca239ba81b73c8549d8895b395a51b4d2a4a79edade43270eea831"
+    },
+    "live_map_topic": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "question_types": [
+        "choice"
+      ],
+      "prompt_sha256": "add35a5eae2eb5a0af61b21537c897c513b3362746244feaedd708d7290066ed"
+    },
+    "live_recall": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/recall.rs",
+      "question_types": [
+        "noul"
+      ],
+      "prompt_sha256": "0c87aa03a2adf4a7e2df5376ef4eb627d78aff57cc6027a7ac5fadd652d40c86"
+    },
+    "live_sentiment_role": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/sentiment.rs",
+      "question_types": [
+        "choice"
+      ],
+      "prompt_sha256": "7285b824dcb78677f5ab9a8c22d63e94b6ed971c9b003328c98ef58c9ec4fcf4"
+    },
+    "live_sentiment_stance": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/sentiment.rs",
+      "question_types": [
+        "choice"
+      ],
+      "prompt_sha256": "f5c9589be23a8015702ce6bd46b73139d97be984bcc99cb0b99409354588fcd6"
+    },
+    "live_speaker_names": {
+      "kind": "decision",
+      "phase": "live",
+      "source": "crates/attune-agents/src/speaker_names.rs",
+      "question_types": [
+        "noul"
+      ],
+      "prompt_sha256": "a171a00a9538de35df38279cccf159c2c0c33839da3c49db9fd35e52eb8cd8ae"
+    },
+    "live_topic_prose_summary": {
+      "kind": "chat",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 140,
+      "prompt_sha256": "e2736bb663459edab323cbd48784a3cb987b6b771d606d9f856915445b8405f4"
+    },
+    "live_topic_prose_title": {
+      "kind": "chat",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 32,
+      "prompt_sha256": "5a127eb39dc37d9681dc7726628f5fd43be5031574cb64608bd56176aacb6f3f"
+    },
+    "live_topic_prose_title_and_summary": {
+      "kind": "chat",
+      "phase": "live",
+      "source": "crates/attune-agents/src/live_map/decision.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 160,
+      "prompt_sha256": "aa6ef6cbf8aa96ba61d5aba31202fd58c23726123f14cdcb12c9af0894904bdb"
+    },
+    "map_meeting": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/mapper/saved.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 8192,
+      "prompt_sha256": "0ca4407a033520222adb5ab6d981fa31cfa1b51c9b252b627ddcf0899dcc02f1"
+    },
+    "map_meeting_26b": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/mapper/saved.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 8192,
+      "prompt_sha256": "354924b19c400aaacaeb8d1fb4eb656c7744d194a3a71e90d2e09c8faa5f8e0e"
+    },
+    "synthesis_outcomes": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/outcomes.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 8192,
+      "prompt_sha256": "ceb71af69a6bcdb0e6d8990c1b7265745472eaa2a1bebf3806ee061368e9730d"
+    },
+    "synthesis_parts_extract": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/parts.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 8192,
+      "prompt_sha256": "b08d46b09bd16d0d063d992c8af205ba49c507c68a0add182c28d07c424fcc22"
+    },
+    "synthesis_parts_merge": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/parts.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 2048,
+      "prompt_sha256": "f86e10c80c31973d301fd91cfb8e23334bdd977b81eca21c9dbd3a0f2be37c83"
+    },
+    "synthesis_speaker_names": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/speaker_names.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 256,
+      "prompt_sha256": "b678ad192d8b218478487162cd5e02a6932a628fdab5ee4a35683008ae5d7f98"
+    },
+    "synthesis_summary_brief": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/summary.rs",
+      "thinking": false,
+      "has_schema": false,
+      "max_tokens": 8192,
+      "prompt_sha256": "475b931ce3e5c3ff2af62de4de6272b9af95690b442795b96f725e4cdd4c4f11"
+    },
+    "synthesis_summary_custom": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/summary.rs",
+      "thinking": false,
+      "has_schema": false,
+      "max_tokens": 8192,
+      "prompt_sha256": "907993900533b6b4f4c930a059d49b6970335abcda89fc42721b042f6666a863"
+    },
+    "synthesis_summary_detailed": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/summary.rs",
+      "thinking": false,
+      "has_schema": false,
+      "max_tokens": 8192,
+      "prompt_sha256": "022116c69cb6d5d314fd04fac5a3a1502f947923580b8aeb3e3f33677f02f6f5"
+    },
+    "synthesis_summary_from_parts": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/summary.rs",
+      "thinking": false,
+      "has_schema": false,
+      "max_tokens": 8192,
+      "prompt_sha256": "a66d37b60176512689b0d8ec817b1f69f4fb17a7902afe9d6bcc21cdaca0fd9d"
+    },
+    "synthesis_summary_standard": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/summary.rs",
+      "thinking": false,
+      "has_schema": false,
+      "max_tokens": 8192,
+      "prompt_sha256": "e370725e9730475cec7203c04ebf90b88100dc1627fe3434c218c6eda5c2355b"
+    },
+    "synthesis_title": {
+      "kind": "chat",
+      "phase": "post_meeting",
+      "source": "crates/attune-agents/src/synthesis/title.rs",
+      "thinking": false,
+      "has_schema": true,
+      "max_tokens": 128,
+      "prompt_sha256": "a19e416883b0c351b22139303cad262f7a05a21f6dbe0922f6fb1ccf01adca09"
+    }
+  }
+}

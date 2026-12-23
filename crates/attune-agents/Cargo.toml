@@ -12,6 +12,7 @@ attune-core.workspace = true
 # The pinned, resumable model download the speech models use (`catalog`).
 attune-asr.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 uuid.workspace = true
 
 # A scripted stand-in for llama-server that the tests start as the real child

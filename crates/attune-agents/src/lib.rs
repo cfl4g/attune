@@ -19,6 +19,8 @@
 //!   written after its final pass, on another.
 //! - [`alerts`] and [`Alerts`]: the meeting type's "Alert me when"
 //!   conditions matched against the transcript while it records, on a third.
+//! - [`prompt_export`]: single-source prompt exporter and `prompt_manifest.json`
+//!   (refresh with `cargo run --locked -p attune-agents --example export-prompts -- --write-manifest`).
 //!
 //! The child-process and HTTP handling follow Hex (anomalyco/hex@e8cbeb9). See
 //! `docs/architecture.md`, "Local models".
@@ -40,6 +42,7 @@ pub mod invite;
 pub mod live_map;
 mod mapper;
 pub mod meeting;
+pub mod prompt_export;
 pub mod recall;
 pub mod sentiment;
 mod server;

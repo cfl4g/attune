@@ -82,7 +82,7 @@ mod on_demand;
 mod saved;
 
 pub use on_demand::{MapState, Mapping, MeetingMapper};
-pub(crate) use saved::map_saved;
+pub(crate) use saved::{map_saved, preview_request as preview_saved_map_request};
 
 /// When topic summaries and names refresh.
 #[derive(Clone, Copy, Debug)]

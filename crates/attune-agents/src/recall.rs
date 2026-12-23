@@ -382,7 +382,10 @@ impl Watch {
     }
 }
 
-fn build_verify_request(passage_text: &str, candidates: &[RecallItem]) -> DecisionRequest {
+pub(crate) fn build_verify_request(
+    passage_text: &str,
+    candidates: &[RecallItem],
+) -> DecisionRequest {
     let mut asked = Map::new();
     for (i, candidate) in candidates.iter().enumerate() {
         asked.insert(

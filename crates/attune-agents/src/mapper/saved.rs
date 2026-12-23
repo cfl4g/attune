@@ -123,6 +123,27 @@ struct Known {
     text: String,
 }
 
+/// Builds the first saved-meeting mapping request for `passages` under
+/// `profile` (the exact `ChatRequest` `map_saved` sends for the first batch).
+pub(crate) fn preview_request(
+    setup: MeetingSetup,
+    language: Language,
+    passages: Arc<[Passage]>,
+    speaker_names: BTreeMap<SpeakerId, String>,
+    profile: Profile,
+) -> Option<ChatRequest> {
+    let mut meeting = SavedMap::new(setup, language, passages, speaker_names);
+    let batch: Vec<PassageId> = meeting
+        .pending
+        .drain(..MAX_PENDING.min(meeting.pending.len()))
+        .collect();
+    if batch.is_empty() {
+        return None;
+    }
+    let (request, _) = meeting.request(&batch, &[], profile);
+    Some(request)
+}
+
 /// Incremental state while mapping a finished saved meeting on Gemma 4.
 pub(super) struct SavedMap {
     setup: MeetingSetup,

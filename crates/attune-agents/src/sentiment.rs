@@ -480,12 +480,12 @@ impl Drop for Sentiment {
 }
 
 #[derive(Clone)]
-struct Known {
-    id: PassageId,
-    start: StreamTime,
-    speaker: SpeakerId,
-    speaker_label: String,
-    text: String,
+pub(crate) struct Known {
+    pub(crate) id: PassageId,
+    pub(crate) start: StreamTime,
+    pub(crate) speaker: SpeakerId,
+    pub(crate) speaker_label: String,
+    pub(crate) text: String,
 }
 
 struct Watch {
@@ -768,7 +768,11 @@ fn question_keys(slot: usize, count: usize) -> (String, String) {
     }
 }
 
-fn build_batch_request(known: &[Known], targets: &[usize], latest_index: usize) -> DecisionRequest {
+pub(crate) fn build_batch_request(
+    known: &[Known],
+    targets: &[usize],
+    latest_index: usize,
+) -> DecisionRequest {
     let mut asked = Map::new();
     for (slot, &idx) in targets.iter().enumerate() {
         let passage = &known[idx];

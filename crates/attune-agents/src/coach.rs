@@ -132,14 +132,14 @@ impl Drop for Coach {
 }
 
 #[derive(Clone)]
-struct Candidate {
-    id: PassageId,
-    end: StreamTime,
-    speaker_label: String,
-    text: String,
-    is_you: bool,
-    check_ask: bool,
-    check_commitment: bool,
+pub(crate) struct Candidate {
+    pub(crate) id: PassageId,
+    pub(crate) end: StreamTime,
+    pub(crate) speaker_label: String,
+    pub(crate) text: String,
+    pub(crate) is_you: bool,
+    pub(crate) check_ask: bool,
+    pub(crate) check_commitment: bool,
 }
 
 struct Watch {
@@ -438,7 +438,7 @@ fn has_commitment_phrase(text: &str) -> bool {
     COMMITMENT_CUES.iter().any(|cue| lower.contains(cue))
 }
 
-fn build_request(history: &[Candidate], target: &Candidate) -> DecisionRequest {
+pub(crate) fn build_request(history: &[Candidate], target: &Candidate) -> DecisionRequest {
     let start = history.len().saturating_sub(12);
     let lines: Vec<String> = history[start..]
         .iter()

@@ -231,6 +231,16 @@ pub fn needs_request(meeting_type: &MeetingType, format: &SummaryFormat) -> bool
         .any(|s| s.lists.is_none())
 }
 
+/// Headings the model is asked to write for `source`'s summary format.
+pub(crate) fn written_headings(source: &Source) -> Vec<String> {
+    let (_, sections) = template(&source.brief.meeting_type, &source.brief.summary_format);
+    sections
+        .into_iter()
+        .filter(|s| s.lists.is_none())
+        .map(|s| s.title)
+        .collect()
+}
+
 /// The request for `source`'s summary in its brief's format, given its
 /// outcomes. The summary is Markdown, so the request carries no schema.
 pub fn request(source: &Source, outcomes: &[Outcome]) -> ChatRequest {

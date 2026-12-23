@@ -581,7 +581,7 @@ fn scan_folder(root: &Path, terms: &HashSet<String>, out: &mut Vec<Retrieved>) {
     }
 }
 
-fn build_chat_request(
+pub(crate) fn build_chat_request(
     question: &str,
     history: &[(String, String)],
     sources: &[AskCitation],

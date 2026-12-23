@@ -176,12 +176,12 @@ impl Drop for Alerts {
 
 /// A settled passage, as the model is shown it.
 #[derive(Clone, Debug)]
-struct Known {
-    id: PassageId,
-    start: StreamTime,
-    end: StreamTime,
-    speaker: Option<SpeakerId>,
-    text: String,
+pub(crate) struct Known {
+    pub(crate) id: PassageId,
+    pub(crate) start: StreamTime,
+    pub(crate) end: StreamTime,
+    pub(crate) speaker: Option<SpeakerId>,
+    pub(crate) text: String,
 }
 
 /// One meeting being watched.
@@ -416,38 +416,42 @@ impl Watch {
         let index = self.known.iter().position(|k| !self.was_asked(k))?;
         let target = self.known[index].clone();
         let before = preceding(&self.known[..index], &target);
-        let target_line = format!("{}: {}", label(target.speaker), target.text);
-        let state = if before.is_empty() {
-            format!("NEW PASSAGE:\n{target_line}")
-        } else {
-            let lines: Vec<String> = before
-                .iter()
-                .map(|k| format!("{}: {}", label(k.speaker), k.text))
-                .collect();
-            format!(
-                "PRECEDING CONTEXT (already heard, for reference only):\n{}\n\nNEW PASSAGE:\n{target_line}",
-                lines.join("\n")
-            )
-        };
-        let mut asked = Map::new();
-        for (n, rule) in self.rules.iter().enumerate() {
-            asked.insert(
-                format!("q{}", n + 1),
-                json!({
-                    "type": "noul",
-                    "instructions": format!(
-                        "Does this new passage — \"{target_line}\" — meet this condition: {}? Judge only this new passage, not the preceding context.",
-                        condition(&rule.when)
-                    ),
-                }),
-            );
-        }
         Some((
-            DecisionRequest::new(state, asked),
+            build_request(&before, &target, &self.rules),
             target,
             self.rules.clone(),
         ))
     }
+}
+
+pub(crate) fn build_request(before: &[&Known], target: &Known, rules: &[Rule]) -> DecisionRequest {
+    let target_line = format!("{}: {}", label(target.speaker), target.text);
+    let state = if before.is_empty() {
+        format!("NEW PASSAGE:\n{target_line}")
+    } else {
+        let lines: Vec<String> = before
+            .iter()
+            .map(|k| format!("{}: {}", label(k.speaker), k.text))
+            .collect();
+        format!(
+            "PRECEDING CONTEXT (already heard, for reference only):\n{}\n\nNEW PASSAGE:\n{target_line}",
+            lines.join("\n")
+        )
+    };
+    let mut asked = Map::new();
+    for (n, rule) in rules.iter().enumerate() {
+        asked.insert(
+            format!("q{}", n + 1),
+            json!({
+                "type": "noul",
+                "instructions": format!(
+                    "Does this new passage — \"{target_line}\" — meet this condition: {}? Judge only this new passage, not the preceding context.",
+                    condition(&rule.when)
+                ),
+            }),
+        );
+    }
+    DecisionRequest::new(state, asked)
 }
 
 fn known(passage: &Passage) -> Known {
@@ -462,7 +466,7 @@ fn known(passage: &Passage) -> Known {
 
 /// Up to [`PRECEDING_PASSAGES`] passages immediately before `target`, within
 /// [`CONTEXT_SPAN`] and leaving room in [`CONTEXT_BYTES`].
-fn preceding<'a>(before: &'a [Known], target: &Known) -> Vec<&'a Known> {
+pub(crate) fn preceding<'a>(before: &'a [Known], target: &Known) -> Vec<&'a Known> {
     let mut shown: Vec<&Known> = before
         .iter()
         .rev()

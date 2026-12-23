@@ -311,7 +311,7 @@ impl Worker {
             .iter()
             .map(|k| format!("{}: {}", k.speaker_label, k.text))
             .collect();
-        let state = format!("CONVERSATION:\n{}", context.join("\n"));
+        let state = conversation_state(&context);
 
         let request = build_batch_request(&state, &unnamed, &candidates);
         let reply = match match &self.batcher {
@@ -485,7 +485,11 @@ impl Watch {
     }
 }
 
-fn build_batch_request(
+pub(crate) fn conversation_state(lines: &[String]) -> String {
+    format!("CONVERSATION:\n{}", lines.join("\n"))
+}
+
+pub(crate) fn build_batch_request(
     state: &str,
     unnamed: &[(SpeakerId, String)],
     names: &[String],

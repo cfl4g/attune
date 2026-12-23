@@ -7,7 +7,8 @@ CLI-driven pipeline + annotated Google Colab notebook for training a LoRA fine-t
 | File | Role |
 | --- | --- |
 | `prompt.py` | Exact replica of `llama.cpp` `b12823`'s `render_h2o` + `systemone` template (`" A"`, `" B"`, ... with leading spaces and `choice=0.75` / `noul=0.80` temperatures). |
-| `build_dataset.py` | CLI with `flatten` (captured suites → meeting-split JSONL + alert windows), `synth-meetings` (EN+DA synthetic meetings via a teacher LLM), and `teacher-label` (calibrated `teacher_probs`). |
+| `build_dataset.py` | CLI with `flatten` (captured suites → meeting-split JSONL + Rust-exported alert windows), `synth-meetings` (EN+DA synthetic meetings using Rust `export-prompts`), and `teacher-label` (calibrated `teacher_probs`). |
+| `topic_prose.py` | Distills and evaluates live topic-prose prompts exported from Rust (`export-prompts`). |
 | `train_lora.py` | BF16 LoRA trainer computing temperature-scaled candidate-logit CE + KL loss only at `Answer:`, tracking Brier score, ECE, and alert P/R at `0.50 / 0.75 / 0.90`. |
 | `export_gguf.py` | Converts merged HF weights → F16 GGUF, copies `qwen35.decision.*` and `tokenizer.chat_template.systemone` metadata from the base GGUF, computes an imatrix, and quantizes (`Q4_K_M`, `Q5_K_M`). |
 | `colab_track_a.ipynb` | Annotated Colab notebook (RTX PRO 6000) that runs every step via CLI calls and explains what happens at each stage. |

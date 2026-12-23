@@ -26,6 +26,13 @@ from typing import Any
 
 from prompt import render_systemone_prompt
 
+ROOT = Path(__file__).resolve().parents[3]
+COMMON_DIR = ROOT / "bench" / "finetune" / "common"
+if str(COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(COMMON_DIR))
+
+from rust_prompts import export_for_meetings  # noqa: E402
+
 # Meeting archetypes for synthetic EN + DA generation covering Attune's types
 # and common failure modes (topic shifts, parked items, unanswered questions,
 # re-fired alerts, long monologues, Danish/English code-switching).
@@ -160,24 +167,6 @@ SYNTH_SCENARIOS: list[dict[str, Any]] = [
     },
 ]
 
-STANCE_CRITERIA: dict[str, str] = {
-    "neutral": "Factual, procedural, or matter-of-fact update with no clear emotional or evaluative stance",
-    "supportive": "Agrees, endorses, builds positively on an idea, or expresses enthusiasm or confidence",
-    "curious": "Asks constructive questions, explores options, or seeks clarity without pushback",
-    "uncertain": "Expresses hesitation, doubt, confusion, or reluctance",
-    "skeptical": "Challenges assumptions, questions feasibility, or pushes back analytically",
-    "concerned": "Flags risk, worry, blockers, or urgency without sharp tension",
-    "frustrated": "Expresses frustration, impatience, sharp friction, or strong disagreement",
-}
-
-
-def _excerpt(text: str, max_chars: int = 120) -> str:
-    trimmed = text.strip()
-    if len(trimmed) <= max_chars:
-        return trimmed
-    return trimmed[: max_chars - 1] + "…"
-
-
 def _chat_json(
     base_url: str,
     model: str,
@@ -226,14 +215,61 @@ def _extract_json_block(text: str) -> Any:
     return json.loads(text[start:])
 
 
-def _build_alert_window_state(passages: list[dict[str, Any]], idx: int, mtype: str, lang: str) -> str:
-    """Builds the compact 2-preceding-passage context window matching alerts.rs."""
-    lo = max(0, idx - 2)
-    lang_name = "Danish" if lang == "da" else "English"
-    lines = [f"MEETING: {mtype}, held in {lang_name}.", "RECENT TRANSCRIPT:"]
-    for p in passages[lo : idx + 1]:
-        lines.append(f"[{p['alias']}] {p['speaker']}: {p['text']}")
-    return "\n".join(lines)
+def _export_alert_windows_for_suite(
+    meeting: dict[str, Any],
+    passages: list[dict[str, Any]],
+    cases: list[dict[str, Any]],
+) -> dict[tuple[int, int], tuple[str, dict[str, Any], str]]:
+    """Builds exact `alerts.rs` compact-window requests via Rust `export-prompts`."""
+    # Recover rule texts from the suite's alert_* questions (preserving order).
+    rules_by_idx: dict[int, str] = {}
+    for case in cases:
+        for qkey, qspec in case.get("questions", {}).items():
+            if not qkey.startswith("alert_"):
+                continue
+            try:
+                r_idx = int(qkey.split("_", 1)[1])
+            except ValueError:
+                continue
+            if r_idx in rules_by_idx:
+                continue
+            instr = str(qspec.get("instructions") or "")
+            m = re.search(r"meet this condition:\s*(.+?)\?\s*$", instr)
+            if m:
+                rules_by_idx[r_idx] = m.group(1).strip()
+    if not rules_by_idx:
+        return {}
+    alert_rules = [rules_by_idx[i] for i in sorted(rules_by_idx)]
+    canonical = {
+        "id": meeting["id"],
+        "language": meeting.get("language", "en"),
+        "type": meeting.get("type", "General"),
+        "passages": [
+            {
+                "turn": i + 1,
+                "start_s": float(p.get("start_s", i * 5.0)),
+                "end_s": float(p.get("end_s", i * 5.0 + 4.0)),
+                "speaker": p.get("speaker", "Speaker 1"),
+                "text": p["text"],
+            }
+            for i, p in enumerate(passages)
+        ],
+        "alert_rules": alert_rules,
+    }
+    exported = export_for_meetings([canonical], tasks=["live_alerts"])
+    out: dict[tuple[int, int], tuple[str, dict[str, Any], str]] = {}
+    for rec in exported:
+        p_idx = int(rec.get("meta", {}).get("passage_index", -1))
+        state = rec["state"]
+        sha = rec["prompt_sha256"]
+        for qkey, qspec in rec["questions"].items():
+            if qkey.startswith("q"):
+                try:
+                    r_idx = int(qkey[1:]) - 1
+                except ValueError:
+                    continue
+                out[(p_idx, r_idx)] = (state, qspec, sha)
+    return out
 
 
 def flatten_suite(suite_path: Path, add_alert_windows: bool = True) -> list[dict[str, Any]]:
@@ -241,9 +277,15 @@ def flatten_suite(suite_path: Path, add_alert_windows: bool = True) -> list[dict
     suite = json.load(open(suite_path, encoding="utf-8"))
     meeting = suite["meeting"]
     passages = suite.get("passages", [])
+    cases = suite["cases"]
+    alert_windows = (
+        _export_alert_windows_for_suite(meeting, passages, cases)
+        if add_alert_windows and passages
+        else {}
+    )
     records: list[dict[str, Any]] = []
 
-    for case in suite["cases"]:
+    for case in cases:
         state = case["state"]
         expected_map = case.get("expected", {})
         for qkey, question in case["questions"].items():
@@ -273,26 +315,28 @@ def flatten_suite(suite_path: Path, add_alert_windows: bool = True) -> list[dict
             }
             records.append(rec)
 
-            # Also emit the compact alert-worker context window (matching alerts.rs)
+            # Also emit the compact alert-worker context window (from Rust `alerts.rs`)
             # so LoRA trains on both full map state and compact alert state.
-            if add_alert_windows and exp.get("kind") == "alert" and passages:
-                idx = case["index"]
-                if 0 <= idx < len(passages):
-                    compact_state = _build_alert_window_state(
-                        passages, idx, meeting.get("type", "Meeting"), meeting.get("language", "en")
-                    )
-                    p2, keys2, labels2, qt2 = render_systemone_prompt(compact_state, question)
-                    records.append(
-                        {
-                            **rec,
-                            "state": compact_state,
-                            "prompt": p2,
-                            "option_keys": keys2,
-                            "label_texts": labels2,
-                            "qtype": qt2,
-                            "question_kind": "alert_window",
-                        }
-                    )
+            if add_alert_windows and exp.get("kind") == "alert" and "rule" in exp:
+                win = alert_windows.get((case["index"], int(exp["rule"])))
+                if win is not None:
+                    compact_state, q_win, sha = win
+                    p2, keys2, labels2, qt2 = render_systemone_prompt(compact_state, q_win)
+                    if want in keys2:
+                        records.append(
+                            {
+                                **rec,
+                                "state": compact_state,
+                                "question": q_win,
+                                "prompt": p2,
+                                "option_keys": keys2,
+                                "label_texts": labels2,
+                                "qtype": qt2,
+                                "target_index": keys2.index(want),
+                                "question_kind": "alert_window",
+                                "prompt_sha256": sha,
+                            }
+                        )
     return records
 
 
@@ -417,292 +461,123 @@ Return a single JSON object with this exact schema:
     recall_pairs: list[dict[str, Any]] = data.get("recall_pairs") or []
     meeting_id = f"synth-{lang}-{meeting_num:04d}"
 
+    canonical = {
+        "id": meeting_id,
+        "language": lang,
+        "type": mtype,
+        "speakers": speaker_names,
+        "agenda": agenda,
+        "alert_rules": rules,
+        "passages": [
+            {
+                "turn": idx + 1,
+                "alias": p.get("alias") or f"p{idx + 1}",
+                "start_s": round(2.0 + idx * 8.0, 1),
+                "speaker": p.get("speaker", "Speaker 1"),
+                "text": p["text"].strip(),
+            }
+            for idx, p in enumerate(passages)
+            if p.get("text", "").strip()
+        ],
+        "recall_pairs": recall_pairs,
+    }
+
+    exported = export_for_meetings(
+        [canonical],
+        tasks=[
+            "live_map_topic",
+            "live_map_loop",
+            "live_map_closes",
+            "live_map_agenda",
+            "live_map_outcomes",
+            "live_alerts",
+            "live_sentiment_stance",
+            "live_sentiment_role",
+            "live_speaker_names",
+            "live_recall",
+        ],
+    )
+
+    # Index synthetic gold annotations so we attach targets to Rust-exported requests.
+    passages_clean = [p for p in passages if p.get("text", "").strip()]
+    alias_to_recall: dict[str, list[bool]] = {}
+    for rp in recall_pairs:
+        rp_alias = str(rp.get("alias") or "")
+        alias_to_recall[rp_alias] = [bool(c.get("relevant")) for c in (rp.get("candidates") or [])]
+    # Map speaker_id ("s0", "s1", ...) -> true lowercase name
+    speaker_id_to_name: dict[str, str] = {}
+    for spk_label, nm in speaker_names.items():
+        m = re.search(r"(\d+)$", spk_label)
+        if m and str(nm).strip():
+            speaker_id_to_name[f"s{int(m.group(1)) - 1}"] = str(nm).strip().lower()
+
     records: list[dict[str, Any]] = []
-    open_loops: list[dict[str, str]] = []  # [{"id": "L1", "alias": "p4", "label": "..."}]
-    topics: list[dict[str, Any]] = []  # [{"id": "T1", "title": "...", "opening": "...", "distractors": [...]}]
-    agenda_status: dict[str, str] = {a["id"]: "not taken up yet" for a in agenda}
-    history: list[dict[str, Any]] = []
+    for exp_rec in exported:
+        task = exp_rec["task"]
+        state = exp_rec["state"]
+        meta = exp_rec.get("meta") or {}
+        sha = exp_rec["prompt_sha256"]
+        p_idx = meta.get("passage_index")
+        p_ann = passages_clean[p_idx] if isinstance(p_idx, int) and 0 <= p_idx < len(passages_clean) else None
+        p_alias = str(meta.get("passage") or (f"p{p_idx + 1}" if isinstance(p_idx, int) else "p1"))
 
-    for idx, p in enumerate(passages):
-        alias = p.get("alias") or f"p{idx + 1}"
-        speaker = p.get("speaker", "Speaker 1")
-        text = p["text"].strip()
-        history.append({"alias": alias, "speaker": speaker, "text": text})
-
-        # Build Attune-style state prefix (12-passage sliding window + agenda + topics + open loops).
-        state_lines = [f"MEETING: {mtype}, held in {lang_name}.", "AGENDA:"]
-        for a in agenda:
-            dw = f" (done when: {a['done_when']})" if a.get("done_when") else ""
-            state_lines.append(f"{a['id']}: {a['topic']}{dw} [{agenda_status[a['id']]}]")
-        if topics:
-            state_lines.append("TOPICS:")
-            for tp in topics[-4:]:
-                state_lines.append(f"{tp['id']}: {tp['title']}")
-        if open_loops:
-            state_lines.append("OPEN ITEMS:")
-            for lp in open_loops[-4:]:
-                state_lines.append(f"{lp['id']}: {lp['label']}")
-        state_lines.append("TRANSCRIPT (most recent last):")
-        for h in history[-12:]:
-            state_lines.append(f"[{h['alias']}] {h['speaker']}: {h['text']}")
-        state = "\n".join(state_lines)
-
-        qa_pairs: list[tuple[str, str, dict[str, Any], str]] = []
-
-        # 0. topic & name_current (matching crates/attune-agents/src/live_map/decision.rs)
-        words_n = len(text.split())
-        t_action = str(p.get("topic_action") or ("none" if words_n <= 4 else ("new" if not topics else "continue")))
-        t_opts: dict[str, str] = {}
-        if words_n <= 4:
-            if topics:
-                cur = topics[-1]
-                t_opts[cur["id"]] = f"[CURRENT] {cur['title']}"
-            t_opts["new"] = "New topic"
-            t_opts["none"] = "Empty filler / backchannel"
-            rule = f"Active: {topics[-1]['id']}. " if topics else ""
-            t_instr = f"{rule}Topic of [{alias}]?"
-        else:
-            for tp in topics[-3:]:
-                prefix = "[CURRENT] " if tp is topics[-1] else ""
-                t_opts[tp["id"]] = f"{prefix}{tp['title']} | opened with: {' '.join(tp['opening'].split()[:12])}"
-            t_opts["new"] = (
-                "Starts a new topic, next agenda phase, or a new speaker opening a distinct main point "
-                "whose focus differs from the listed topics"
-                if topics
-                else "Starts the meeting's first substantive topic"
-            )
-            t_opts["none"] = "Pure greeting, filler, or backchannel with no subject"
-            rule = f"Active: {topics[-1]['id']}. " if topics else ""
-            t_instr = f"{rule}Topic of [{alias}]?"
-
-        if t_action == "continue" and topics:
-            want_topic = topics[-1]["id"]
-        elif t_action == "none":
-            want_topic = "none"
-        else:
-            want_topic = "new"
-        qa_pairs.append(
-            ("topic", "topic", {"type": "choice", "instructions": t_instr, "criteria": t_opts}, want_topic)
-        )
-
-        # Advance topic list so naming question sees newly created or current topic.
-        if want_topic == "new":
-            t_title = (p.get("topic_title") or "").strip() or text[:40]
-            t_dist = [str(d).strip() for d in (p.get("topic_distractors") or []) if str(d).strip()]
-            topics.append({"id": f"T{len(topics) + 1}", "title": t_title, "opening": text, "distractors": t_dist})
-        if topics and words_n > 4:
-            cur = topics[-1]
-            cands = [cur["title"]] + cur["distractors"][:3]
-            if len(cands) >= 2:
-                # Deterministic shuffle per passage so gold isn't always c1.
-                perm = list(range(len(cands)))
-                random.Random(f"{meeting_id}:{alias}").shuffle(perm)
-                name_opts = {f"c{k + 1}": cands[perm[k]] for k in range(len(perm))}
-                gold_c = f"c{perm.index(0) + 1}"
-                ctx = f"{cur['id']} (opened with: {' '.join(cur['opening'].split()[:20])}). "
-                qa_pairs.append(
-                    (
-                        "name_current",
-                        "name",
-                        {
-                            "type": "choice",
-                            "instructions": (
-                                f"{ctx}Which title best captures the main subject of the passages on {cur['id']} "
-                                "(prefer a clear descriptive title covering the core theme over a single narrow word)?"
-                            ),
-                            "criteria": name_opts,
-                        },
-                        gold_c,
-                    )
-                )
-
-        # 1. loop
-        qa_pairs.append(
-            (
-                "loop",
-                "loop",
-                {
-                    "type": "choice",
-                    "instructions": f"What does passage [{alias}] leave open?",
-                    "criteria": {
-                        "none": "It leaves nothing open",
-                        "question": "It asks a question that it does not answer itself",
-                        "disagreement": "Speakers disagree and it is not settled",
-                        "parked": "Someone explicitly puts a subject off for later",
-                    },
-                },
-                str(p.get("loop", "none")),
-            )
-        )
-
-        # 2. closes (only if there are active open loops)
-        if open_loops:
-            active = open_loops[-4:]
-            closes_criteria = {lp["id"]: lp["label"] for lp in active}
-            closes_criteria["none"] = "It answers, settles or decides none of the open items"
-            closed_alias = p.get("closes_alias")
-            want_close = "none"
-            for lp in active:
-                if closed_alias and lp["alias"] == closed_alias:
-                    want_close = lp["id"]
-                    break
-            qa_pairs.append(
-                (
-                    "closes",
-                    "closes",
-                    {
-                        "type": "choice",
-                        "instructions": f"Which open item does passage [{alias}] answer, settle or decide?",
-                        "criteria": closes_criteria,
-                    },
-                    want_close,
-                )
-            )
-
-        # 3. agenda
-        ag_criteria = {a["id"]: a["topic"] for a in agenda}
-        ag_criteria["none"] = "None of these agenda items"
-        qa_pairs.append(
-            (
-                "agenda",
-                "agenda",
-                {
-                    "type": "choice",
-                    "instructions": (
-                        f"Which agenda item does passage [{alias}] discuss? "
-                        "Listing what the meeting will cover does not discuss an item."
-                    ),
-                    "criteria": ag_criteria,
-                },
-                str(p.get("agenda", "none")),
-            )
-        )
-
-        # 4. agenda_done
-        done_set = set(p.get("agenda_done") or [])
-        for a in agenda:
-            if agenda_status[a["id"]] == "done" or not a.get("done_when"):
-                continue
-            qa_pairs.append(
-                (
-                    f"done_{a['id']}",
-                    "agenda_done",
-                    {
-                        "type": "noul",
-                        "instructions": (
-                            f"Agenda item {a['id']} ({a['topic']}) is done when: "
-                            f"{a['done_when']}. Does passage [{alias}] meet that?"
-                        ),
-                    },
-                    "true" if a["id"] in done_set else "false",
-                )
-            )
-
-        # 5. decision, action, wrap_up
-        qa_pairs.append(
-            (
-                "decision",
-                "decision",
-                {"type": "noul", "instructions": f"Does passage [{alias}] state a decision the meeting takes?"},
-                "true" if p.get("decision") else "false",
-            )
-        )
-        qa_pairs.append(
-            (
-                "action",
-                "action",
-                {"type": "noul", "instructions": f"In passage [{alias}], does someone take on a task to do after the meeting?"},
-                "true" if p.get("action") else "false",
-            )
-        )
-        qa_pairs.append(
-            (
-                "wrap_up",
-                "wrap_up",
-                {"type": "noul", "instructions": f"In passage [{alias}], does someone move to end the meeting?"},
-                "true" if p.get("wrap_up") else "false",
-            )
-        )
-
-        # 6. alerts (both full state and compact 2-preceding-passage window)
-        alerts_arr = p.get("alerts") or [False] * len(rules)
-        compact_state = _build_alert_window_state(history, len(history) - 1, mtype, lang)
-        for r_idx, rule_text in enumerate(rules):
-            want_alert = "true" if (r_idx < len(alerts_arr) and alerts_arr[r_idx]) else "false"
-            q_alert = {
-                "type": "noul",
-                "instructions": f"Does passage [{alias}] meet this condition: {rule_text}?",
-            }
-            qa_pairs.append((f"alert_{r_idx}", "alert", q_alert, want_alert))
-            p_win, keys_win, labels_win, qt_win = render_systemone_prompt(compact_state, q_alert)
-            records.append(
-                {
-                    "meeting_id": meeting_id,
-                    "language": lang,
-                    "meeting_type": mtype,
-                    "passage": alias,
-                    "question_key": f"alert_{r_idx}",
-                    "question_kind": "alert_window",
-                    "qtype": qt_win,
-                    "state": compact_state,
-                    "question": q_alert,
-                    "option_keys": keys_win,
-                    "label_texts": labels_win,
-                    "prompt": p_win,
-                    "target_key": want_alert,
-                    "target_index": keys_win.index(want_alert),
-                    "source": "synthetic",
-                }
-            )
-
-        # 7. 7-way participant stance (matching crates/attune-agents/src/sentiment.rs)
-        stance_val = str(p.get("stance") or "neutral").strip().lower()
-        if words_n >= 4 and stance_val in STANCE_CRITERIA:
-            q_stance = {
-                "type": "choice",
-                "instructions": (
-                    f"In the conversation above, what is {speaker}'s stance in their latest turn "
-                    f"(\"{_excerpt(text, 120)}\") considering the preceding turns?"
-                ),
-                "criteria": STANCE_CRITERIA,
-            }
-            # Full LiveMap state (matching LiveBatcher shared prefill)
-            qa_pairs.append(("stance", "stance", q_stance, stance_val))
-            # Append-only fallback CONVERSATION state (matching sentiment.rs fallback_state)
-            conv_lines = [f"{h['speaker']}: {h['text']}" for h in history]
-            conv_state = "CONVERSATION:\n" + "\n".join(conv_lines)
-            p_st, keys_st, labels_st, qt_st = render_systemone_prompt(conv_state, q_stance)
-            if stance_val in keys_st:
-                records.append(
-                    {
-                        "meeting_id": meeting_id,
-                        "language": lang,
-                        "meeting_type": mtype,
-                        "passage": alias,
-                        "question_key": "stance",
-                        "question_kind": "stance_window",
-                        "qtype": qt_st,
-                        "state": conv_state,
-                        "question": q_stance,
-                        "option_keys": keys_st,
-                        "label_texts": labels_st,
-                        "prompt": p_st,
-                        "target_key": stance_val,
-                        "target_index": keys_st.index(stance_val),
-                        "source": "synthetic",
-                    }
-                )
-
-        for qkey, qkind, question, want in qa_pairs:
+        for qkey, question in exp_rec["questions"].items():
             prompt, option_keys, label_texts, qtype = render_systemone_prompt(state, question)
-            if want not in option_keys:
+            want: str | None = None
+            qkind = task
+
+            if task == "live_map_topic" and p_ann is not None:
+                act = str(p_ann.get("topic_action") or "none")
+                if act in option_keys:
+                    want = act
+                elif act == "continue":
+                    t_opts = [k for k in option_keys if k not in ("new", "none")]
+                    want = t_opts[0] if t_opts else None
+            elif task == "live_map_loop" and qkey == "loop" and p_ann is not None:
+                want = str(p_ann.get("loop", "none"))
+            elif task == "live_map_agenda" and p_ann is not None:
+                if qkey == "agenda":
+                    want = str(p_ann.get("agenda", "none"))
+                elif qkey.startswith("done_"):
+                    aid = qkey.removeprefix("done_")
+                    want = "true" if aid in set(p_ann.get("agenda_done") or []) else "false"
+            elif task == "live_map_outcomes" and p_ann is not None:
+                if qkey == "decision":
+                    want = "true" if p_ann.get("decision") else "false"
+                elif qkey == "action":
+                    want = "true" if p_ann.get("action") else "false"
+                elif qkey == "wrap_up":
+                    want = "true" if p_ann.get("wrap_up") else "false"
+                elif qkey == "owner":
+                    want = str(p_ann.get("owner") or "nobody")
+            elif task == "live_alerts" and p_ann is not None and qkey.startswith("q"):
+                r_idx = int(qkey[1:]) - 1
+                alerts_arr = p_ann.get("alerts") or []
+                want = "true" if (0 <= r_idx < len(alerts_arr) and alerts_arr[r_idx]) else "false"
+                qkind = "alert_window"
+            elif task == "live_sentiment_stance" and p_ann is not None:
+                want = str(p_ann.get("stance") or "neutral").strip().lower()
+            elif task == "live_speaker_names":
+                cands = meta.get("candidates") or []
+                m = re.match(r"^n(\d+)_(s\d+)$", qkey)
+                if m:
+                    ci, skey = int(m.group(1)), m.group(2)
+                    if 0 <= ci < len(cands):
+                        want = "true" if speaker_id_to_name.get(skey) == cands[ci].lower() else "false"
+            elif task == "live_recall" and qkey.startswith("c"):
+                rels = alias_to_recall.get(p_alias) or []
+                ci = int(qkey[1:])
+                if 0 <= ci < len(rels):
+                    want = "true" if rels[ci] else "false"
+
+            if want is None or want not in option_keys:
                 continue
             records.append(
                 {
                     "meeting_id": meeting_id,
                     "language": lang,
                     "meeting_type": mtype,
-                    "passage": alias,
+                    "passage": p_alias,
                     "question_key": qkey,
                     "question_kind": qkind,
                     "qtype": qtype,
@@ -713,118 +588,7 @@ Return a single JSON object with this exact schema:
                     "prompt": prompt,
                     "target_key": want,
                     "target_index": option_keys.index(want),
-                    "source": "synthetic",
-                }
-            )
-
-        # Advance meeting state after this passage.
-        ag_discussed = str(p.get("agenda", "none"))
-        if ag_discussed in agenda_status and agenda_status[ag_discussed] == "not taken up yet":
-            agenda_status[ag_discussed] = "discussed"
-        for a_done in done_set:
-            if a_done in agenda_status:
-                agenda_status[a_done] = "done"
-        if p.get("closes_alias"):
-            open_loops = [lp for lp in open_loops if lp["alias"] != p["closes_alias"]]
-        if p.get("loop") in ("question", "disagreement", "parked") and p.get("loop_label"):
-            open_loops.append(
-                {
-                    "id": f"L{len(open_loops) + 1}",
-                    "alias": alias,
-                    "label": str(p["loop_label"]),
-                }
-            )
-
-    # 8. Speaker name attribution (matching crates/attune-agents/src/speaker_names.rs)
-    # Emitted after all passages are known so index+1 (next speaker's reply) is in the window.
-    valid_speakers = [
-        (sp, str(nm).strip())
-        for sp, nm in speaker_names.items()
-        if str(nm).strip() and len(str(nm).strip()) >= 2
-    ]
-    if valid_speakers and len(history) >= 2:
-        for idx, h in enumerate(history):
-            if idx + 1 >= len(history):
-                continue
-            text_lower = h["text"].lower()
-            mentioned = [
-                (sp, nm)
-                for sp, nm in valid_speakers
-                if re.search(rf"\b{re.escape(nm.lower())}\b", text_lower)
-            ]
-            if not mentioned:
-                continue
-            win_lo = max(0, idx - 3)
-            win_hi = min(len(history), idx + 2)
-            conv_state = "CONVERSATION:\n" + "\n".join(
-                f"{item['speaker']}: {item['text']}" for item in history[win_lo:win_hi]
-            )
-            for true_speaker, cand_name in mentioned:
-                for sp_idx, (sp_label, _) in enumerate(valid_speakers):
-                    q_name = {
-                        "type": "noul",
-                        "instructions": f"Based on this conversation, is {sp_label} named {cand_name}?",
-                    }
-                    want_name = "true" if sp_label == true_speaker else "false"
-                    p_nm, keys_nm, labels_nm, qt_nm = render_systemone_prompt(conv_state, q_name)
-                    records.append(
-                        {
-                            "meeting_id": meeting_id,
-                            "language": lang,
-                            "meeting_type": mtype,
-                            "passage": h["alias"],
-                            "question_key": f"name_{sp_idx}_{cand_name.lower()}",
-                            "question_kind": "speaker_name",
-                            "qtype": qt_nm,
-                            "state": conv_state,
-                            "question": q_name,
-                            "option_keys": keys_nm,
-                            "label_texts": labels_nm,
-                            "prompt": p_nm,
-                            "target_key": want_name,
-                            "target_index": keys_nm.index(want_name),
-                            "source": "synthetic",
-                        }
-                    )
-
-    # 9. Recall verification (matching crates/attune-agents/src/recall.rs)
-    alias_to_text = {h["alias"]: h["text"] for h in history}
-    for rp in recall_pairs:
-        rp_alias = str(rp.get("alias") or "")
-        p_text = alias_to_text.get(rp_alias)
-        if not p_text:
-            continue
-        recall_state = f"LIVE PASSAGE:\n{p_text}"
-        for c_idx, cand in enumerate(rp.get("candidates") or []):
-            title = str(cand.get("source_title") or "").strip()
-            exc = str(cand.get("excerpt") or "").strip()
-            if not title or not exc:
-                continue
-            q_rec = {
-                "type": "noul",
-                "instructions": (
-                    f'Does this excerpt from "{title}" — "{exc}" — directly answer a question '
-                    "or provide relevant procedure or decision context for the live passage?"
-                ),
-            }
-            want_rec = "true" if cand.get("relevant") else "false"
-            p_rc, keys_rc, labels_rc, qt_rc = render_systemone_prompt(recall_state, q_rec)
-            records.append(
-                {
-                    "meeting_id": meeting_id,
-                    "language": lang,
-                    "meeting_type": mtype,
-                    "passage": rp_alias,
-                    "question_key": f"recall_c{c_idx}",
-                    "question_kind": "recall",
-                    "qtype": qt_rc,
-                    "state": recall_state,
-                    "question": q_rec,
-                    "option_keys": keys_rc,
-                    "label_texts": labels_rc,
-                    "prompt": p_rc,
-                    "target_key": want_rec,
-                    "target_index": keys_rc.index(want_rec),
+                    "prompt_sha256": sha,
                     "source": "synthetic",
                 }
             )
