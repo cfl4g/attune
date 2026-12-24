@@ -39,6 +39,8 @@ confidence-threshold = 0.9
 # permissive licence for data; allowed for this one crate only.
 exceptions = [
   { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+  # Rune's embedded fallback fonts (SIL Open Font License 1.1, OSI-approved).
+  { crate = "rune-text-fonts", allow = ["OFL-1.1"] },
 ]
 
 [licenses.private]
