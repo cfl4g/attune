@@ -140,12 +140,12 @@ option(TRANSCRIBE_LTO            "Enable LTO in Release"    OFF)
 # everywhere (see the OpenMP CENTRAL POLICY below — OpenMP's process-global pool
 # is a teardown/coexistence liability for an embeddable library, and the native
 # pool is now correct on MSVC and under oversubscription). Opt in with
-# -DTRANSCRIBE_USE_OPENMP=ON. TRANSCRIBE_USE_SYSTEM_BLAS stays ON for the
-# Accelerate/system-BLAS host decoder; official provider wheels pass it OFF so no
-# OpenBLAS/MKL runtime is vendored where it can collide with PyTorch/NumPy.
+# -DTRANSCRIBE_USE_OPENMP=ON. TRANSCRIBE_USE_SYSTEM_BLAS defaults OFF (Apple
+# always uses Accelerate): no significant speedup measured on Linux x86_64
+# (2026-11-25), so it is not worth the runtime dependency.
 option(TRANSCRIBE_BUILD_SHARED    "Build libtranscribe + ggml as shared libraries"  OFF)
 option(TRANSCRIBE_USE_OPENMP      "Use OpenMP for ggml's CPU threadpool"             OFF)
-option(TRANSCRIBE_USE_SYSTEM_BLAS "Link non-Apple system BLAS for the host decoder"  ON)
+option(TRANSCRIBE_USE_SYSTEM_BLAS "Link non-Apple system BLAS for the host decoder"  OFF)
 
 # Dynamic ggml backends: each backend (CPU, Vulkan, CUDA, ...) becomes a
 # separate loadable module living NEXT TO libtranscribe instead of being
@@ -155,6 +155,8 @@ option(TRANSCRIBE_USE_SYSTEM_BLAS "Link non-Apple system BLAS for the host decod
 # Vulkan loader/driver. The host loads the module directory once via
 # transcribe_init_backends(). Requires TRANSCRIBE_BUILD_SHARED=ON.
 option(TRANSCRIBE_GGML_BACKEND_DL "Build ggml backends as loadable modules" OFF)
+option(TRANSCRIBE_CPU_DISPATCH
+    "Build portable desktop CPU modules (x86-64-v3/AVX-VNNI or armv8-a/DOTPROD+FP16, no i8mm)" OFF)
 
 # Conservative x86 floor: default GGML_NATIVE plus EVERY x86 SIMD tier to
 # OFF so the one binary runs on baseline x86-64 without SIGILL. This is the
@@ -448,6 +450,7 @@ if(WIN32)
 endif()
 
 # ggml's CMake declares its own warning flags; let it.
+include(cmake/transcribe-cpu-dispatch.cmake)
 add_subdirectory(ggml)
 
 # -----------------------------------------------------------------------------

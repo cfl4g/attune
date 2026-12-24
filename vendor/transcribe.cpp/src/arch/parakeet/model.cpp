@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <ios>
@@ -93,6 +94,12 @@ ParakeetSession::~ParakeetSession() {
 void ParakeetSession::on_scratch_released() noexcept {
     encoder_out = nullptr;
     stream_graph.reset();
+    buf_graph.reset();
+    clear_buf_host_caches();
+    pos_buf_len        = -1;
+    pos_buf_d_model    = -1;
+    pos_buf_zero_index = -1;
+    std::vector<float>{}.swap(pos_buf);
 }
 
 ParakeetModel::~ParakeetModel() {
@@ -198,6 +205,44 @@ int32_t forced_prefix_token(const ParakeetModel * pm, const char * language_hint
     return -1;
 }
 
+// The language hints a prompt-conditioned variant accepts beyond its
+// advertised caps.languages: every prompt-dictionary key that selects the
+// same prompt slot as an advertised language ("en-US" and "English" for
+// "en") plus the dictionary's auto slot ("auto", the same slot a null
+// hint selects). Keys on other slots stay rejected even though NeMo would
+// take them: the checkpoint inherits the dictionary of a wider-coverage
+// sibling, and slots outside the advertised set may be untrained (on
+// nemotron-labs-unified-asr-0.6b "es-ES" is slot 2, an untrained column,
+// while "es" is the trained slot 3).
+std::vector<std::string> prompt_language_aliases(const ParakeetHParams & hp, const transcribe_capabilities & caps) {
+    std::vector<std::string> aliases;
+    if (!hp.has_prompt) {
+        return aliases;
+    }
+    std::set<int32_t>     slots;
+    std::set<std::string> advertised;
+    for (int i = 0; i < caps.n_languages && caps.languages != nullptr; ++i) {
+        if (caps.languages[i] == nullptr) {
+            continue;
+        }
+        advertised.insert(caps.languages[i]);
+        const int32_t pid = resolve_prompt_id(hp, caps.languages[i]);
+        if (pid >= 0) {
+            slots.insert(pid);
+        }
+    }
+    if (hp.prompt_auto_id >= 0) {
+        slots.insert(hp.prompt_auto_id);
+    }
+    for (size_t i = 0; i < hp.prompt_dictionary_locales.size(); ++i) {
+        const std::string & key = hp.prompt_dictionary_locales[i];
+        if (slots.count(hp.prompt_dictionary_indices[i]) != 0 && advertised.count(key) == 0) {
+            aliases.push_back(key);
+        }
+    }
+    return aliases;
+}
+
 // Fill a [num_prompts, T_enc, 1, n_batch] buffer with a one-hot at
 // column prompt_id of each utterance, replicated across T_enc (one id
 // per utterance in prompt_ids). Host-side replication keeps the in-graph
@@ -224,6 +269,66 @@ bool fill_prompt_one_hot(std::vector<float> &         out,
     }
     return true;
 }
+
+}  // namespace
+
+// Offline full-attention limit for chunked_limited_with_rc (unified) GGUFs
+// (kOfflineFullAttentionMaxSeconds, weights.h). Offline, NeMo runs these
+// checkpoints with full attention: work and memory grow with T^2, so long
+// audio runs the Regular-local [256, 256] window (kLongformAttContext,
+// NeMo's rel_pos_local_attn) instead. Up to the limit the encoder runs full
+// attention and matches NeMo's offline output on every standard eval set
+// (LibriSpeech and FLEURS clips are <= 35 s); above it the window keeps
+// memory and time linear in length, and NeMo's [256, 256] window is as
+// accurate on long audio (nemotron-labs-unified: TED-LIUM 3.46% vs 3.50%
+// full, Earnings-22 16.19% vs 17.53%). Measured encoder time, M4 Max, Q8_0,
+// Metal / CPU, full attention vs window:
+//    2 min  0.45 / 4.5 s   vs  0.39 / 2.6 s   (compute buffer 0.5 GB both)
+//    5 min  1.9  / 17 s    vs  1.0  / 6.7 s   (1.3 GB both)
+//   10 min  6.6  / 50 s    vs  2.0  / 14 s    (2.6 GB both)
+//   20 min  27   / 233 s   vs  4.0  / 30 s    (7.8 GB vs 5.1 GB)
+// Flash attention keeps C++ memory near-linear either way, so the limit is
+// set by time: 2 min keeps exact NeMo parity for dictation-length input at
+// under 2x the windowed CPU cost.
+double parse_full_attention_max_seconds(const char * value) {
+    if (value == nullptr || value[0] == '\0') {
+        return kOfflineFullAttentionMaxSeconds;
+    }
+    char *       end = nullptr;
+    const double s   = std::strtod(value, &end);
+    if (end != value && *end == '\0' && std::isfinite(s) && s >= 0.0) {
+        return s;
+    }
+    log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
+            "parakeet: ignoring TRANSCRIBE_PARAKEET_FULL_ATTENTION_MAX_S=\"%s\" (want seconds >= 0); using %.0f s",
+            value, kOfflineFullAttentionMaxSeconds);
+    return kOfflineFullAttentionMaxSeconds;
+}
+
+double offline_full_attention_max_seconds() {
+    return parse_full_attention_max_seconds(transcribe::env::str("TRANSCRIBE_PARAKEET_FULL_ATTENTION_MAX_S"));
+}
+
+bool offline_runs_windowed(const ParakeetModel * pm, int64_t n_samples, double max_seconds) {
+    if (!pm->hparams_longform.has_value()) {
+        return false;
+    }
+    // Up to kLongformAttContext encoder frames the [256, 256] band covers
+    // every (q, k) pair and the encoder builds the full-attention graph
+    // anyway, so a limit below that span (the override at 0) leaves those
+    // clips on the model's own hparams and in the batched path.
+    const double samples_per_frame =
+        static_cast<double>(pm->hparams.enc_subsampling_factor) * static_cast<double>(pm->hparams.fe_hop_length);
+    const double band_samples  = static_cast<double>(kLongformAttContext) * samples_per_frame;
+    const double limit_samples = max_seconds * static_cast<double>(pm->hparams.fe_sample_rate);
+    return static_cast<double>(n_samples) > std::max(limit_samples, band_samples);
+}
+
+const ParakeetHParams & offline_hparams(const ParakeetModel * pm, int64_t n_samples, double max_seconds) {
+    return offline_runs_windowed(pm, n_samples, max_seconds) ? *pm->hparams_longform : pm->hparams;
+}
+
+namespace {
 
 // Fuse inference-time BatchNorm into scale + bias tensors:
 //   BN eval: y = (x - mean) / sqrt(var + eps) * weight + bias
@@ -390,6 +495,80 @@ transcribe_status init_streaming_caches(ParakeetSession * pc, ParakeetModel * pm
     return TRANSCRIBE_OK;
 }
 
+// Populate pc->pos_buf with the NeMo RelPositionalEncoding table of shape
+// [d_model, pos_len] where row i holds sin/cos at position (zero_index - i).
+// Cached on (pos_len, d_model, zero_index) so steady-state streaming chunks
+// (and same-length repeat runs) skip ~195k scalar sin/cos calls; bit-identical
+// to fresh computation.
+void ensure_pos_emb_buf(ParakeetSession * pc, int pos_len, int d_model, int zero_index) {
+    const size_t total = static_cast<size_t>(pos_len) * static_cast<size_t>(d_model);
+    if (pc->pos_buf_len == pos_len && pc->pos_buf_d_model == d_model && pc->pos_buf_zero_index == zero_index &&
+        pc->pos_buf.size() == total) {
+        return;
+    }
+    const int half = d_model / 2;
+    if (pc->pos_div_d_model != d_model || static_cast<int>(pc->pos_div_term.size()) != half) {
+        pc->pos_div_term.resize(static_cast<size_t>(half));
+        const float ln_10000 = std::log(10000.0f);
+        for (int k = 0; k < half; ++k) {
+            pc->pos_div_term[static_cast<size_t>(k)] =
+                std::exp(static_cast<float>(2 * k) * (-ln_10000 / static_cast<float>(d_model)));
+        }
+        pc->pos_div_d_model = d_model;
+    }
+    pc->pos_buf.assign(total, 0.0f);
+    for (int i = 0; i < pos_len; ++i) {
+        const float pos = static_cast<float>(zero_index - i);
+        float *     row = pc->pos_buf.data() + static_cast<size_t>(i) * static_cast<size_t>(d_model);
+        for (int k = 0; k < half; ++k) {
+            const float div = pc->pos_div_term[static_cast<size_t>(k)];
+            row[2 * k]      = std::sin(pos * div);
+            row[2 * k + 1]  = std::cos(pos * div);
+        }
+    }
+    pc->pos_buf_len        = pos_len;
+    pc->pos_buf_d_model    = d_model;
+    pc->pos_buf_zero_index = zero_index;
+}
+
+// True iff `input` stays intact across repeated computes of `graph` on `sched`.
+// ggml_gallocr frees GGML_TENSOR_FLAG_INPUT tensors once their last consumer
+// finishes, so any single-split graph where no writer node overlaps `input`'s
+// allocated byte range can safely skip re-uploading a constant input tensor.
+bool input_survives_graph(ggml_backend_sched_t sched, ggml_cgraph * graph, const ggml_tensor * input) {
+    if (sched == nullptr || graph == nullptr || input == nullptr || input->buffer == nullptr ||
+        input->data == nullptr) {
+        return false;
+    }
+    if (ggml_backend_sched_get_n_splits(sched) != 1) {
+        return false;
+    }
+    const auto   in_beg  = reinterpret_cast<uintptr_t>(input->data);
+    const size_t in_sz   = ggml_nbytes(input);
+    const auto   in_end  = in_beg + in_sz;
+    const int    n_nodes = ggml_graph_n_nodes(graph);
+    for (int i = 0; i < n_nodes; ++i) {
+        const ggml_tensor * node = ggml_graph_node(graph, i);
+        if (node == nullptr || node == input) {
+            continue;
+        }
+        if (node->op == GGML_OP_NONE || node->op == GGML_OP_VIEW || node->op == GGML_OP_RESHAPE ||
+            node->op == GGML_OP_PERMUTE || node->op == GGML_OP_TRANSPOSE) {
+            continue;
+        }
+        const ggml_tensor * target = node->view_src != nullptr ? node->view_src : node;
+        if (target->buffer != input->buffer || target->data == nullptr) {
+            continue;
+        }
+        const auto n_beg = reinterpret_cast<uintptr_t>(target->data);
+        const auto n_end = n_beg + ggml_nbytes(target);
+        if (in_beg < n_end && n_beg < in_end) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Zero the streaming caches and reset cursors at each stream_begin
 // (NeMo's get_initial_cache_state returns zeros every time). The backend
 // buffer survives; only the contents are cleared.
@@ -463,9 +642,12 @@ static DecodeCapture * stream_capture_sink(ParakeetSession * pc, const ParakeetM
 // whether the tokens changed.
 static transcribe_status finish_stream_vocabulary(ParakeetSession * pc, const ParakeetModel * pm, bool * changed) {
     *changed = false;
-    if (!pc->stream_vocabulary.active() || pc->stream_capture.enc_proj.empty()) {
+    if (!pc->stream_vocabulary.active()) {
         return TRANSCRIBE_OK;
     }
+    // rescore_vocabulary still applies exact spelling replacements when the
+    // capture is empty (a stream that retained no frames, or a decoded span
+    // before the first checkpoint), so it always runs for an active bias.
     const auto           before = pc->raw_tokens.size();
     std::vector<int32_t> ids_before;
     for (const auto & t : pc->raw_tokens) {
@@ -493,15 +675,16 @@ static transcribe_status finish_stream_vocabulary(ParakeetSession * pc, const Pa
 namespace {
 
 // Forward declarations for the Arch trait below.
-extern transcribe_status load(Loader &, const transcribe_model_load_params *, transcribe_model **);
+extern transcribe_status load_header(Loader &, const transcribe_model_load_params *, transcribe_model **);
+extern transcribe_status load_weights(Loader &, const transcribe_model_load_params *, transcribe_model *);
 extern transcribe_status init_context(transcribe_model *, const transcribe_session_params *, transcribe_session **);
 extern transcribe_status run(transcribe_session *, const float *, int, const transcribe_run_params *);
 
-transcribe_status load(Loader & loader, const transcribe_model_load_params * params, transcribe_model ** out_model) {
+transcribe_status load_header(Loader &                             loader,
+                              const transcribe_model_load_params * params,
+                              transcribe_model **                  out_model) {
     // The dispatcher has verified out_model is non-null and cleared it,
     // and the loader has a valid gguf_context.
-
-    const int64_t t_load_start = ggml_time_us();
 
     auto m       = std::make_unique<ParakeetModel>();
     m->arch      = &arch;
@@ -555,6 +738,9 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
         return st;
     }
 
+    // Prompt-conditioned variants take more spellings than they advertise.
+    m->set_language_aliases(prompt_language_aliases(m->hparams, m->caps));
+
     // A VAD head means transcribe_run segments long audio
     // itself (run_longform): advertise the long-form chunker.
     if (m->hparams.has_vad_head) {
@@ -579,6 +765,38 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
     if (buffered_streaming || cache_aware_streaming) {
         m->caps.supports_streaming = true;
     }
+
+    // Unified (chunked_limited_with_rc) GGUFs: the offline long-audio
+    // encoder config (see offline_hparams). Same weights; only the offline
+    // attention style and window change.
+    if (m->hparams.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimitedWithRc &&
+        !m->hparams.kestrel_length_masking) {
+        ParakeetHParams lf       = m->hparams;
+        lf.enc_att_context_style = ParakeetHParams::AttContextStyle::Regular;
+        lf.enc_att_context_left  = kLongformAttContext;
+        lf.enc_att_context_right = kLongformAttContext;
+        lf.enc_att_context_size_choices.assign(1, std::make_pair(kLongformAttContext, kLongformAttContext));
+        m->hparams_longform = std::move(lf);
+    }
+
+    // Transducer heads bias against transcribe_run_params::vocabulary
+    // (vocabulary.h); CTC has no predictor to score a term with.
+    transcribe::set_feature(m.get(), TRANSCRIBE_FEATURE_VOCABULARY, m->hparams.head_kind != HeadKind::CTC);
+
+    // A multitalker bundle embeds a diarizer: DIARIZATION comes from the file.
+    {
+        const int64_t k_embedded = gguf_find_key(loader.gguf(), "stt.parakeet.diarizer.embedded");
+        if (k_embedded >= 0 && gguf_get_val_bool(loader.gguf(), k_embedded)) {
+            transcribe::set_feature(m.get(), TRANSCRIBE_FEATURE_DIARIZATION, true);
+        }
+    }
+
+    *out_model = m.release();
+    return TRANSCRIBE_OK;
+}
+
+transcribe_status load_weights(Loader & loader, const transcribe_model_load_params * params, transcribe_model * model) {
+    auto * m = static_cast<ParakeetModel *>(model);
 
     // Construct the mel front-end (precomputes Hann window + Slaney mel
     // filterbank); amortized across every run on every context.
@@ -687,14 +905,9 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
     if (const transcribe_status st = build_host_decoder_weights(*m, m->host_decoder); st != TRANSCRIBE_OK) {
         return st;
     }
-    // Transducer heads rescore against transcribe_run_params::vocabulary
-    // after the greedy decode (vocabulary.h); CTC has no predictor to
-    // score a term with.
-    transcribe::set_feature(m.get(), TRANSCRIBE_FEATURE_VOCABULARY, m->host_decoder.head_kind != HostHeadKind::CTC);
 
     // Multitalker bundle post-load: fuse the diarizer conformer's BN (needs
-    // uploaded data), build its ceil-framed mel frontend, and publish the
-    // DIARIZATION capability — for a bundle it is a property of the file.
+    // uploaded data) and build its ceil-framed mel frontend.
     if (m->diar != nullptr) {
         if (const transcribe_status st = transcribe::sortformer::fuse_embedded_diar_bn(
                 *m->diar, m->plan.scheduler_list.back(), &m->diar_bn_ctx, &m->diar_bn_buffer);
@@ -714,13 +927,8 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
             cfg.nemo_seq_len_ceil = true;  // sortformer port framing
             m->diar_mel.emplace(cfg);
         }
-        transcribe::set_feature(m.get(), TRANSCRIBE_FEATURE_DIARIZATION, true);
     }
 
-    m->t_load_us = ggml_time_us() - t_load_start;
-
-    // The caller now owns the model and must call transcribe_model_free.
-    *out_model = m.release();
     return TRANSCRIBE_OK;
 }
 
@@ -899,6 +1107,26 @@ static double parakeet_ms_per_enc_frame(const ParakeetHParams & hp) {
 // activation for ONE utterance; utt_index >= 0 tags the per-utterance
 // dump (-1 for single-shot). Writes the session result slot (tokens /
 // words / segments / full_text / result_kind / has_result).
+// The run's script mask (allowed_languages), or null when nothing is masked.
+static const transcribe::allowed::ScriptMask * script_mask_for(ParakeetSession *             pc,
+                                                               const ParakeetModel *         pm,
+                                                               const transcribe_run_params * params) {
+    const uint32_t scripts = transcribe::allowed::allowed_scripts(params);
+    if (scripts == 0) {
+        if (transcribe::allowed::requested(params)) {
+            log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
+                    "parakeet: allowed_languages has a code with no known writing system; not masking");
+        }
+        return nullptr;
+    }
+    if (scripts != pc->script_mask_scripts) {
+        const int n = std::min(pm->host_decoder.n_vocab, pm->tok.n_tokens());
+        pc->script_mask.build(scripts, n, [&](int i) { return std::string_view(pm->tok.token(i)); });
+        pc->script_mask_scripts = scripts;
+    }
+    return pc->script_mask.active() ? &pc->script_mask : nullptr;
+}
+
 static transcribe_status decode_and_populate(ParakeetSession *             pc,
                                              ParakeetModel *               pm,
                                              const transcribe_run_params * params,
@@ -934,7 +1162,7 @@ static transcribe_status decode_and_populate(ParakeetSession *             pc,
     }
     // RNN-T models bias inside the decoder (decode_rnnt_tree); TDT models
     // rescore the greedy transcript afterwards.
-    const bool tree_mode = vocabulary.active() && pm->host_decoder.head_kind == HostHeadKind::RNNT;
+    const bool  tree_mode = vocabulary.active() && pm->host_decoder.head_kind == HostHeadKind::RNNT;
     TreeOptions tree_options;
     tree_options.skeleton_boost = vocabulary.boost;
     tree_options.boost          = vocabulary.boost * k_tree_boost_ratio;
@@ -942,25 +1170,33 @@ static transcribe_status decode_and_populate(ParakeetSession *             pc,
     DecodeCapture   capture;
     DecodeCapture * capture_out = vocabulary.active() && !tree_mode ? &capture : nullptr;
 
+    const transcribe::allowed::ScriptMask * mask = script_mask_for(pc, pm, params);
+
     pc->raw_tokens.clear();
     const int64_t t_dec_start = ggml_time_us();
     {
         transcribe_status st = TRANSCRIBE_OK;
         switch (pm->host_decoder.head_kind) {
             case HostHeadKind::TDT:
-                st = decode_tdt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens, capture_out);
+                st = decode_tdt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens, capture_out,
+                                       mask);
                 break;
             case HostHeadKind::RNNT:
                 if (tree_mode) {
                     st = decode_rnnt_tree(pm->host_decoder, pm->tok, enc, T_enc, d_enc, pc->n_threads, tree_options,
-                                          vocabulary, pc->raw_tokens);
+                                          vocabulary, pc->raw_tokens, nullptr, mask);
+                    if (st == TRANSCRIBE_OK) {
+                        // Exact spellings need no acoustic score, so they
+                        // apply even when the tree pruned the term's shadow.
+                        force_vocabulary_spellings(pm->tok, vocabulary, pc->raw_tokens);
+                    }
                 } else {
                     st = decode_rnnt_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens,
-                                            capture_out);
+                                            capture_out, mask);
                 }
                 break;
             case HostHeadKind::CTC:
-                st = decode_ctc_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens);
+                st = decode_ctc_greedy(pm->host_decoder, enc, T_enc, d_enc, pc->n_threads, pc->raw_tokens, mask);
                 break;
         }
         if (st != TRANSCRIBE_OK) {
@@ -1171,6 +1407,19 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
                                      int                           n_samples,
                                      const transcribe_run_params * params,
                                      const MultitalkerPass *       mt) {
+    // Unified GGUFs run long offline clips windowed (offline_hparams). The
+    // override is read once per run.
+    const double full_attention_max_s =
+        pm->hparams_longform.has_value() ? offline_full_attention_max_seconds() : kOfflineFullAttentionMaxSeconds;
+    const ParakeetHParams & hp_run = offline_hparams(pm, n_samples, full_attention_max_s);
+    if (&hp_run != &pm->hparams) {
+        log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
+                "parakeet: %.1f s is past the %.0f s full-attention limit; offline encoder uses local attention "
+                "[%d, %d]",
+                static_cast<double>(n_samples) / static_cast<double>(pm->hparams.fe_sample_rate), full_attention_max_s,
+                kLongformAttContext, kLongformAttContext);
+    }
+
     // Pre-run abort check (the single observation point on this path).
     if (pc->poll_abort()) {
         return TRANSCRIBE_ERR_ABORTED;
@@ -1187,13 +1436,24 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     int           mel_n_mels   = 0;
     int           mel_n_frames = 0;
     if (const transcribe_status mst =
-            pm->mel->compute(pcm, static_cast<size_t>(n_samples), pc->mel_buf, mel_n_mels, mel_n_frames);
+            pm->mel->compute(pcm, static_cast<size_t>(n_samples), pc->mel_buf, mel_n_mels, mel_n_frames, pc->n_threads);
         mst != TRANSCRIBE_OK) {
         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet run: MelFrontend::compute failed (%s)",
                 transcribe_status_string(mst));
         return mst;
     }
     pc->t_mel_us = ggml_time_us() - t_mel_start;
+    // Dump the full frontend output (what NeMo's preprocessor returns)
+    // before the padding frame is dropped.
+    if (transcribe::debug::enabled()) {
+        const long long shape[2] = { mel_n_mels, mel_n_frames };
+        transcribe::debug::dump_host_f32("enc.mel.in", pc->mel_buf.data(), static_cast<long long>(pc->mel_buf.size()),
+                                         shape, 2, "encoder.mel");
+    }
+    // Kestrel-masked checkpoints mask the padding frame in-graph instead.
+    if (!hp_run.kestrel_length_masking) {
+        mel_n_frames = pm->mel->drop_nemo_padding_frame(pc->mel_buf, mel_n_frames, static_cast<size_t>(n_samples));
+    }
 
     // Multitalker masked mode (NeMo mask_features): binarize the target
     // speaker's per-diar-frame activity, expand 8x to feature frames from
@@ -1201,7 +1461,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     // an inactive target) zero out, and original exact-zero features take
     // the log-floor mask_value. Mirrors the reference quirk exactly.
     if (mt != nullptr && !mt->use_kernel) {
-        const int    sub    = pm->hparams.enc_subsampling_factor > 0 ? pm->hparams.enc_subsampling_factor : 8;
+        const int    sub    = hp_run.enc_subsampling_factor > 0 ? hp_run.enc_subsampling_factor : 8;
         const size_t T_diar = mt->spk.size();
         for (int m = 0; m < mel_n_mels; ++m) {
             float * row = pc->mel_buf.data() + static_cast<size_t>(m) * mel_n_frames;
@@ -1222,6 +1482,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     // Free the previous run's compute_ctx; encoder_out is invalidated.
     if (pc->compute_ctx != nullptr) {
         pc->stream_graph.reset();
+        pc->buf_graph.reset();
         ggml_free(pc->compute_ctx);
         pc->compute_ctx = nullptr;
     }
@@ -1260,7 +1521,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     // the encoder length by a frame at the clip tail).
     std::vector<int32_t> mt_keep;
     if (spk_supervision && !mt->keep_enc_frames.empty()) {
-        const bool causal = (pm->hparams.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimited);
+        const bool causal = (hp_run.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimited);
         const int  T_pred =
             pre_encode_time_out(pre_encode_time_out(pre_encode_time_out(mel_n_frames, causal), causal), causal);
         mt_keep.reserve(mt->keep_enc_frames.size());
@@ -1271,10 +1532,10 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
         }
     }
     const int    mt_keep_frames = static_cast<int>(mt_keep.size());
-    const bool   kestrel_masks  = pm->hparams.kestrel_length_masking;
-    EncoderBuild eb = build_encoder_graph(pc->compute_ctx, pm->weights, pm->hparams, mel_n_frames, resolved_kv,
-                                          pm->backend.c_str(), /*buf_mask=*/nullptr, /*n_batch=*/1,
-                                          /*batch_var_len=*/kestrel_masks, spk_supervision, mt_keep_frames);
+    const bool   kestrel_masks  = hp_run.kestrel_length_masking;
+    EncoderBuild eb             = build_encoder_graph(pc->compute_ctx, pm->weights, hp_run, mel_n_frames, resolved_kv,
+                                                      pm->backend.c_str(), /*buf_mask=*/nullptr, /*n_batch=*/1,
+                                                      /*batch_var_len=*/kestrel_masks, spk_supervision, mt_keep_frames);
     if (eb.mel_in == nullptr || eb.out == nullptr || eb.graph == nullptr) {
         return TRANSCRIBE_ERR_GGUF;  // build_encoder_graph logged
     }
@@ -1304,12 +1565,10 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     // byte-identical to the ggml ne=[n_frames, num_mels, 1, 1] input.
     ggml_backend_tensor_set(eb.mel_in, pc->mel_buf.data(), 0, pc->mel_buf.size() * sizeof(float));
 
-    transcribe::debug::dump_tensor("enc.mel.in", eb.mel_in, "encoder.mel");
-
     int T_valid = -1;
     if (kestrel_masks) {
         std::vector<int> real_tenc;
-        fill_length_masks(eb, { pre_encode_stage_lengths(pm->hparams, n_samples, mel_n_frames) }, { mel_n_frames },
+        fill_length_masks(eb, { pre_encode_stage_lengths(hp_run, n_samples, mel_n_frames) }, { mel_n_frames },
                           static_cast<int>(eb.out->ne[1]), real_tenc);
         T_valid = real_tenc[0];
     }
@@ -1362,7 +1621,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
         const int     P         = static_cast<int>(eb.prompt_one_hot_in->ne[0]);
         const int     T_oh      = static_cast<int>(eb.prompt_one_hot_in->ne[1]);
         const char *  lang_hint = (params != nullptr) ? params->language : nullptr;
-        const int32_t pid       = resolve_prompt_id(pm->hparams, lang_hint);
+        const int32_t pid       = resolve_prompt_id(hp_run, lang_hint);
         if (pid < 0) {
             log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
                     "parakeet run: language %s%s%s not in prompt "
@@ -1391,38 +1650,20 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     //   pe[i, 2k]    = sin(positions[i] * div_term[k])
     //   pe[i, 2k+1]  = cos(positions[i] * div_term[k])
     if (eb.pos_emb_in != nullptr) {
-        const int d_model = pm->hparams.enc_d_model;
+        const int d_model = hp_run.enc_d_model;
         const int pos_len = static_cast<int>(eb.pos_emb_in->ne[1]);
 
         // Position of relative offset 0 in the buffer: (pos_len-1)/2 for
         // full/dense ChunkedLimited; W_left for dense Regular local
         // attention; window_left + chunk - 1 for the bounded-window graph.
-        const bool is_chunked = (pm->hparams.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimited);
+        const bool is_chunked  = (hp_run.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimited);
         const bool is_local_pe = !eb.full_attention_shortcut && (!is_chunked) &&
-                                 (pm->hparams.enc_att_context_left >= 0 && pm->hparams.enc_att_context_right >= 0);
+                                 (hp_run.enc_att_context_left >= 0 && hp_run.enc_att_context_right >= 0);
         const int  zero_index  = eb.window_chunk > 0 ? eb.window_left + eb.window_chunk - 1 :
-                                 is_local_pe         ? pm->hparams.enc_att_context_left :
+                                 is_local_pe         ? hp_run.enc_att_context_left :
                                                        (pos_len - 1) / 2;
 
-        pc->pos_buf.assign(static_cast<size_t>(pos_len) * d_model, 0.0f);
-
-        pc->pos_div_term.resize(static_cast<size_t>(d_model / 2));
-        const float ln_10000 = std::log(10000.0f);
-        for (int k = 0; k < d_model / 2; ++k) {
-            pc->pos_div_term[static_cast<size_t>(k)] =
-                std::exp(static_cast<float>(2 * k) * (-ln_10000 / static_cast<float>(d_model)));
-        }
-
-        for (int i = 0; i < pos_len; ++i) {
-            const float pos = static_cast<float>(zero_index - i);
-            float *     row = pc->pos_buf.data() + static_cast<size_t>(i) * d_model;
-            for (int k = 0; k < d_model / 2; ++k) {
-                const float div = pc->pos_div_term[static_cast<size_t>(k)];
-                row[2 * k]      = std::sin(pos * div);
-                row[2 * k + 1]  = std::cos(pos * div);
-            }
-        }
-
+        ensure_pos_emb_buf(pc, pos_len, d_model, zero_index);
         ggml_backend_tensor_set(eb.pos_emb_in, pc->pos_buf.data(), 0, pc->pos_buf.size() * sizeof(float));
 
         transcribe::debug::dump_tensor("enc.pos_emb", eb.pos_emb_in, "encoder.pos_emb");
@@ -1435,8 +1676,8 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     // take the compact [W, C, 1, N] layout for the same chunk band, or the
     // Regular-local |q-k| band.
     if (eb.chunked_mask_in != nullptr) {
-        const int chunk_size  = pm->hparams.enc_att_context_right + 1;
-        const int left_chunks = (chunk_size > 0) ? (pm->hparams.enc_att_context_left / chunk_size) : 0;
+        const int chunk_size  = hp_run.enc_att_context_right + 1;
+        const int left_chunks = (chunk_size > 0) ? (hp_run.enc_att_context_left / chunk_size) : 0;
 
         const int          T_enc    = static_cast<int>(eb.out->ne[1]);
         const int          T_k      = static_cast<int>(eb.chunked_mask_in->ne[0]);
@@ -1444,11 +1685,11 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
         const int          N        = static_cast<int>(eb.chunked_mask_in->ne[3]);
         const bool         windowed = eb.window_chunk > 0;
         std::vector<float> mask_buf(static_cast<size_t>(T_k) * T_q * N, -std::numeric_limits<float>::infinity());
-        if (windowed && pm->hparams.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimited) {
+        if (windowed && hp_run.enc_att_context_style == ParakeetHParams::AttContextStyle::ChunkedLimited) {
             compute_chunked_limited_window_mask(mask_buf.data(), T_enc, T_enc, chunk_size, left_chunks);
         } else if (windowed) {
-            compute_local_window_mask(mask_buf.data(), T_enc, T_enc, eb.window_chunk, pm->hparams.enc_att_context_left,
-                                      pm->hparams.enc_att_context_right);
+            compute_local_window_mask(mask_buf.data(), T_enc, T_enc, eb.window_chunk, hp_run.enc_att_context_left,
+                                      hp_run.enc_att_context_right);
         } else {
             // Dense reference layout [T_k,T_q,1,1].
             for (int q = 0; q < T_enc; ++q) {
@@ -1487,6 +1728,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
         }
     };
     try_dump("enc.pre_encode.out", eb.dumps.pre_encode_out, "encoder.pre_encode");
+    try_dump("enc.pre_block.out", eb.dumps.pre_block_out, "encoder.pre_block");
     try_dump("enc.block.0.ff1", eb.dumps.block0_after_ff1, "encoder.block0.ff1");
     try_dump("enc.block.0.attn", eb.dumps.block0_after_attn, "encoder.block0.attn");
     try_dump("enc.block.0.conv", eb.dumps.block0_after_conv, "encoder.block0.conv");
@@ -1562,7 +1804,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
                                              static_cast<long long>(T_valid) * static_cast<long long>(d_enc), shape, 2,
                                              "encoder.final");
         }
-        const char * enc_dump_name = pm->hparams.has_prompt ? "dec.enc_out_prompted" : nullptr;
+        const char * enc_dump_name = hp_run.has_prompt ? "dec.enc_out_prompted" : nullptr;
         return decode_and_populate(pc, pm, params, pc->enc_host.data(), T_valid, d_enc, /*utt_index=*/-1,
                                    enc_dump_name);
     }
@@ -1570,7 +1812,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
     // Prompt-conditioned models: eb.out is the post-prompt tensor
     // ("dec.enc_out_prompted"); also read back the pre-prompt final_out
     // as "dec.enc_out" so both reference dump names match.
-    if (pm->hparams.has_prompt && eb.dumps.final_out != nullptr && transcribe::debug::enabled()) {
+    if (hp_run.has_prompt && eb.dumps.final_out != nullptr && transcribe::debug::enabled()) {
         std::vector<float> unprompted(pc->enc_host.size());
         ggml_backend_tensor_get(eb.dumps.final_out, unprompted.data(), 0, unprompted.size() * sizeof(float));
         const long long shape[2] = { T_enc, d_enc };
@@ -1579,7 +1821,7 @@ transcribe_status run_one_shot_inner(ParakeetSession *             pc,
                                          "decoder.enc_out");
     }
 
-    const char * enc_dump_name = pm->hparams.has_prompt ? "dec.enc_out_prompted" : nullptr;
+    const char * enc_dump_name = hp_run.has_prompt ? "dec.enc_out_prompted" : nullptr;
     return decode_and_populate(pc, pm, params, pc->enc_host.data(), T_enc, d_enc, /*utt_index=*/-1, enc_dump_name);
 }
 
@@ -1634,7 +1876,8 @@ transcribe_status run_vad_block(ParakeetSession *    pc,
                                 std::vector<float> & probs) {
     std::vector<float> mel;
     int                n_mels = 0, n_frames = 0;
-    if (const transcribe_status st = pm->mel->compute(pcm, static_cast<size_t>(n_samples), mel, n_mels, n_frames);
+    if (const transcribe_status st =
+            pm->mel->compute(pcm, static_cast<size_t>(n_samples), mel, n_mels, n_frames, pc->n_threads);
         st != TRANSCRIBE_OK) {
         return st;
     }
@@ -1962,6 +2205,7 @@ static transcribe_status run_batch_encode(ParakeetSession *                     
 
     if (pc->compute_ctx != nullptr) {
         pc->stream_graph.reset();
+        pc->buf_graph.reset();
         ggml_free(pc->compute_ctx);
         pc->compute_ctx = nullptr;
     }
@@ -2032,22 +2276,7 @@ static transcribe_status run_batch_encode(ParakeetSession *                     
         const int  zero_index  = eb.window_chunk > 0 ? eb.window_left + eb.window_chunk - 1 :
                                  is_local_pe         ? pm->hparams.enc_att_context_left :
                                                        (pos_len - 1) / 2;
-        pc->pos_buf.assign(static_cast<size_t>(pos_len) * d_model, 0.0f);
-        pc->pos_div_term.resize(static_cast<size_t>(d_model / 2));
-        const float ln_10000 = std::log(10000.0f);
-        for (int k = 0; k < d_model / 2; ++k) {
-            pc->pos_div_term[static_cast<size_t>(k)] =
-                std::exp(static_cast<float>(2 * k) * (-ln_10000 / static_cast<float>(d_model)));
-        }
-        for (int i = 0; i < pos_len; ++i) {
-            const float pos = static_cast<float>(zero_index - i);
-            float *     row = pc->pos_buf.data() + static_cast<size_t>(i) * d_model;
-            for (int k = 0; k < d_model / 2; ++k) {
-                const float div = pc->pos_div_term[static_cast<size_t>(k)];
-                row[2 * k]      = std::sin(pos * div);
-                row[2 * k + 1]  = std::cos(pos * div);
-            }
-        }
+        ensure_pos_emb_buf(pc, pos_len, d_model, zero_index);
         ggml_backend_tensor_set(eb.pos_emb_in, pc->pos_buf.data(), 0, pc->pos_buf.size() * sizeof(float));
     }
 
@@ -2137,6 +2366,9 @@ static transcribe_status run_batch_encode(ParakeetSession *                     
         if (eb.dumps.pre_encode_out != nullptr) {
             transcribe::debug::dump_tensor("enc.pre_encode.out", eb.dumps.pre_encode_out, "encoder.pre_encode");
         }
+        if (eb.dumps.pre_block_out != nullptr) {
+            transcribe::debug::dump_tensor("enc.pre_block.out", eb.dumps.pre_block_out, "encoder.pre_block");
+        }
         for (size_t i = 0; i < eb.dumps.all_block_outs.size(); ++i) {
             ggml_tensor * t = eb.dumps.all_block_outs[i];
             if (t == nullptr) {
@@ -2205,10 +2437,17 @@ transcribe_status run_batch(transcribe_session *          session,
     }
 
     // Any long-form clip sends the batch through transcribe_run's per-utterance
-    // paths, so batched and serial results match.
+    // paths, so batched and serial results match. That includes a unified
+    // GGUF's clip past the full-attention limit: its windowed encoder config
+    // differs from the batch graph's.
+    const double full_attention_max_s =
+        pm->hparams_longform.has_value() ? offline_full_attention_max_seconds() : kOfflineFullAttentionMaxSeconds;
     bool any_longform = false;
     for (int i = 0; i < n; ++i) {
-        any_longform = any_longform || (pcm[i] != nullptr && n_samples[i] > 0 && needs_longform(pm, n_samples[i]));
+        any_longform =
+            any_longform ||
+            (pcm[i] != nullptr && n_samples[i] > 0 &&
+             (needs_longform(pm, n_samples[i]) || offline_runs_windowed(pm, n_samples[i], full_attention_max_s)));
     }
     if (any_longform) {
         for (int i = 0; i < n; ++i) {
@@ -2243,12 +2482,14 @@ transcribe_status run_batch(transcribe_session *          session,
             return false;
         }
         int                     this_mels = 0, this_frames = 0;
-        const transcribe_status st =
-            pm->mel->compute(pcm[i], static_cast<size_t>(n_samples[i]), mels[i], this_mels, this_frames);
+        const transcribe_status st = pm->mel->compute(pcm[i], static_cast<size_t>(n_samples[i]), mels[i], this_mels,
+                                                      this_frames, /*n_threads=*/1);
         if (st != TRANSCRIBE_OK || this_frames <= 0) {
             return false;
         }
-        nf[i]         = this_frames;
+        nf[i]         = pm->hparams.kestrel_length_masking ?
+                            this_frames :
+                            pm->mel->drop_nemo_padding_frame(mels[i], this_frames, static_cast<size_t>(n_samples[i]));
         n_mels_per[i] = this_mels;
         return true;
     });
@@ -2316,23 +2557,7 @@ static int64_t us_to_ms(int64_t us) {
 // pc->pos_buf / pc->pos_div_term in place.
 void fill_streaming_pos_emb(ParakeetSession * pc, ggml_tensor * pos_emb_in, int d_model, int zero_index) {
     const int pos_len = static_cast<int>(pos_emb_in->ne[1]);
-
-    pc->pos_buf.assign(static_cast<size_t>(pos_len) * d_model, 0.0f);
-    pc->pos_div_term.resize(static_cast<size_t>(d_model / 2));
-    const float ln_10000 = std::log(10000.0f);
-    for (int k = 0; k < d_model / 2; ++k) {
-        pc->pos_div_term[static_cast<size_t>(k)] =
-            std::exp(static_cast<float>(2 * k) * (-ln_10000 / static_cast<float>(d_model)));
-    }
-    for (int i = 0; i < pos_len; ++i) {
-        const float pos = static_cast<float>(zero_index - i);
-        float *     row = pc->pos_buf.data() + static_cast<size_t>(i) * d_model;
-        for (int k = 0; k < d_model / 2; ++k) {
-            const float div = pc->pos_div_term[static_cast<size_t>(k)];
-            row[2 * k]      = std::sin(pos * div);
-            row[2 * k + 1]  = std::cos(pos * div);
-        }
-    }
+    ensure_pos_emb_buf(pc, pos_len, d_model, zero_index);
     ggml_backend_tensor_set(pos_emb_in, pc->pos_buf.data(), 0, pc->pos_buf.size() * sizeof(float));
 }
 
@@ -2396,6 +2621,7 @@ transcribe_status ensure_pos_proj_cache(ParakeetSession * pc, ParakeetModel * pm
     // and this one-off graph resets the scheduler allocation. It cannot be
     // replayed after either operation.
     pc->stream_graph.reset();
+    pc->buf_graph.reset();
 
     auto & sc = pc->stream_caches;
     if (sc.pos_proj_buf != nullptr) {
@@ -2688,6 +2914,7 @@ transcribe_status emit_streaming_chunk(ParakeetSession * pc,
         cache_io.v_out       = graph_cache.v_out;
     } else {
         graph_cache.reset();
+        pc->buf_graph.reset();
         if (pc->compute_ctx != nullptr) {
             ggml_free(pc->compute_ctx);
             pc->compute_ctx = nullptr;
@@ -2857,7 +3084,14 @@ transcribe_status emit_streaming_chunk(ParakeetSession * pc,
     // last_k/last_v (channel_out is null); the recompute path rotates
     // last_channel. The time (conv) cache rotates in both. An unallocated
     // cache_out here is a builder bug.
-    const bool kv_mode = !cache_io.k_out.empty();
+    const bool           kv_mode = !cache_io.k_out.empty();
+    // Queue rotations on the primary backend's stream and synchronize once:
+    // ggml_backend_tensor_copy synchronizes after every copy on GPU backends,
+    // which would otherwise force 48-72 stream syncs per emitted chunk.
+    const ggml_backend_t rot_be  = pm->plan.primary;
+    auto                 rotate  = [rot_be](ggml_tensor * src, ggml_tensor * dst) {
+        ggml_backend_tensor_copy_async(rot_be, rot_be, src, dst);
+    };
     for (int i = 0; i < n_layers; ++i) {
         ggml_tensor * ch      = cache_io.channel_out[i];
         ggml_tensor * tm      = cache_io.time_out[i];
@@ -2874,13 +3108,14 @@ transcribe_status emit_streaming_chunk(ParakeetSession * pc,
             return TRANSCRIBE_ERR_BACKEND;
         }
         if (kv_mode) {
-            ggml_backend_tensor_copy(ko, pc->stream_caches.last_k[i]);
-            ggml_backend_tensor_copy(vo, pc->stream_caches.last_v[i]);
+            rotate(ko, pc->stream_caches.last_k[i]);
+            rotate(vo, pc->stream_caches.last_v[i]);
         } else {
-            ggml_backend_tensor_copy(ch, pc->stream_caches.last_channel[i]);
+            rotate(ch, pc->stream_caches.last_channel[i]);
         }
-        ggml_backend_tensor_copy(tm, pc->stream_caches.last_time[i]);
+        rotate(tm, pc->stream_caches.last_time[i]);
     }
+    ggml_backend_synchronize(rot_be);
     pc->stream_caches.channel_len = std::min(T_cache, pc->stream_caches.channel_len + T_q_new);
 
     // Refill the rel-pos projection memo on geometry change. Must come
@@ -2912,7 +3147,7 @@ transcribe_status emit_streaming_chunk(ParakeetSession * pc,
     if (const transcribe_status st = decode_rnnt_greedy_streaming(
             pm->host_decoder, pc->enc_host.data(), T_q_new, d_enc, pc->stream_dec_state.lstm_state,
             pc->stream_dec_state.prev_token_id, static_cast<int>(pc->stream_dec_state.frame_offset), pc->n_threads,
-            pc->raw_tokens, stream_capture_sink(pc, pm));
+            pc->raw_tokens, stream_capture_sink(pc, pm), script_mask_for(pc, pm, &pc->stream_run_params));
         st != TRANSCRIBE_OK) {
         return st;
     }
@@ -3047,19 +3282,32 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
     const int     effective_T = static_cast<int>(total_now / samples_per_frame);
     const int64_t start_abs   = end_abs - total_now;
 
-    std::vector<float> window_pcm(static_cast<size_t>(total_now), 0.0f);
-    const int64_t      buf_size = static_cast<int64_t>(pc->stream_pcm_buffer.size());
-    for (int64_t i = 0; i < total_now; ++i) {
-        const int64_t src = start_abs + i;
-        if (src >= 0 && src < buf_size) {
-            window_pcm[static_cast<size_t>(i)] = pc->stream_pcm_buffer[static_cast<size_t>(src)];
+    std::vector<float> & window_pcm = pc->buf_window_pcm;
+    window_pcm.resize(static_cast<size_t>(total_now));
+    const int64_t buf_size = static_cast<int64_t>(pc->stream_pcm_buffer.size());
+    const int64_t copy_beg = std::max<int64_t>(0, start_abs);
+    const int64_t copy_end = std::min<int64_t>(buf_size, start_abs + total_now);
+    if (copy_beg >= copy_end) {
+        std::fill(window_pcm.begin(), window_pcm.end(), 0.0f);
+    } else {
+        const size_t lead = static_cast<size_t>(copy_beg - start_abs);
+        const size_t ncpy = static_cast<size_t>(copy_end - copy_beg);
+        if (lead > 0) {
+            std::fill_n(window_pcm.data(), lead, 0.0f);
+        }
+        std::memcpy(window_pcm.data() + lead, pc->stream_pcm_buffer.data() + static_cast<size_t>(copy_beg),
+                    ncpy * sizeof(float));
+        const size_t tail_off = lead + ncpy;
+        if (tail_off < static_cast<size_t>(total_now)) {
+            std::fill_n(window_pcm.data() + tail_off, static_cast<size_t>(total_now) - tail_off, 0.0f);
         }
     }
 
     // Push a `stream.chunk.<N>.` dump prefix so per-chunk block outputs
     // don't overwrite across chunks; popped at function exit.
-    const int chunk_step = pc->buf_chunk_step;
-    char      chunk_prefix[64];
+    const bool dump_on    = transcribe::debug::enabled();
+    const int  chunk_step = pc->buf_chunk_step;
+    char       chunk_prefix[64];
     std::snprintf(chunk_prefix, sizeof(chunk_prefix), "stream.chunk.%d.", chunk_step);
     transcribe::debug::push_name_prefix(chunk_prefix);
 
@@ -3067,43 +3315,28 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
         ~PrefixPopGuard() { transcribe::debug::pop_name_prefix(); }
     } _prefix_pop_guard;
 
-    if (transcribe::debug::enabled()) {
+    if (dump_on) {
         const long long shape[1] = { static_cast<long long>(window_pcm.size()) };
         transcribe::debug::dump_host_f32("audio_in", window_pcm.data(), static_cast<long long>(window_pcm.size()),
                                          shape, 1, "buffered_streaming.audio_in");
     }
 
     // ----- Mel -----
+    // parakeet-unified uses pre-emphasis and window-wide per_feature
+    // normalization (unbiased mean/std over the full [left|chunk|right] window),
+    // so normalized frames depend on every sample in the window and cannot be
+    // spliced across shifted chunks without breaking bit-exactness.
     const int64_t t_mel_start  = ggml_time_us();
     int           mel_n_mels   = 0;
     int           mel_n_frames = 0;
-    if (const transcribe_status mst =
-            pm->mel->compute(window_pcm.data(), window_pcm.size(), pc->mel_buf, mel_n_mels, mel_n_frames);
+    if (const transcribe_status mst = pm->mel->compute(window_pcm.data(), window_pcm.size(), pc->mel_buf, mel_n_mels,
+                                                       mel_n_frames, pc->n_threads);
         mst != TRANSCRIBE_OK) {
         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet buffered: MelFrontend::compute failed (%s)",
                 transcribe_status_string(mst));
         return mst;
     }
     pc->t_mel_us += ggml_time_us() - t_mel_start;
-
-    // ----- Reset per-chunk compute state -----
-    if (pc->compute_ctx != nullptr) {
-        pc->stream_graph.reset();
-        ggml_free(pc->compute_ctx);
-        pc->compute_ctx = nullptr;
-    }
-    pc->encoder_out = nullptr;
-    {
-        ggml_init_params init_params{};
-        init_params.mem_size   = 4 * 1024 * 1024;
-        init_params.mem_buffer = nullptr;
-        init_params.no_alloc   = true;
-        pc->compute_ctx        = ggml_init(init_params);
-        if (pc->compute_ctx == nullptr) {
-            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet buffered: ggml_init for compute_ctx failed");
-            return TRANSCRIBE_ERR_OOM;
-        }
-    }
 
     ggml_type resolved_kv = GGML_TYPE_COUNT;
     if (pc->kv_type == TRANSCRIBE_KV_TYPE_F32) {
@@ -3113,69 +3346,116 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
         resolved_kv = GGML_TYPE_F16;
     }
 
-    BufferedStreamMaskOverride buf_mask{};
-    buf_mask.left_frames  = pc->buf_left_frames;
-    buf_mask.chunk_frames = pc->buf_chunk_frames;
-    buf_mask.right_frames = pc->buf_right_frames;
-    buf_mask.valid_frames = effective_T;
+    // ----- Reuse or rebuild steady-state encoder graph -----
+    auto &     bg          = pc->buf_graph;
+    const bool reuse_graph = !dump_on && bg.ready && pc->compute_ctx != nullptr && pc->sched != nullptr &&
+                             bg.mel_n_frames == mel_n_frames && bg.effective_T == effective_T &&
+                             bg.left_frames == pc->buf_left_frames && bg.chunk_frames == pc->buf_chunk_frames &&
+                             bg.right_frames == pc->buf_right_frames && bg.kv_type == static_cast<int>(resolved_kv);
 
-    EncoderBuild eb = build_encoder_graph(pc->compute_ctx, pm->weights, pm->hparams, mel_n_frames, resolved_kv,
-                                          pm->backend.c_str(), &buf_mask);
-    if (eb.mel_in == nullptr || eb.out == nullptr || eb.graph == nullptr) {
-        return TRANSCRIBE_ERR_GGUF;
-    }
+    EncoderBuild eb{};
+    pc->encoder_out = nullptr;
+    if (reuse_graph) {
+        eb.graph             = bg.graph;
+        eb.mel_in            = bg.mel_in;
+        eb.pos_emb_in        = bg.pos_emb_in;
+        eb.conv_pad_mask_in  = bg.conv_pad_mask_in;
+        eb.chunked_mask_in   = bg.chunked_mask_in;
+        eb.prompt_one_hot_in = bg.prompt_one_hot_in;
+        eb.out               = bg.out;
+    } else {
+        bg.reset();
+        if (pc->compute_ctx != nullptr) {
+            pc->stream_graph.reset();
+            ggml_free(pc->compute_ctx);
+            pc->compute_ctx = nullptr;
+        }
+        ggml_init_params init_params{};
+        init_params.mem_size   = 4 * 1024 * 1024;
+        init_params.mem_buffer = nullptr;
+        init_params.no_alloc   = true;
+        pc->compute_ctx        = ggml_init(init_params);
+        if (pc->compute_ctx == nullptr) {
+            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet buffered: ggml_init for compute_ctx failed");
+            return TRANSCRIBE_ERR_OOM;
+        }
 
-    // ----- Scheduler alloc + mel upload -----
-    if (pc->sched == nullptr) {
-        pc->sched = ggml_backend_sched_new(pm->plan.scheduler_list.data(), nullptr,
-                                           static_cast<int>(pm->plan.scheduler_list.size()),
-                                           /*graph_size=*/8192, /*parallel=*/false, /*op_offload=*/true);
+        BufferedStreamMaskOverride buf_mask{};
+        buf_mask.left_frames  = pc->buf_left_frames;
+        buf_mask.chunk_frames = pc->buf_chunk_frames;
+        buf_mask.right_frames = pc->buf_right_frames;
+        buf_mask.valid_frames = effective_T;
+
+        eb = build_encoder_graph(pc->compute_ctx, pm->weights, pm->hparams, mel_n_frames, resolved_kv,
+                                 pm->backend.c_str(), &buf_mask);
+        if (eb.mel_in == nullptr || eb.out == nullptr || eb.graph == nullptr) {
+            return TRANSCRIBE_ERR_GGUF;
+        }
+
         if (pc->sched == nullptr) {
-            return TRANSCRIBE_ERR_BACKEND;
+            pc->sched = ggml_backend_sched_new(pm->plan.scheduler_list.data(), nullptr,
+                                               static_cast<int>(pm->plan.scheduler_list.size()),
+                                               /*graph_size=*/8192, /*parallel=*/false, /*op_offload=*/true);
+            if (pc->sched == nullptr) {
+                return TRANSCRIBE_ERR_BACKEND;
+            }
+        }
+        ggml_backend_sched_reset(pc->sched);
+        if (!TRANSCRIBE_ALLOC_SCHED_GRAPH(pc->sched, eb.graph, "parakeet")) {
+            return TRANSCRIBE_ERR_OOM;
+        }
+
+        if (!dump_on) {
+            bg.graph                   = eb.graph;
+            bg.mel_in                  = eb.mel_in;
+            bg.pos_emb_in              = eb.pos_emb_in;
+            bg.conv_pad_mask_in        = eb.conv_pad_mask_in;
+            bg.chunked_mask_in         = eb.chunked_mask_in;
+            bg.prompt_one_hot_in       = eb.prompt_one_hot_in;
+            bg.out                     = eb.out;
+            bg.mel_n_frames            = mel_n_frames;
+            bg.effective_T             = effective_T;
+            bg.left_frames             = pc->buf_left_frames;
+            bg.chunk_frames            = pc->buf_chunk_frames;
+            bg.right_frames            = pc->buf_right_frames;
+            bg.kv_type                 = static_cast<int>(resolved_kv);
+            bg.uploaded_prompt_id      = -1;
+            bg.pos_emb_survives        = input_survives_graph(pc->sched, eb.graph, eb.pos_emb_in);
+            bg.conv_pad_mask_survives  = input_survives_graph(pc->sched, eb.graph, eb.conv_pad_mask_in);
+            bg.chunked_mask_survives   = input_survives_graph(pc->sched, eb.graph, eb.chunked_mask_in);
+            bg.prompt_one_hot_survives = input_survives_graph(pc->sched, eb.graph, eb.prompt_one_hot_in);
+            bg.ready                   = true;
         }
     }
-    ggml_backend_sched_reset(pc->sched);
-    if (!TRANSCRIBE_ALLOC_SCHED_GRAPH(pc->sched, eb.graph, "parakeet")) {
-        return TRANSCRIBE_ERR_OOM;
-    }
+
     ggml_backend_tensor_set(eb.mel_in, pc->mel_buf.data(), 0, pc->mel_buf.size() * sizeof(float));
 
     // ----- Pos_emb fill (full 2T-1 layout; matches offline ChunkedLimited path) -----
-    if (eb.pos_emb_in != nullptr) {
+    if (eb.pos_emb_in != nullptr && !(reuse_graph && bg.pos_emb_survives)) {
         const int d_model    = hp.enc_d_model;
         const int pos_len    = static_cast<int>(eb.pos_emb_in->ne[1]);
         const int zero_index = (pos_len - 1) / 2;
-
-        pc->pos_buf.assign(static_cast<size_t>(pos_len) * d_model, 0.0f);
-        pc->pos_div_term.resize(static_cast<size_t>(d_model / 2));
-        const float ln_10000 = std::log(10000.0f);
-        for (int k = 0; k < d_model / 2; ++k) {
-            pc->pos_div_term[static_cast<size_t>(k)] =
-                std::exp(static_cast<float>(2 * k) * (-ln_10000 / static_cast<float>(d_model)));
-        }
-        for (int i = 0; i < pos_len; ++i) {
-            const float pos = static_cast<float>(zero_index - i);
-            float *     row = pc->pos_buf.data() + static_cast<size_t>(i) * d_model;
-            for (int k = 0; k < d_model / 2; ++k) {
-                const float div = pc->pos_div_term[static_cast<size_t>(k)];
-                row[2 * k]      = std::sin(pos * div);
-                row[2 * k + 1]  = std::cos(pos * div);
-            }
-        }
+        ensure_pos_emb_buf(pc, pos_len, d_model, zero_index);
         ggml_backend_tensor_set(eb.pos_emb_in, pc->pos_buf.data(), 0, pc->pos_buf.size() * sizeof(float));
     }
 
     // Conv pad mask: zeros post-GLU activations on pre_encode overhang
     // frames so they don't leak backward through the depthwise conv's
     // right context (the attention mask already excludes them from MHA).
-    if (eb.conv_pad_mask_in != nullptr) {
-        const int          T_enc = static_cast<int>(eb.conv_pad_mask_in->ne[0]);
-        const int          P     = std::max(0, std::min(effective_T, T_enc));
-        std::vector<float> mask_buf(static_cast<size_t>(T_enc), 1.0f);
-        for (int t = P; t < T_enc; ++t) {
-            mask_buf[static_cast<size_t>(t)] = 0.0f;
+    if (eb.conv_pad_mask_in != nullptr && !(reuse_graph && bg.conv_pad_mask_survives)) {
+        const int T_enc = static_cast<int>(eb.conv_pad_mask_in->ne[0]);
+        const int P     = std::max(0, std::min(effective_T, T_enc));
+        if (pc->buf_conv_pad_T != T_enc || pc->buf_conv_pad_P != P ||
+            static_cast<int>(pc->buf_conv_pad_mask.size()) != T_enc) {
+            pc->buf_conv_pad_mask.assign(static_cast<size_t>(T_enc), 1.0f);
+            for (int t = P; t < T_enc; ++t) {
+                pc->buf_conv_pad_mask[static_cast<size_t>(t)] = 0.0f;
+            }
+            pc->buf_conv_pad_T = T_enc;
+            pc->buf_conv_pad_P = P;
         }
-        ggml_backend_tensor_set(eb.conv_pad_mask_in, mask_buf.data(), 0, mask_buf.size() * sizeof(float));
+        ggml_backend_tensor_set(eb.conv_pad_mask_in, pc->buf_conv_pad_mask.data(), 0,
+                                pc->buf_conv_pad_mask.size() * sizeof(float));
         transcribe::debug::dump_tensor("enc.conv.pad_mask", eb.conv_pad_mask_in, "encoder.conv.pad_mask");
     }
 
@@ -3184,12 +3464,60 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
     // session.total/samples_per_frame and those trailing frames would
     // otherwise contaminate every frame's attention scores (critical at
     // low-C/low-R).
-    if (eb.chunked_mask_in != nullptr) {
-        const int          T_enc = static_cast<int>(eb.chunked_mask_in->ne[0]);
-        std::vector<float> mask_buf(static_cast<size_t>(T_enc) * static_cast<size_t>(T_enc));
-        compute_chunked_limited_with_rc_mask(mask_buf.data(), T_enc, pc->buf_left_frames, pc->buf_chunk_frames,
-                                             pc->buf_right_frames, effective_T);
-        ggml_backend_tensor_set(eb.chunked_mask_in, mask_buf.data(), 0, mask_buf.size() * sizeof(float));
+    if (eb.chunked_mask_in != nullptr && !(reuse_graph && bg.chunked_mask_survives)) {
+        const int    T_enc = static_cast<int>(eb.chunked_mask_in->ne[0]);
+        const size_t n_el  = static_cast<size_t>(T_enc) * static_cast<size_t>(T_enc);
+        if (pc->buf_chunked_mask_T != T_enc || pc->buf_chunked_mask_left != pc->buf_left_frames ||
+            pc->buf_chunked_mask_chunk != pc->buf_chunk_frames || pc->buf_chunked_mask_right != pc->buf_right_frames ||
+            pc->buf_chunked_mask_valid != effective_T || pc->buf_chunked_mask.size() != n_el) {
+            pc->buf_chunked_mask.resize(n_el);
+            compute_chunked_limited_with_rc_mask(pc->buf_chunked_mask.data(), T_enc, pc->buf_left_frames,
+                                                 pc->buf_chunk_frames, pc->buf_right_frames, effective_T);
+            pc->buf_chunked_mask_T     = T_enc;
+            pc->buf_chunked_mask_left  = pc->buf_left_frames;
+            pc->buf_chunked_mask_chunk = pc->buf_chunk_frames;
+            pc->buf_chunked_mask_right = pc->buf_right_frames;
+            pc->buf_chunked_mask_valid = effective_T;
+        }
+        ggml_backend_tensor_set(eb.chunked_mask_in, pc->buf_chunked_mask.data(), 0,
+                                pc->buf_chunked_mask.size() * sizeof(float));
+    }
+
+    // Prompt one-hot upload (multilingual unified variants only). NeMo's
+    // buffered loop applies the prompt to the full [left | chunk | right]
+    // window's encoder output before slicing off the left frames.
+    if (eb.prompt_one_hot_in != nullptr) {
+        const int     P         = static_cast<int>(eb.prompt_one_hot_in->ne[0]);
+        const int     T_oh      = static_cast<int>(eb.prompt_one_hot_in->ne[1]);
+        const char *  lang_hint = pc->stream_run_params.language;
+        const int32_t pid       = resolve_prompt_id(pm->hparams, lang_hint);
+        if (pid < 0) {
+            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                    "parakeet buffered: language %s%s%s not in prompt "
+                    "dictionary",
+                    lang_hint ? "\"" : "", lang_hint ? lang_hint : "<null>", lang_hint ? "\"" : "");
+            return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
+        }
+        if (!(reuse_graph && bg.prompt_one_hot_survives && bg.uploaded_prompt_id == pid)) {
+            if (pc->buf_prompt_P != P || pc->buf_prompt_T != T_oh || pc->buf_prompt_pid != pid ||
+                pc->buf_prompt_one_hot.size() != static_cast<size_t>(P) * static_cast<size_t>(T_oh)) {
+                if (!fill_prompt_one_hot(pc->buf_prompt_one_hot, P, T_oh, /*n_batch=*/1, { pid })) {
+                    log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                            "parakeet buffered: prompt_id %d out of range "
+                            "[0, %d)",
+                            pid, P);
+                    return TRANSCRIBE_ERR_GGUF;
+                }
+                pc->buf_prompt_P   = P;
+                pc->buf_prompt_T   = T_oh;
+                pc->buf_prompt_pid = pid;
+            }
+            ggml_backend_tensor_set(eb.prompt_one_hot_in, pc->buf_prompt_one_hot.data(), 0,
+                                    pc->buf_prompt_one_hot.size() * sizeof(float));
+            if (bg.ready) {
+                bg.uploaded_prompt_id = pid;
+            }
+        }
     }
 
     // ----- Threading -----
@@ -3219,6 +3547,7 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
             }
         };
         try_dump("enc.pre_encode.out", eb.dumps.pre_encode_out, "encoder.pre_encode");
+        try_dump("enc.pre_block.out", eb.dumps.pre_block_out, "encoder.pre_block");
         try_dump("enc.block.0.ff1", eb.dumps.block0_after_ff1, "encoder.block0.ff1");
         try_dump("enc.block.0.attn", eb.dumps.block0_after_attn, "encoder.block0.attn");
         try_dump("enc.block.0.conv", eb.dumps.block0_after_conv, "encoder.block0.conv");
@@ -3257,7 +3586,15 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
     pc->enc_host.resize(static_cast<size_t>(d_enc) * static_cast<size_t>(T_enc_full));
     ggml_backend_tensor_get(eb.out, pc->enc_host.data(), 0, pc->enc_host.size() * sizeof(float));
 
-    transcribe::debug::dump_tensor("enc.final", eb.out, "encoder.final");
+    // Prompt-conditioned models: eb.out is the post-prompt tensor; dump the
+    // pre-prompt encoder output under "enc.final" (matching the offline path)
+    // and the prompted one under "enc.prompted".
+    if (eb.dumps.prompted_out != nullptr && eb.dumps.final_out != nullptr) {
+        transcribe::debug::dump_tensor("enc.final", eb.dumps.final_out, "encoder.final");
+        transcribe::debug::dump_tensor("enc.prompted", eb.out, "encoder.prompted");
+    } else {
+        transcribe::debug::dump_tensor("enc.final", eb.out, "encoder.final");
+    }
 
     // Subsample session into encoder frames — mirrors NeMo's
     // buffer.context_size.subsample(factor=encoder_frame2audio_samples).
@@ -3306,7 +3643,7 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
     if (const transcribe_status st = decode_rnnt_greedy_streaming(
             pm->host_decoder, enc_chunk, T_to_decode, d_enc, pc->stream_dec_state.lstm_state,
             pc->stream_dec_state.prev_token_id, static_cast<int>(pc->stream_dec_state.frame_offset), pc->n_threads,
-            pc->raw_tokens, stream_capture_sink(pc, pm));
+            pc->raw_tokens, stream_capture_sink(pc, pm), script_mask_for(pc, pm, &pc->stream_run_params));
         st != TRANSCRIBE_OK) {
         return st;
     }
@@ -3319,12 +3656,14 @@ transcribe_status emit_buffered_chunk(ParakeetSession * pc,
 
 // Pure validation of the buffered-stream extension: resolves (L, C, R)
 // to encoder frames. Does NOT touch pc->buf_*; out pointers written only
-// on TRANSCRIBE_OK.
+// on TRANSCRIBE_OK. log_off_menu: stream_begin logs an off-menu tuple once
+// (stream_validate resolves the same tuple silently first).
 transcribe_status resolve_buffered_stream_geom(const ParakeetModel *            pm,
                                                const transcribe_stream_params * stream_params,
                                                int *                            out_L_frames,
                                                int *                            out_C_frames,
-                                               int *                            out_R_frames) {
+                                               int *                            out_R_frames,
+                                               bool                             log_off_menu = false) {
     const int frame_ms = (pm->hparams.enc_subsampling_factor * pm->hparams.fe_hop_length * 1000) /
                          std::max(pm->hparams.fe_sample_rate, 1);
 
@@ -3382,6 +3721,37 @@ transcribe_status resolve_buffered_stream_geom(const ParakeetModel *            
         return TRANSCRIBE_ERR_INVALID_ARG;
     }
 
+    // Any (L >= 0, C >= 1, R >= 0) frame tuple is accepted: NeMo's buffered
+    // loop takes arbitrary contexts and the publisher recommends tuples off
+    // the training menu (nemotron-labs-unified-asr-0.6b's 0.56 s row is
+    // L/C/R = 70/2/5 with R=5 untrained). The menu only picks the defaults;
+    // an off-menu tuple is logged, not rejected.
+    if (C_frames < 1) {
+        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                "parakeet buffered: requested chunk = %d encoder frames (%d ms); the chunk must be at least "
+                "one %d ms encoder frame",
+                C_frames, C_frames * safe_frame_ms, safe_frame_ms);
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+
+    // Every chunk re-encodes the whole [left | chunk | right] window with
+    // full attention, so one window is capped at the offline full-attention
+    // limit (kOfflineFullAttentionMaxSeconds). int64 throughout: the
+    // relaxed tuple takes caller-sized fields.
+    const int64_t samples_per_frame =
+        static_cast<int64_t>(pm->hparams.enc_subsampling_factor) * static_cast<int64_t>(pm->hparams.fe_hop_length);
+    const int64_t window_frames =
+        static_cast<int64_t>(L_frames) + static_cast<int64_t>(C_frames) + static_cast<int64_t>(R_frames);
+    const int64_t window_cap_samples =
+        static_cast<int64_t>(kOfflineFullAttentionMaxSeconds * static_cast<double>(pm->hparams.fe_sample_rate));
+    if (samples_per_frame <= 0 || window_frames > window_cap_samples / samples_per_frame) {
+        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                "parakeet buffered: requested (L, C, R) = (%d, %d, %d) encoder frames spans more than the %.0f s "
+                "buffered-window limit (left + chunk + right)",
+                L_frames, C_frames, R_frames, kOfflineFullAttentionMaxSeconds);
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+
     auto contains = [](const std::vector<int32_t> & v, int x) -> bool {
         for (auto y : v) {
             if (y == x) {
@@ -3390,29 +3760,25 @@ transcribe_status resolve_buffered_stream_geom(const ParakeetModel *            
         }
         return false;
     };
-    if (!contains(pm->hparams.enc_att_chunk_left_choices, L_frames) ||
-        !contains(pm->hparams.enc_att_chunk_chunk_choices, C_frames) ||
-        !contains(pm->hparams.enc_att_chunk_right_choices, R_frames)) {
-        std::string allowed = "L=";
+    if (log_off_menu && (!contains(pm->hparams.enc_att_chunk_left_choices, L_frames) ||
+                         !contains(pm->hparams.enc_att_chunk_chunk_choices, C_frames) ||
+                         !contains(pm->hparams.enc_att_chunk_right_choices, R_frames))) {
+        std::string menu = "L=";
         for (auto v : pm->hparams.enc_att_chunk_left_choices) {
-            allowed += std::to_string(v) + ",";
+            menu += std::to_string(v) + ",";
         }
-        allowed += " C=";
+        menu += " C=";
         for (auto v : pm->hparams.enc_att_chunk_chunk_choices) {
-            allowed += std::to_string(v) + ",";
+            menu += std::to_string(v) + ",";
         }
-        allowed += " R=";
+        menu += " R=";
         for (auto v : pm->hparams.enc_att_chunk_right_choices) {
-            allowed += std::to_string(v) + ",";
+            menu += std::to_string(v) + ",";
         }
-        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
-                "parakeet buffered: requested (L, C, R) = (%d, %d, %d) "
-                "encoder frames not in model menu. Allowed %s",
-                L_frames, C_frames, R_frames, allowed.c_str());
-        return TRANSCRIBE_ERR_INVALID_ARG;
-    }
-    if (C_frames < 1) {
-        return TRANSCRIBE_ERR_INVALID_ARG;
+        log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
+                "parakeet buffered: (L, C, R) = (%d, %d, %d) encoder frames is outside the training menu (%s); "
+                "running it as requested",
+                L_frames, C_frames, R_frames, menu.c_str());
     }
 
     *out_L_frames = L_frames;
@@ -3480,13 +3846,26 @@ transcribe_status resolve_cache_aware_stream_geom(const ParakeetModel *         
 // Pre-flight: validate caller extension fields without mutating state.
 // Called by the dispatcher before clear_result, so a rejection leaves the
 // previous snapshot intact. stream_begin re-runs the same resolvers.
-transcribe_status stream_validate(const transcribe_session * session,
-                                  const transcribe_run_params * /*run_params*/,
+transcribe_status stream_validate(const transcribe_session *       session,
+                                  const transcribe_run_params *    run_params,
                                   const transcribe_stream_params * stream_params) {
     const auto * pc = static_cast<const ParakeetSession *>(session);
     const auto * pm = static_cast<const ParakeetModel *>(pc->model);
     if (pm == nullptr || pm->plan.scheduler_list.empty()) {
         return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+
+    // Prompt-conditioned models resolve the language on every chunk; reject
+    // a hint outside the prompt dictionary at begin rather than at the first
+    // feed. The generic gate (accepts_language) already refuses these; this
+    // is defense in depth for callers that reach the hook directly.
+    if (pm->hparams.has_prompt) {
+        const char * lang_hint = (run_params != nullptr) ? run_params->language : nullptr;
+        if (resolve_prompt_id(pm->hparams, lang_hint) < 0) {
+            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet stream: language %s%s%s not in prompt dictionary",
+                    lang_hint ? "\"" : "", lang_hint ? lang_hint : "<null>", lang_hint ? "\"" : "");
+            return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
+        }
     }
 
     const bool is_chunked_limited =
@@ -3540,21 +3919,22 @@ transcribe_status stream_begin(transcribe_session *             session,
         // produces the parsed values we configure state from).
         int L_frames = 0, C_frames = 0, R_frames = 0;
         if (const transcribe_status st =
-                resolve_buffered_stream_geom(pm, stream_params, &L_frames, &C_frames, &R_frames);
+                resolve_buffered_stream_geom(pm, stream_params, &L_frames, &C_frames, &R_frames,
+                                             /*log_off_menu=*/true);
             st != TRANSCRIBE_OK) {
             return st;
         }
 
-        const int subsampling_factor = pm->hparams.enc_subsampling_factor;
-        const int hop                = pm->hparams.fe_hop_length;
-        const int samples_per_frame  = subsampling_factor * hop;
+        const int     subsampling_factor = pm->hparams.enc_subsampling_factor;
+        const int     hop                = pm->hparams.fe_hop_length;
+        const int64_t samples_per_frame  = static_cast<int64_t>(subsampling_factor) * static_cast<int64_t>(hop);
 
         pc->buf_left_frames     = L_frames;
         pc->buf_chunk_frames    = C_frames;
         pc->buf_right_frames    = R_frames;
-        pc->buf_samples_left    = L_frames * samples_per_frame;
-        pc->buf_samples_chunk   = C_frames * samples_per_frame;
-        pc->buf_samples_right   = R_frames * samples_per_frame;
+        pc->buf_samples_left    = static_cast<int64_t>(L_frames) * samples_per_frame;
+        pc->buf_samples_chunk   = static_cast<int64_t>(C_frames) * samples_per_frame;
+        pc->buf_samples_right   = static_cast<int64_t>(R_frames) * samples_per_frame;
         pc->buf_next_audio_read = 0;
         pc->buf_ctx_left        = 0;
         pc->buf_ctx_chunk       = 0;
@@ -3768,8 +4148,23 @@ transcribe_status stream_feed(transcribe_session *       session,
     const int64_t t_mel_start  = ggml_time_us();
     int           mel_n_mels   = 0;
     int           mel_n_frames = 0;
-    if (const transcribe_status mst = pm->mel->compute(pc->stream_pcm_buffer.data(), pc->stream_pcm_buffer.size(),
-                                                       pc->mel_buf, mel_n_mels, mel_n_frames, pc->n_threads);
+
+    // Skip the mel outright on feeds that cannot emit a chunk: n_frames_for()
+    // is an exact upper bound on compute()'s frame count, so when even that
+    // bound falls short of chunk_advance + right_edge_margin, the emit loop
+    // below would break on its first check and discard the entire mel.
+    const int margin_hops = (pm->hparams.fe_n_fft / 2 + pm->hparams.fe_hop_length - 1) / pm->hparams.fe_hop_length;
+    const int advance_needed =
+        pc->stream_caches.is_first_chunk ? pc->stream_caches.chunk_size_first : pc->stream_caches.chunk_size_subsequent;
+    const int64_t avail_upper = pc->stream_caches.pcm_start_sample / pm->hparams.fe_hop_length +
+                                static_cast<int64_t>(pm->mel->n_frames_for(pc->stream_pcm_buffer.size()));
+    const bool    mel_needed =
+        (avail_upper - pc->stream_caches.mel_frames_consumed) >= static_cast<int64_t>(advance_needed) + margin_hops;
+
+    if (const transcribe_status mst = mel_needed ?
+                                          pm->mel->compute(pc->stream_pcm_buffer.data(), pc->stream_pcm_buffer.size(),
+                                                           pc->mel_buf, mel_n_mels, mel_n_frames, pc->n_threads) :
+                                          TRANSCRIBE_OK;
         mst != TRANSCRIBE_OK) {
         // For very short buffers compute returns INVALID_ARG — "not
         // enough audio yet", a no-op feed, not a fatal error.
@@ -3791,13 +4186,10 @@ transcribe_status stream_feed(transcribe_session *       session,
     // chunk_size_first new frames, no prepend, drop_extra=0. Subsequent:
     // chunk_size_subsequent new + pre_encode_cache_size prepend,
     // drop_extra=drop_extra_subsequent.
-    const int     pre_encode_cache_size = pm->hparams.enc_stream_pre_encode_cache_size > 0 ?
-                                              pm->hparams.enc_stream_pre_encode_cache_size :
-                                              pm->hparams.enc_subsampling_factor + 1;
     // pcm_start_frame is the absolute mel-frame index of buffer-relative
     // frame 0. Hop-aligned trim keeps this an integer.
-    const int     hop                   = pm->hparams.fe_hop_length;
-    const int64_t pcm_start_frame       = pc->stream_caches.pcm_start_sample / hop;
+    const int     hop             = pm->hparams.fe_hop_length;
+    const int64_t pcm_start_frame = pc->stream_caches.pcm_start_sample / hop;
     while (true) {
         if (pc->poll_abort()) {
             return TRANSCRIBE_ERR_ABORTED;
@@ -3852,7 +4244,6 @@ transcribe_status stream_feed(transcribe_session *       session,
         // Flip is_first_chunk before the emit (the emit uses the params
         // we already extracted).
         pc->stream_caches.is_first_chunk = false;
-        (void) pre_encode_cache_size;
 
         const int64_t t_enc_start = ggml_time_us();
         if (const transcribe_status st = emit_streaming_chunk(pc, pm, chunk.data(), mel_fed, drop_extra, chunk_advance);
@@ -3955,6 +4346,7 @@ transcribe_status stream_finalize(transcribe_session * session, transcribe_strea
         pc->n_committed_words         = static_cast<int>(pc->words.size());
         pc->n_committed_segments      = static_cast<int>(pc->segments.size());
         pc->stream_revision += 1;
+        pc->clear_buf_host_caches();
         if (update != nullptr) {
             update->result_changed     = pc->has_result;
             update->revision           = pc->stream_revision;
@@ -4057,6 +4449,7 @@ void stream_reset(transcribe_session * session) {
     auto * pc = static_cast<ParakeetSession *>(session);
     pc->stream_pcm_buffer.clear();  // keep the allocation
     pc->stream_audio_input_samples = 0;
+    pc->clear_buf_host_caches();
 }
 
 // Kind+slot probe. On _RUN: PARAKEET_VOCABULARY for transducer heads. On
@@ -4068,7 +4461,7 @@ bool accepts_ext_kind(const transcribe_model * model, transcribe_ext_slot slot, 
     }
     const auto * pm = static_cast<const ParakeetModel *>(model);
     if (slot == TRANSCRIBE_EXT_SLOT_RUN) {
-        return kind == TRANSCRIBE_EXT_KIND_PARAKEET_VOCABULARY && pm->host_decoder.head_kind != HostHeadKind::CTC;
+        return kind == TRANSCRIBE_EXT_KIND_PARAKEET_VOCABULARY && pm->hparams.head_kind != HeadKind::CTC;
     }
     if (slot != TRANSCRIBE_EXT_SLOT_STREAM) {
         return false;
@@ -4090,7 +4483,8 @@ bool accepts_ext_kind(const transcribe_model * model, transcribe_ext_slot slot, 
 // is internal-linkage in C++ otherwise).
 extern const Arch arch = {
     /* .name             = */ "parakeet",
-    /* .load             = */ load,
+    /* .load_header      = */ load_header,
+    /* .load_weights     = */ load_weights,
     /* .init_context     = */ init_context,
     /* .run              = */ run,
     /* .run_batch        = */ run_batch,

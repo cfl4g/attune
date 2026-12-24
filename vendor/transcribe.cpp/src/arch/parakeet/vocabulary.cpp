@@ -48,6 +48,30 @@ std::string trim(const std::string & text) {
     return text.substr(a, b - a);
 }
 
+bool spans_overlap(const VocabularyCandidate & a, const VocabularyCandidate & b) {
+    return a.first < b.end && b.first < a.end;
+}
+
+int vocabulary_code_points(const std::string & text) {
+    int count = 0;
+    for (const char ch : text) {
+        if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::string vocabulary_span_text(const std::vector<VocabularyWord> & words, const VocabularyCandidate & c) {
+    std::string text;
+    for (const VocabularyWord & word : words) {
+        if (word.first >= c.first && word.first < c.end) {
+            text += text.empty() ? word.text : " " + word.text;
+        }
+    }
+    return text;
+}
+
 bool add_term(const Tokenizer & tok, const std::string & raw, VocabularyBias & out) {
     const std::string text = trim(raw);
     if (text.empty()) {
@@ -238,7 +262,8 @@ transcribe_status compile_vocabulary(const Tokenizer &             tok,
         }
         ext = reinterpret_cast<const transcribe_parakeet_vocabulary_ext *>(params->family);
         if (ext->n_sounds_like < 0 ||
-            (ext->n_sounds_like > 0 && (ext->sounds_like == nullptr || ext->sounds_like_term == nullptr))) {
+            (ext->n_sounds_like > 0 && (ext->sounds_like == nullptr || ext->sounds_like_term == nullptr)) ||
+            ext->n_contextual_terms < 0 || (ext->n_contextual_terms > 0 && ext->contextual_terms == nullptr)) {
             return TRANSCRIBE_ERR_INVALID_ARG;
         }
     }
@@ -295,7 +320,16 @@ transcribe_status compile_vocabulary(const Tokenizer &             tok,
             spelling.letters = vocabulary_letters(raw);
             spelling.term    = compiled[static_cast<size_t>(owner)];
             if (!spelling.letters.empty()) {
+                if (vocabulary_code_points(spelling.letters) >= 2) {
+                    out.terms[static_cast<size_t>(spelling.term)].allow_short_fuzzy = true;
+                }
                 out.spellings.push_back(std::move(spelling));
+            }
+        }
+        for (int i = 0; i < ext->n_contextual_terms; ++i) {
+            const int32_t owner = ext->contextual_terms[i];
+            if (owner >= 0 && owner < params->n_vocabulary && compiled[static_cast<size_t>(owner)] >= 0) {
+                out.terms[static_cast<size_t>(compiled[static_cast<size_t>(owner)])].allow_short_fuzzy = true;
             }
         }
     }
@@ -357,6 +391,156 @@ std::vector<VocabularyWord> vocabulary_words(const Tokenizer & tok, const std::v
     return words;
 }
 
+bool vocabulary_span_matches_spelling(const VocabularyBias & bias, int term_index, const std::string & letters) {
+    for (const VocabularySpelling & s : bias.spellings) {
+        if (s.term == term_index && s.letters == letters && vocabulary_code_points(s.letters) >= 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<VocabularyCandidate> resolve_vocabulary_spellings(const std::vector<VocabularyCandidate> & candidates,
+                                                              const std::vector<VocabularyWord> &      words,
+                                                              const VocabularyBias &                   bias) {
+    std::vector<VocabularyCandidate> ordered;
+    for (const VocabularyCandidate & c : candidates) {
+        if (c.spelling) {
+            ordered.push_back(c);
+        }
+    }
+    if (ordered.empty()) {
+        return ordered;
+    }
+    std::stable_sort(ordered.begin(), ordered.end(), [](const VocabularyCandidate & a, const VocabularyCandidate & b) {
+        const int la = a.end - a.first;
+        const int lb = b.end - b.first;
+        if (la != lb) {
+            return la > lb;
+        }
+        return a.first < b.first;
+    });
+    std::vector<VocabularyCandidate> chosen;
+    for (const VocabularyCandidate & c : ordered) {
+        bool overlaps = false;
+        for (const VocabularyCandidate & other : chosen) {
+            overlaps = overlaps || spans_overlap(c, other);
+        }
+        if (!overlaps) {
+            chosen.push_back(c);
+        }
+    }
+    std::sort(chosen.begin(), chosen.end(),
+              [](const VocabularyCandidate & a, const VocabularyCandidate & b) { return a.first < b.first; });
+    for (const VocabularyCandidate & c : chosen) {
+        log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG, "parakeet vocabulary: \"%s\" for \"%s\" -> replace (sounds like)",
+                bias.terms[static_cast<size_t>(c.term)].text.c_str(), vocabulary_span_text(words, c).c_str());
+    }
+    return chosen;
+}
+
+void splice_vocabulary_replacements(const std::vector<VocabularyCandidate> & chosen,
+                                    const VocabularyBias &                   bias,
+                                    std::vector<TdtToken> &                  tokens) {
+    if (chosen.empty()) {
+        return;
+    }
+    std::vector<TdtToken> out;
+    out.reserve(tokens.size() + 16);
+    int i = 0;
+    for (const VocabularyCandidate & c : chosen) {
+        for (; i < c.first; ++i) {
+            out.push_back(tokens[static_cast<size_t>(i)]);
+        }
+        const TdtToken & first = tokens[static_cast<size_t>(c.first)];
+        const TdtToken & lastk = tokens[static_cast<size_t>(c.end - 1)];
+        float            p     = 1.0f;
+        for (int k = c.first; k < c.end; ++k) {
+            p = std::min(p, tokens[static_cast<size_t>(k)].p);
+        }
+        const auto & ids  = bias.terms[static_cast<size_t>(c.term)].ids;
+        const int    n    = static_cast<int>(ids.size());
+        const int    span = lastk.step_at_emit - first.step_at_emit;
+        for (int k = 0; k < n; ++k) {
+            TdtToken t;
+            t.id              = ids[static_cast<size_t>(k)];
+            t.p               = p;
+            t.step_at_emit    = first.step_at_emit + (n > 1 ? span * k / (n - 1) : 0);
+            t.duration_frames = (k == n - 1) ? lastk.duration_frames : 1;
+            out.push_back(t);
+        }
+        i = c.end;
+    }
+    for (; i < static_cast<int>(tokens.size()); ++i) {
+        out.push_back(tokens[static_cast<size_t>(i)]);
+    }
+    tokens.swap(out);
+}
+
+void apply_vocabulary_spellings(const std::vector<VocabularyWord> & words,
+                                const VocabularyBias &              bias,
+                                std::vector<TdtToken> &             tokens) {
+    if (!bias.active() || bias.spellings.empty() || tokens.empty()) {
+        return;
+    }
+    const std::vector<VocabularyCandidate> chosen =
+        resolve_vocabulary_spellings(find_vocabulary_candidates(words, bias), words, bias);
+    splice_vocabulary_replacements(chosen, bias, tokens);
+}
+
+void force_vocabulary_spellings(const Tokenizer & tok, const VocabularyBias & bias, std::vector<TdtToken> & tokens) {
+    if (!bias.active() || bias.spellings.empty() || tokens.empty()) {
+        return;
+    }
+    apply_vocabulary_spellings(vocabulary_words(tok, tokens), bias, tokens);
+}
+
+namespace {
+
+bool is_inflection_suffix(const std::string & stem, const std::string & rest) {
+    if (rest == "s" || rest == "es" || rest == "ed" || rest == "ing" || rest == "er" || rest == "ers") {
+        return true;
+    }
+    return rest == "d" && !stem.empty() && stem.back() == 'e';
+}
+
+float vocabulary_fuzzy_rank(const VocabularyBias & bias, int term_index, const std::string & letters) {
+    const VocabularyTerm & term = bias.terms[static_cast<size_t>(term_index)];
+    if (vocabulary_span_matches_spelling(bias, term_index, letters)) {
+        return 0.0f;
+    }
+    if (letters == term.letters) {
+        return 0.01f;
+    }
+    const int L = static_cast<int>(term.letters.size());
+    const int S = static_cast<int>(letters.size());
+    if (L < 3 || S * 2 < L || S > L * 2) {
+        return -1.0f;
+    }
+    const std::string span_sk   = vocabulary_skeleton(letters);
+    const int         d_letters = vocabulary_edit_distance(letters, term.letters);
+    const int         d_skel    = vocabulary_edit_distance(span_sk, term.skeleton);
+    if (L < k_vocab_min_fuzzy_letters) {
+        if (!term.allow_short_fuzzy) {
+            return -1.0f;
+        }
+        const bool exact_short    = (d_skel == 0 && d_letters <= 1 && std::abs(S - L) <= 1);
+        const bool prefix_acronym = (S == L + 1 && letters.compare(0, static_cast<size_t>(L), term.letters) == 0);
+        if (!exact_short && !prefix_acronym) {
+            return -1.0f;
+        }
+        return static_cast<float>(d_letters) / static_cast<float>(L) + 0.5f * static_cast<float>(d_skel);
+    }
+    const bool same_lead = !span_sk.empty() && !term.skeleton.empty() && span_sk[0] == term.skeleton[0];
+    const int  max_skel  = (term.skeleton.size() >= 5 || (L >= 6 && same_lead)) ? 1 : 0;
+    if (d_letters > std::max(1, L / 3) && d_skel > max_skel) {
+        return -1.0f;
+    }
+    return static_cast<float>(d_letters) / static_cast<float>(L) + 0.5f * static_cast<float>(d_skel);
+}
+
+}  // namespace
+
 std::vector<VocabularyCandidate> find_vocabulary_candidates(const std::vector<VocabularyWord> & words,
                                                             const VocabularyBias &              bias) {
     std::vector<VocabularyCandidate> out;
@@ -365,10 +549,6 @@ std::vector<VocabularyCandidate> find_vocabulary_candidates(const std::vector<Vo
     }
     const int n_words = static_cast<int>(words.size());
 
-    // Whether words [a, a + n) form a span: every word has a core with no
-    // address punctuation in it ("opencode.ai", "a/b", "kit@x" are typed
-    // names, not misheard ones) and only the last may carry trailing
-    // punctuation.
     auto is_span = [&](int a, int n) {
         for (int k = a; k < a + n; ++k) {
             const VocabularyWord & w = words[static_cast<size_t>(k)];
@@ -386,32 +566,6 @@ std::vector<VocabularyCandidate> find_vocabulary_candidates(const std::vector<Vo
         }
         return letters;
     };
-    // How close the span's letters are to term t (lower is closer), or -1.
-    auto rank_of = [&](const std::string & letters, int t) -> float {
-        const VocabularyTerm & term = bias.terms[static_cast<size_t>(t)];
-        for (const VocabularySpelling & s : bias.spellings) {
-            if (s.term == t && s.letters == letters) {
-                return 0.0f;
-            }
-        }
-        if (letters == term.letters) {
-            return 0.01f;
-        }
-        const int L = static_cast<int>(term.letters.size());
-        const int S = static_cast<int>(letters.size());
-        if (L < k_vocab_min_fuzzy_letters || S * 2 < L || S > L * 2) {
-            return -1.0f;
-        }
-        const int d_letters = vocabulary_edit_distance(letters, term.letters);
-        const int d_skel    = vocabulary_edit_distance(vocabulary_skeleton(letters), term.skeleton);
-        // One consonant sound off is a mishearing only in a long name; in a
-        // short one it matches ordinary words ("right" for "Parakeet").
-        const int max_skel  = term.skeleton.size() >= 5 ? 1 : 0;
-        if (d_letters > std::max(1, L / 3) && d_skel > max_skel) {
-            return -1.0f;
-        }
-        return static_cast<float>(d_letters) / static_cast<float>(L) + 0.5f * static_cast<float>(d_skel);
-    };
 
     for (int a = 0; a < n_words; ++a) {
         for (int n = 1; n <= k_vocab_max_span_words && a + n <= n_words && is_span(a, n); ++n) {
@@ -422,41 +576,32 @@ std::vector<VocabularyCandidate> find_vocabulary_candidates(const std::vector<Vo
             }
             for (int t = 0; t < static_cast<int>(bias.terms.size()); ++t) {
                 const VocabularyTerm & term = bias.terms[static_cast<size_t>(t)];
-                // Already written as the term, or differing only in case
-                // ("effect" vs "Effect"), which is not an acoustic question;
-                // a split or join is ("open code").
                 if (text == term.text || (n == 1 && letters == term.letters)) {
                     continue;
                 }
-                // An inflection of the term is the term, already written
-                // ("Aiden's", "Effects").
                 if (letters.size() > term.letters.size() &&
-                    letters.compare(0, term.letters.size(), term.letters) == 0) {
-                    const std::string rest = letters.substr(term.letters.size());
-                    if (rest == "s" || rest == "es" || rest == "ed" || rest == "d" || rest == "ing" || rest == "er" ||
-                        rest == "ers") {
-                        continue;
-                    }
+                    letters.compare(0, term.letters.size(), term.letters) == 0 &&
+                    is_inflection_suffix(term.letters, letters.substr(term.letters.size()))) {
+                    continue;
                 }
-                const float rank = rank_of(letters, t);
+                const float rank     = vocabulary_fuzzy_rank(bias, t, letters);
+                const bool  spelling = vocabulary_span_matches_spelling(bias, t, letters);
                 if (rank < 0.0f) {
                     continue;
                 }
-                // A longer span loses to the shorter one inside it that is at
-                // least as close ("an effect" to "effect", "use open code" to
-                // "open code"), so a term never swallows a neighbouring word.
-                if (n > 1) {
-                    const float inner_tail = rank_of(span_letters(a + 1, n - 1), t);
-                    const float inner_head = rank_of(span_letters(a, n - 1), t);
+                if (n > 1 && !spelling) {
+                    const float inner_tail = vocabulary_fuzzy_rank(bias, t, span_letters(a + 1, n - 1));
+                    const float inner_head = vocabulary_fuzzy_rank(bias, t, span_letters(a, n - 1));
                     if ((inner_tail >= 0.0f && inner_tail <= rank) || (inner_head >= 0.0f && inner_head <= rank)) {
                         continue;
                     }
                 }
                 VocabularyCandidate c;
-                c.first = words[static_cast<size_t>(a)].first;
-                c.end   = words[static_cast<size_t>(a + n - 1)].core_end;
-                c.term  = t;
-                c.rank  = rank;
+                c.first    = words[static_cast<size_t>(a)].first;
+                c.end      = words[static_cast<size_t>(a + n - 1)].core_end;
+                c.term     = t;
+                c.rank     = rank;
+                c.spelling = spelling;
                 out.push_back(c);
             }
         }
@@ -502,12 +647,9 @@ int classify_vocabulary_span(const std::vector<VocabularyWord> & span_words,
     if (text == term.text || (n == 1 && letters == term.letters)) {
         return -1;
     }
-    if (letters.size() > term.letters.size() && letters.compare(0, term.letters.size(), term.letters) == 0) {
-        const std::string rest = letters.substr(term.letters.size());
-        if (rest == "s" || rest == "es" || rest == "ed" || rest == "d" || rest == "ing" || rest == "er" ||
-            rest == "ers") {
-            return -1;
-        }
+    if (letters.size() > term.letters.size() && letters.compare(0, term.letters.size(), term.letters) == 0 &&
+        is_inflection_suffix(term.letters, letters.substr(term.letters.size()))) {
+        return -1;
     }
     if (n > 1) {
         for (int a = 0; a < n; ++a) {
@@ -518,33 +660,12 @@ int classify_vocabulary_span(const std::vector<VocabularyWord> & span_words,
             }
         }
     }
-    auto rank_of = [&](const std::string & ls) -> float {
-        for (const VocabularySpelling & s : bias.spellings) {
-            if (s.term == term_index && s.letters == ls) {
-                return 0.0f;
-            }
-        }
-        if (ls == term.letters) {
-            return 0.01f;
-        }
-        const int L = static_cast<int>(term.letters.size());
-        const int S = static_cast<int>(ls.size());
-        if (L < k_vocab_min_fuzzy_letters || S * 2 < L || S > L * 2) {
-            return -1.0f;
-        }
-        const int d_letters = vocabulary_edit_distance(ls, term.letters);
-        const int d_skel    = vocabulary_edit_distance(vocabulary_skeleton(ls), term.skeleton);
-        const int max_skel  = term.skeleton.size() >= 5 ? 1 : 0;
-        if (d_letters > std::max(1, L / 3) && d_skel > max_skel) {
-            return -1.0f;
-        }
-        return static_cast<float>(d_letters) / static_cast<float>(L) + 0.5f * static_cast<float>(d_skel);
-    };
-    const float rank = rank_of(letters);
+    const float rank     = vocabulary_fuzzy_rank(bias, term_index, letters);
+    const bool  spelling = vocabulary_span_matches_spelling(bias, term_index, letters);
     if (rank >= 0.0f) {
-        if (n > 1) {
-            const float inner_tail = rank_of(span_letters(1, n - 1));
-            const float inner_head = rank_of(span_letters(0, n - 1));
+        if (n > 1 && !spelling) {
+            const float inner_tail = vocabulary_fuzzy_rank(bias, term_index, span_letters(1, n - 1));
+            const float inner_head = vocabulary_fuzzy_rank(bias, term_index, span_letters(0, n - 1));
             if ((inner_tail >= 0.0f && inner_tail <= rank) || (inner_head >= 0.0f && inner_head <= rank)) {
                 return -1;
             }

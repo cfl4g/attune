@@ -1,0 +1,435 @@
+Subject: Support Attune's pinned nemotron-3-diarization-F16.gguf and mmap weight loading
+
+Upstream transcribe.cpp 0.6.0's nemotron3_diar loader expects fused
+attn.qkv.weight, 3D diar.upsample.conv.weight, embedded frontend tensors,
+and stt.nemotron3_diar.aosc.* / encoder.* KV keys, and allocates an
+anonymous backend buffer instead of using load_common::load_weights (mmap).
+
+Add a load-time compatibility path for Attune's existing pinned
+nemotron-3-diarization-F16.gguf (split Q/K/V, 3-tap upsample weights,
+stream.* KVs) while keeping upstream's schema primary, and switch
+Nemotron3DiarModel to load_common::load_weights (WeightStorage) like
+sortformer so weights memory-map on Metal instead of adding ~190 MiB to
+peak memory footprint.
+
+diff --git a/src/arch/nemotron3_diar/model.cpp b/src/arch/nemotron3_diar/model.cpp
+index 1984551..a0ab622 100644
+--- a/src/arch/nemotron3_diar/model.cpp
++++ b/src/arch/nemotron3_diar/model.cpp
+@@ -50,12 +50,16 @@ Nemotron3DiarModel::~Nemotron3DiarModel() {
+     if (f32_buffer != nullptr) {
+         transcribe::safe_buffer_free(f32_buffer);
+     }
++    if (legacy_ctx != nullptr) {
++        ggml_free(legacy_ctx);
++    }
++    if (legacy_buffer != nullptr) {
++        transcribe::safe_buffer_free(legacy_buffer);
++    }
+     if (ctx_meta != nullptr) {
+         ggml_free(ctx_meta);
+     }
+-    if (backend_buffer != nullptr) {
+-        transcribe::safe_buffer_free(backend_buffer);
+-    }
++    weight_storage.reset();
+     for (auto it = plan.scheduler_list.rbegin(); it != plan.scheduler_list.rend(); ++it) {
+         transcribe::safe_backend_free(*it);
+     }
+@@ -618,14 +622,16 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+         cfg.normalize    = hp.fe_normalize;
+         cfg.pad_mode     = "constant";
+         cfg.window_type  = "hann_symmetric";
+-        namespace lc     = transcribe::load_common;
+-        if (lc::read_f32_tensor_checked(gguf_data, loader.path(), "frontend.window",
+-                                        static_cast<size_t>(hp.fe_win_length), "nemotron3_diar",
+-                                        cfg.window) != lc::ReadF32Result::Ok ||
+-            lc::read_f32_tensor_checked(gguf_data, loader.path(), "frontend.mel_filterbank",
+-                                        static_cast<size_t>(hp.fe_num_mels) * (hp.fe_n_fft / 2 + 1), "nemotron3_diar",
+-                                        cfg.filterbank) != lc::ReadF32Result::Ok) {
+-            return TRANSCRIBE_ERR_GGUF;
++        namespace lc = transcribe::load_common;
++        if (gguf_find_tensor(gguf_data, "frontend.window") >= 0) {
++            if (lc::read_f32_tensor_checked(gguf_data, loader.path(), "frontend.window",
++                                            static_cast<size_t>(hp.fe_win_length), "nemotron3_diar",
++                                            cfg.window) != lc::ReadF32Result::Ok ||
++                lc::read_f32_tensor_checked(gguf_data, loader.path(), "frontend.mel_filterbank",
++                                            static_cast<size_t>(hp.fe_num_mels) * (hp.fe_n_fft / 2 + 1),
++                                            "nemotron3_diar", cfg.filterbank) != lc::ReadF32Result::Ok) {
++                return TRANSCRIBE_ERR_GGUF;
++            }
+         }
+         m->mel.emplace(cfg);
+     }
+@@ -647,18 +653,67 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+     transcribe::flash::apply_env_overrides(enc_flash, dec_flash);
+     m->use_flash = enc_flash;
+ 
+-    m->backend_buffer = ggml_backend_alloc_ctx_tensors(m->ctx_meta, m->plan.primary);
+-    if (m->backend_buffer == nullptr) {
+-        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "nemotron3_diar: ggml_backend_alloc_ctx_tensors failed");
+-        return TRANSCRIBE_ERR_GGUF;
+-    }
+-    ggml_backend_buffer_set_usage(m->backend_buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+-    if (const transcribe_status st =
+-            transcribe::load_common::stream_tensor_data(loader.path(), gguf_data, m->ctx_meta, "nemotron3_diar");
++    if (const transcribe_status st = transcribe::load_common::load_weights(
++            loader.path(), gguf_data, m->ctx_meta, m->plan, params, "nemotron3_diar", m->weight_storage);
+         st != TRANSCRIBE_OK) {
+         return st;
+     }
+ 
++    // Pack legacy split Q/K/V and 3-tap upsample weights into the fused tensors
++    // expected by build_block / build_step_graph.
++    if (m->weights.upsample_w == nullptr && m->weights.upsample_tap0_w != nullptr) {
++        const size_t n_pack = m->weights.blocks.size() + 1;
++        ggml_init_params ip{ n_pack * ggml_tensor_overhead() + 1024, nullptr, /*no_alloc=*/true };
++        m->legacy_ctx = ggml_init(ip);
++        if (m->legacy_ctx == nullptr) {
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++        const int64_t d  = hp.enc_d_model;
++        const int64_t hd = hp.head_d_model;
++        const int64_t up = hp.upsample_factor;
++        for (size_t i = 0; i < m->weights.blocks.size(); ++i) {
++            auto & b     = m->weights.blocks[i];
++            b.attn_qkv_w = ggml_new_tensor_2d(m->legacy_ctx, b.attn_q_w->type, d, 3 * d);
++        }
++        m->weights.upsample_w =
++            ggml_new_tensor_3d(m->legacy_ctx, m->weights.upsample_tap0_w->type, 3, hd, hd * up);
++        m->legacy_buffer = ggml_backend_alloc_ctx_tensors(m->legacy_ctx, m->plan.primary);
++        if (m->legacy_buffer == nullptr) {
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++        ggml_backend_buffer_set_usage(m->legacy_buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++        std::vector<uint8_t> buf_a;
++        std::vector<uint8_t> buf_b;
++        std::vector<uint8_t> buf_c;
++        std::vector<uint8_t> packed;
++        for (auto & b : m->weights.blocks) {
++            const size_t nb = ggml_nbytes(b.attn_q_w);
++            packed.resize(3 * nb);
++            ggml_backend_tensor_get(b.attn_q_w, packed.data(), 0, nb);
++            ggml_backend_tensor_get(b.attn_k_w, packed.data() + nb, 0, nb);
++            ggml_backend_tensor_get(b.attn_v_w, packed.data() + 2 * nb, 0, nb);
++            ggml_backend_tensor_set(b.attn_qkv_w, packed.data(), 0, packed.size());
++        }
++        {
++            const size_t nb = ggml_nbytes(m->weights.upsample_tap0_w);
++            const size_t es = ggml_type_size(m->weights.upsample_tap0_w->type);
++            buf_a.resize(nb);
++            buf_b.resize(nb);
++            buf_c.resize(nb);
++            ggml_backend_tensor_get(m->weights.upsample_tap0_w, buf_a.data(), 0, nb);
++            ggml_backend_tensor_get(m->weights.upsample_tap1_w, buf_b.data(), 0, nb);
++            ggml_backend_tensor_get(m->weights.upsample_tap2_w, buf_c.data(), 0, nb);
++            packed.resize(3 * nb);
++            const size_t n_elem = static_cast<size_t>(hd) * static_cast<size_t>(hd * up);
++            for (size_t idx = 0; idx < n_elem; ++idx) {
++                std::memcpy(packed.data() + (3 * idx + 0) * es, buf_a.data() + idx * es, es);
++                std::memcpy(packed.data() + (3 * idx + 1) * es, buf_b.data() + idx * es, es);
++                std::memcpy(packed.data() + (3 * idx + 2) * es, buf_c.data() + idx * es, es);
++            }
++            ggml_backend_tensor_set(m->weights.upsample_w, packed.data(), 0, packed.size());
++        }
++    }
++
+     // Host copy of the learned AOSC silence embedding (compress runs on host).
+     m->sil_emb_host.resize(static_cast<size_t>(hp.enc_d_model));
+     ggml_backend_tensor_get(m->weights.sil_emb, m->sil_emb_host.data(), 0, m->sil_emb_host.size() * sizeof(float));
+diff --git a/src/arch/nemotron3_diar/nemotron3_diar.h b/src/arch/nemotron3_diar/nemotron3_diar.h
+index ef1342e..2ba4bd7 100644
+--- a/src/arch/nemotron3_diar/nemotron3_diar.h
++++ b/src/arch/nemotron3_diar/nemotron3_diar.h
+@@ -11,6 +11,7 @@
+ #pragma once
+ 
+ #include "transcribe-backend.h"
++#include "transcribe-load-common.h"
+ #include "transcribe-diarize.h"
+ #include "transcribe-mel.h"
+ #include "transcribe-model.h"
+@@ -33,13 +34,15 @@ struct Nemotron3DiarModel final : public transcribe_model {
+ 
+     ggml_context *          ctx_meta = nullptr;
+     transcribe::BackendPlan plan;
+-    ggml_backend_buffer_t   backend_buffer = nullptr;
++    transcribe::load_common::WeightStorage weight_storage;
+ 
+     // F32 copies of the BF16 / F16 matmul weights (CPU default; see load()),
+     // so every matmul runs with F32 activations like the fp32-compute
+     // reference. The original tensors stay resident in backend_buffer.
+-    ggml_context *        f32_ctx    = nullptr;
+-    ggml_backend_buffer_t f32_buffer = nullptr;
++    ggml_context *        f32_ctx       = nullptr;
++    ggml_backend_buffer_t f32_buffer    = nullptr;
++    ggml_context *        legacy_ctx    = nullptr;
++    ggml_backend_buffer_t legacy_buffer = nullptr;
+ 
+     // Host copy of the learned AOSC silence embedding (compress runs on host).
+     std::vector<float> sil_emb_host;
+diff --git a/src/arch/nemotron3_diar/weights.cpp b/src/arch/nemotron3_diar/weights.cpp
+index 2cf9b2b..3ab28d2 100644
+--- a/src/arch/nemotron3_diar/weights.cpp
++++ b/src/arch/nemotron3_diar/weights.cpp
+@@ -78,39 +78,16 @@ transcribe_status read_hparams(const gguf_context * g, Nemotron3DiarHParams & hp
+     if (const transcribe_status st = kv_str(g, key, hp.field); st != TRANSCRIBE_OK) \
+     return st
+ 
+-    RD_U32("stt.nemotron3_diar.max_speakers", max_speakers);
+-    RD_U32("stt.nemotron3_diar.frame_hop", frame_hop);
+-    RD_U32("stt.nemotron3_diar.output_hop", output_hop);
+-    RD_U32("stt.nemotron3_diar.upsample_factor", upsample_factor);
++    const bool legacy_kv = gguf_find_key(g, "stt.nemotron3_diar.encoder.subsampling_factor") < 0 &&
++                           gguf_find_key(g, "stt.nemotron3_diar.subsampling_factor") >= 0;
+ 
++    RD_U32("stt.nemotron3_diar.max_speakers", max_speakers);
+     RD_U32("stt.nemotron3_diar.encoder.n_layers", enc_n_layers);
+     RD_U32("stt.nemotron3_diar.encoder.d_model", enc_d_model);
+     RD_U32("stt.nemotron3_diar.encoder.n_heads", enc_n_heads);
+     RD_U32("stt.nemotron3_diar.encoder.d_ff", enc_d_ff);
+-    RD_U32("stt.nemotron3_diar.encoder.feat_in", enc_feat_in);
+-    RD_U32("stt.nemotron3_diar.encoder.subsampling_factor", enc_subsampling_factor);
+-    RD_STR("stt.nemotron3_diar.encoder.subsampling", enc_subsampling);
+-    RD_F32("stt.nemotron3_diar.encoder.rope_base", enc_rope_base);
+-    RD_F32("stt.nemotron3_diar.encoder.rotary_fraction", enc_rotary_fraction);
+-    RD_F32("stt.nemotron3_diar.encoder.layer_norm_eps", enc_ln_eps);
+-    RD_STR("stt.nemotron3_diar.encoder.activation", enc_activation);
+     RD_U32("stt.nemotron3_diar.head.d_model", head_d_model);
+ 
+-    RD_U32("stt.nemotron3_diar.aosc.spkcache_sil_frames_per_spk", spkcache_sil_frames_per_spk);
+-    RD_F32("stt.nemotron3_diar.aosc.pred_score_threshold", pred_score_threshold);
+-    RD_F32("stt.nemotron3_diar.aosc.scores_boost_latest", scores_boost_latest);
+-    RD_F32("stt.nemotron3_diar.aosc.sil_threshold", sil_threshold);
+-    RD_F32("stt.nemotron3_diar.aosc.strong_boost_rate", strong_boost_rate);
+-    RD_F32("stt.nemotron3_diar.aosc.weak_boost_rate", weak_boost_rate);
+-    RD_F32("stt.nemotron3_diar.aosc.min_pos_scores_rate", min_pos_scores_rate);
+-    RD_U32("stt.nemotron3_diar.aosc.max_index", max_index);
+-
+-    RD_U32("stt.nemotron3_diar.stream.spkcache_len", stream_spkcache_len);
+-    RD_U32("stt.nemotron3_diar.stream.fifo_len", stream_fifo_len);
+-    RD_U32("stt.nemotron3_diar.stream.chunk_len", stream_chunk_len);
+-    RD_U32("stt.nemotron3_diar.stream.chunk_right_context", stream_chunk_right_context);
+-    RD_U32("stt.nemotron3_diar.stream.spkcache_update_period", stream_spkcache_update_period);
+-
+     RD_U32("stt.frontend.num_mels", fe_num_mels);
+     RD_U32("stt.frontend.sample_rate", fe_sample_rate);
+     RD_U32("stt.frontend.n_fft", fe_n_fft);
+@@ -121,6 +98,61 @@ transcribe_status read_hparams(const gguf_context * g, Nemotron3DiarHParams & hp
+     RD_F32("stt.frontend.dither", fe_dither);
+     RD_F32("stt.frontend.pre_emphasis", fe_pre_emphasis);
+ 
++    if (legacy_kv) {
++        RD_U32("stt.nemotron3_diar.subsampling_factor", enc_subsampling_factor);
++        RD_U32("stt.nemotron3_diar.frame_hop", output_hop);
++        hp.upsample_factor     = hp.enc_subsampling_factor;
++        hp.frame_hop           = hp.fe_hop_length * hp.enc_subsampling_factor;
++        hp.enc_feat_in         = hp.fe_num_mels;
++        hp.enc_subsampling     = "feature_stacking";
++        hp.enc_activation      = "gelu";
++        hp.enc_rotary_fraction = 1.0f;
++        hp.enc_ln_eps          = 1e-5f;
++        RD_F32("stt.nemotron3_diar.encoder.rope_theta", enc_rope_base);
++
++        RD_U32("stt.nemotron3_diar.stream.sil_frames_per_spk", spkcache_sil_frames_per_spk);
++        RD_F32("stt.nemotron3_diar.stream.pred_score_threshold", pred_score_threshold);
++        RD_F32("stt.nemotron3_diar.stream.latest_frames_score_boost", scores_boost_latest);
++        hp.sil_threshold = 0.2f;
++        RD_F32("stt.nemotron3_diar.stream.strong_boost_rate", strong_boost_rate);
++        RD_F32("stt.nemotron3_diar.stream.weak_boost_rate", weak_boost_rate);
++        RD_F32("stt.nemotron3_diar.stream.min_pos_scores_rate", min_pos_scores_rate);
++        hp.max_index = 99999;
++
++        RD_U32("stt.nemotron3_diar.stream.spkcache_len", stream_spkcache_len);
++        RD_U32("stt.nemotron3_diar.stream.offline.fifo_len", stream_fifo_len);
++        RD_U32("stt.nemotron3_diar.stream.offline.chunk_len", stream_chunk_len);
++        RD_U32("stt.nemotron3_diar.stream.offline.right_context", stream_chunk_right_context);
++        RD_U32("stt.nemotron3_diar.stream.offline.spkcache_update_period", stream_spkcache_update_period);
++    } else {
++        RD_U32("stt.nemotron3_diar.frame_hop", frame_hop);
++        RD_U32("stt.nemotron3_diar.output_hop", output_hop);
++        RD_U32("stt.nemotron3_diar.upsample_factor", upsample_factor);
++
++        RD_U32("stt.nemotron3_diar.encoder.feat_in", enc_feat_in);
++        RD_U32("stt.nemotron3_diar.encoder.subsampling_factor", enc_subsampling_factor);
++        RD_STR("stt.nemotron3_diar.encoder.subsampling", enc_subsampling);
++        RD_F32("stt.nemotron3_diar.encoder.rope_base", enc_rope_base);
++        RD_F32("stt.nemotron3_diar.encoder.rotary_fraction", enc_rotary_fraction);
++        RD_F32("stt.nemotron3_diar.encoder.layer_norm_eps", enc_ln_eps);
++        RD_STR("stt.nemotron3_diar.encoder.activation", enc_activation);
++
++        RD_U32("stt.nemotron3_diar.aosc.spkcache_sil_frames_per_spk", spkcache_sil_frames_per_spk);
++        RD_F32("stt.nemotron3_diar.aosc.pred_score_threshold", pred_score_threshold);
++        RD_F32("stt.nemotron3_diar.aosc.scores_boost_latest", scores_boost_latest);
++        RD_F32("stt.nemotron3_diar.aosc.sil_threshold", sil_threshold);
++        RD_F32("stt.nemotron3_diar.aosc.strong_boost_rate", strong_boost_rate);
++        RD_F32("stt.nemotron3_diar.aosc.weak_boost_rate", weak_boost_rate);
++        RD_F32("stt.nemotron3_diar.aosc.min_pos_scores_rate", min_pos_scores_rate);
++        RD_U32("stt.nemotron3_diar.aosc.max_index", max_index);
++
++        RD_U32("stt.nemotron3_diar.stream.spkcache_len", stream_spkcache_len);
++        RD_U32("stt.nemotron3_diar.stream.fifo_len", stream_fifo_len);
++        RD_U32("stt.nemotron3_diar.stream.chunk_len", stream_chunk_len);
++        RD_U32("stt.nemotron3_diar.stream.chunk_right_context", stream_chunk_right_context);
++        RD_U32("stt.nemotron3_diar.stream.spkcache_update_period", stream_spkcache_update_period);
++    }
++
+ #undef RD_U32
+ #undef RD_F32
+ #undef RD_STR
+@@ -164,47 +196,95 @@ transcribe_status build_weights(ggml_context * ctx, const Nemotron3DiarHParams &
+             return TRANSCRIBE_ERR_GGUF;              \
+     } while (0)
+ 
+-    GET(w.fe_window, "frontend.window", hp.fe_win_length, -1);
+-    GET(w.fe_filterbank, "frontend.mel_filterbank", nfr, hp.fe_num_mels);
++    const bool legacy_tensors = ggml_get_tensor(ctx, "enc.pre_encode.proj.weight") == nullptr &&
++                                ggml_get_tensor(ctx, "enc.embed.proj.weight") != nullptr;
+ 
+-    GET(w.pre_encode_proj_w, "enc.pre_encode.proj.weight", fin, d);
+-    GET(w.embed_norm_w, "enc.embed.norm.weight", d, -1);
+-    GET(w.embed_norm_b, "enc.embed.norm.bias", d, -1);
++    if (legacy_tensors) {
++        GET(w.pre_encode_proj_w, "enc.embed.proj.weight", fin, d);
++        GET(w.embed_norm_w, "enc.norm_in.weight", d, -1);
++        GET(w.embed_norm_b, "enc.norm_in.bias", d, -1);
+ 
+-    w.blocks.resize(static_cast<size_t>(hp.enc_n_layers));
+-    for (int i = 0; i < hp.enc_n_layers; ++i) {
+-        Nemotron3DiarBlock & b = w.blocks[static_cast<size_t>(i)];
++        w.blocks.resize(static_cast<size_t>(hp.enc_n_layers));
++        for (int i = 0; i < hp.enc_n_layers; ++i) {
++            Nemotron3DiarBlock & b = w.blocks[static_cast<size_t>(i)];
+ #define GETB(dst, suffix, ...)                                            \
+     do {                                                                  \
+         std::snprintf(name, sizeof(name), "enc.blocks.%d.%s", i, suffix); \
+         GET(dst, name, __VA_ARGS__);                                      \
+     } while (0)
+-        GETB(b.norm1_w, "norm_1.weight", d, -1);
+-        GETB(b.norm1_b, "norm_1.bias", d, -1);
+-        GETB(b.attn_qkv_w, "attn.qkv.weight", d, 3 * d);
+-        GETB(b.attn_out_w, "attn.out.weight", d, d);
+-        GETB(b.attn_out_b, "attn.out.bias", d, -1);
+-        GETB(b.norm2_w, "norm_2.weight", d, -1);
+-        GETB(b.norm2_b, "norm_2.bias", d, -1);
+-        GETB(b.ff_in_w, "ff.in.weight", d, dff);
+-        GETB(b.ff_in_b, "ff.in.bias", dff, -1);
+-        GETB(b.ff_out_w, "ff.out.weight", dff, d);
+-        GETB(b.ff_out_b, "ff.out.bias", d, -1);
++            GETB(b.norm1_w, "norm_attn.weight", d, -1);
++            GETB(b.norm1_b, "norm_attn.bias", d, -1);
++            GETB(b.attn_q_w, "attn.q.weight", d, d);
++            GETB(b.attn_k_w, "attn.k.weight", d, d);
++            GETB(b.attn_v_w, "attn.v.weight", d, d);
++            GETB(b.attn_out_w, "attn.out.weight", d, d);
++            GETB(b.attn_out_b, "attn.out.bias", d, -1);
++            GETB(b.norm2_w, "norm_ff.weight", d, -1);
++            GETB(b.norm2_b, "norm_ff.bias", d, -1);
++            GETB(b.ff_in_w, "ff.in.weight", d, dff);
++            GETB(b.ff_in_b, "ff.in.bias", dff, -1);
++            GETB(b.ff_out_w, "ff.out.weight", dff, d);
++            GETB(b.ff_out_b, "ff.out.bias", d, -1);
+ #undef GETB
+-    }
++        }
++
++        GET(w.final_norm_w, "enc.norm_out.weight", d, -1);
++        GET(w.final_norm_b, "enc.norm_out.bias", d, -1);
+ 
+-    GET(w.final_norm_w, "enc.final_norm.weight", d, -1);
+-    GET(w.final_norm_b, "enc.final_norm.bias", d, -1);
+-
+-    GET(w.enc_proj_w, "diar.encoder_proj.weight", d, hd);
+-    GET(w.enc_proj_b, "diar.encoder_proj.bias", hd, -1);
+-    GET(w.upsample_w, "diar.upsample.conv.weight", 3, hd, hd * up);
+-    GET(w.upsample_b, "diar.upsample.conv.bias", hd * up, -1);
+-    GET(w.fc1_w, "diar.fc1.weight", hd, hd);
+-    GET(w.fc1_b, "diar.fc1.bias", hd, -1);
+-    GET(w.spk_head_w, "diar.single_spk_head.weight", hd, spk);
+-    GET(w.spk_head_b, "diar.single_spk_head.bias", spk, -1);
+-    GET(w.sil_emb, "diar.sil_emb", d, -1);
++        GET(w.enc_proj_w, "diar.proj.weight", d, hd);
++        GET(w.enc_proj_b, "diar.proj.bias", hd, -1);
++        GET(w.upsample_tap0_w, "diar.upsample.tap0.weight", hd, hd * up);
++        GET(w.upsample_tap1_w, "diar.upsample.tap1.weight", hd, hd * up);
++        GET(w.upsample_tap2_w, "diar.upsample.tap2.weight", hd, hd * up);
++        GET(w.upsample_b, "diar.upsample.bias", hd * up, -1);
++        GET(w.fc1_w, "diar.head.dense.weight", hd, hd);
++        GET(w.fc1_b, "diar.head.dense.bias", hd, -1);
++        GET(w.spk_head_w, "diar.head.out.weight", hd, spk);
++        GET(w.spk_head_b, "diar.head.out.bias", spk, -1);
++        GET(w.sil_emb, "diar.silence_emb", d, -1);
++    } else {
++        GET(w.fe_window, "frontend.window", hp.fe_win_length, -1);
++        GET(w.fe_filterbank, "frontend.mel_filterbank", nfr, hp.fe_num_mels);
++
++        GET(w.pre_encode_proj_w, "enc.pre_encode.proj.weight", fin, d);
++        GET(w.embed_norm_w, "enc.embed.norm.weight", d, -1);
++        GET(w.embed_norm_b, "enc.embed.norm.bias", d, -1);
++
++        w.blocks.resize(static_cast<size_t>(hp.enc_n_layers));
++        for (int i = 0; i < hp.enc_n_layers; ++i) {
++            Nemotron3DiarBlock & b = w.blocks[static_cast<size_t>(i)];
++#define GETB(dst, suffix, ...)                                            \
++    do {                                                                  \
++        std::snprintf(name, sizeof(name), "enc.blocks.%d.%s", i, suffix); \
++        GET(dst, name, __VA_ARGS__);                                      \
++    } while (0)
++            GETB(b.norm1_w, "norm_1.weight", d, -1);
++            GETB(b.norm1_b, "norm_1.bias", d, -1);
++            GETB(b.attn_qkv_w, "attn.qkv.weight", d, 3 * d);
++            GETB(b.attn_out_w, "attn.out.weight", d, d);
++            GETB(b.attn_out_b, "attn.out.bias", d, -1);
++            GETB(b.norm2_w, "norm_2.weight", d, -1);
++            GETB(b.norm2_b, "norm_2.bias", d, -1);
++            GETB(b.ff_in_w, "ff.in.weight", d, dff);
++            GETB(b.ff_in_b, "ff.in.bias", dff, -1);
++            GETB(b.ff_out_w, "ff.out.weight", dff, d);
++            GETB(b.ff_out_b, "ff.out.bias", d, -1);
++#undef GETB
++        }
++
++        GET(w.final_norm_w, "enc.final_norm.weight", d, -1);
++        GET(w.final_norm_b, "enc.final_norm.bias", d, -1);
++
++        GET(w.enc_proj_w, "diar.encoder_proj.weight", d, hd);
++        GET(w.enc_proj_b, "diar.encoder_proj.bias", hd, -1);
++        GET(w.upsample_w, "diar.upsample.conv.weight", 3, hd, hd * up);
++        GET(w.upsample_b, "diar.upsample.conv.bias", hd * up, -1);
++        GET(w.fc1_w, "diar.fc1.weight", hd, hd);
++        GET(w.fc1_b, "diar.fc1.bias", hd, -1);
++        GET(w.spk_head_w, "diar.single_spk_head.weight", hd, spk);
++        GET(w.spk_head_b, "diar.single_spk_head.bias", spk, -1);
++        GET(w.sil_emb, "diar.sil_emb", d, -1);
++    }
+ 
+ #undef GET
+     return TRANSCRIBE_OK;
+diff --git a/src/arch/nemotron3_diar/weights.h b/src/arch/nemotron3_diar/weights.h
+index 662334f..32c8d9b 100644
+--- a/src/arch/nemotron3_diar/weights.h
++++ b/src/arch/nemotron3_diar/weights.h
+@@ -83,6 +83,9 @@ struct Nemotron3DiarBlock {
+     ggml_tensor * norm1_w    = nullptr;  // [d]
+     ggml_tensor * norm1_b    = nullptr;  // [d]
+     ggml_tensor * attn_qkv_w = nullptr;  // [d, 3d] (no bias)
++    ggml_tensor * attn_q_w   = nullptr;  // legacy [d, d]
++    ggml_tensor * attn_k_w   = nullptr;  // legacy [d, d]
++    ggml_tensor * attn_v_w   = nullptr;  // legacy [d, d]
+     ggml_tensor * attn_out_w = nullptr;  // [d, d]
+     ggml_tensor * attn_out_b = nullptr;  // [d]
+     ggml_tensor * norm2_w    = nullptr;  // [d]
+@@ -109,8 +112,11 @@ struct Nemotron3DiarWeights {
+ 
+     ggml_tensor * enc_proj_w = nullptr;         // [d, head_d]
+     ggml_tensor * enc_proj_b = nullptr;         // [head_d]
+-    ggml_tensor * upsample_w = nullptr;         // [3, head_d, head_d*upsample]
+-    ggml_tensor * upsample_b = nullptr;         // [head_d*upsample]
++    ggml_tensor * upsample_w      = nullptr;  // [3, head_d, head_d*upsample]
++    ggml_tensor * upsample_tap0_w = nullptr;  // legacy [head_d, head_d*upsample]
++    ggml_tensor * upsample_tap1_w = nullptr;  // legacy [head_d, head_d*upsample]
++    ggml_tensor * upsample_tap2_w = nullptr;  // legacy [head_d, head_d*upsample]
++    ggml_tensor * upsample_b      = nullptr;  // [head_d*upsample]
+     ggml_tensor * fc1_w      = nullptr;         // [head_d, head_d]
+     ggml_tensor * fc1_b      = nullptr;         // [head_d]
+     ggml_tensor * spk_head_w = nullptr;         // [head_d, max_speakers]

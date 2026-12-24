@@ -510,13 +510,14 @@ transcribe_status promote_linears_bf16_to_f32_on_cpu(CanaryQwenModel & m) {
 }
 
 // Loader entry points (forward-declared so we can register `arch` after).
-extern transcribe_status load(Loader &, const transcribe_model_load_params *, transcribe_model **);
+extern transcribe_status load_header(Loader &, const transcribe_model_load_params *, transcribe_model **);
+extern transcribe_status load_weights(Loader &, const transcribe_model_load_params *, transcribe_model *);
 extern transcribe_status init_context(transcribe_model *, const transcribe_session_params *, transcribe_session **);
 extern transcribe_status run(transcribe_session *, const float *, int, const transcribe_run_params *);
 
-transcribe_status load(Loader & loader, const transcribe_model_load_params * params, transcribe_model ** out_model) {
-    const int64_t t_load_start = ggml_time_us();
-
+transcribe_status load_header(Loader &                             loader,
+                              const transcribe_model_load_params * params,
+                              transcribe_model **                  out_model) {
     auto m       = std::make_unique<CanaryQwenModel>();
     m->arch      = &arch;
     m->t_load_us = 0;
@@ -582,6 +583,13 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
     if (auto st = build_static_prompt_segments(*m); st != TRANSCRIBE_OK) {
         return st;
     }
+
+    *out_model = m.release();
+    return TRANSCRIBE_OK;
+}
+
+transcribe_status load_weights(Loader & loader, const transcribe_model_load_params * params, transcribe_model * model) {
+    auto * m = static_cast<CanaryQwenModel *>(model);
 
     // Mel frontend.
     {
@@ -680,8 +688,6 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
         }
     }
 
-    m->t_load_us = ggml_time_us() - t_load_start;
-    *out_model   = m.release();
     return TRANSCRIBE_OK;
 }
 
@@ -794,6 +800,14 @@ transcribe_status run(transcribe_session *          context,
         return mst;
     }
     cc->t_mel_us = ggml_time_us() - t_mel_start;
+    // Dump the full frontend output (what NeMo's preprocessor returns)
+    // before the padding frame is dropped.
+    if (transcribe::debug::enabled()) {
+        const long long shape[2] = { mel_n_mels, mel_n_frames };
+        transcribe::debug::dump_host_f32("enc.mel.in", cc->mel_buf.data(), static_cast<long long>(cc->mel_buf.size()),
+                                         shape, 2, "frontend.mel.norm");
+    }
+    mel_n_frames = cm->mel->drop_nemo_padding_frame(cc->mel_buf, mel_n_frames, static_cast<size_t>(n_samples));
 
     // Encoder.
     if (cc->compute_ctx != nullptr) {
@@ -835,11 +849,6 @@ transcribe_status run(transcribe_session *          context,
     }
 
     ggml_backend_tensor_set(eb.mel_in, cc->mel_buf.data(), 0, cc->mel_buf.size() * sizeof(float));
-    if (transcribe::debug::enabled()) {
-        const long long shape[2] = { mel_n_mels, mel_n_frames };
-        transcribe::debug::dump_host_f32("enc.mel.in", cc->mel_buf.data(), static_cast<long long>(cc->mel_buf.size()),
-                                         shape, 2, "frontend.mel.norm");
-    }
 
     // Upload relative-position embedding.
     if (eb.pos_emb_in != nullptr) {
@@ -1411,7 +1420,7 @@ transcribe_status run_batch(transcribe_session *          session,
         int nm = 0, nf = 0;
         if (cm->mel->compute(pcm[b], static_cast<size_t>(n_samples[b]), mel_bufs[b], nm, nf, /*n_threads=*/1) ==
             TRANSCRIBE_OK) {
-            mel_nf[b] = nf;
+            mel_nf[b] = cm->mel->drop_nemo_padding_frame(mel_bufs[b], nf, static_cast<size_t>(n_samples[b]));
         }
         return true;
     });
@@ -1664,7 +1673,8 @@ transcribe_status run_batch(transcribe_session *          session,
 
 extern const Arch arch = {
     /* .name             = */ "canary_qwen",
-    /* .load             = */ load,
+    /* .load_header      = */ load_header,
+    /* .load_weights     = */ load_weights,
     /* .init_context     = */ init_context,
     /* .run              = */ run,
     /* .run_batch        = */ run_batch,

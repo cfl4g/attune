@@ -13,7 +13,16 @@ function(ggml_add_cpu_backend_features cpu_name arch)
     # from inlining architecture-specific instructions into the score function.
     # Without this, LTO can cause SIGILL when loading backends on older CPUs
     # (e.g., loading power10 backend on power9 crashes before feature check runs).
-    target_compile_options(${GGML_CPU_FEATS_NAME} PRIVATE -fno-lto)
+    set_target_properties(${GGML_CPU_FEATS_NAME} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    if (MSVC)
+        if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            target_compile_options(${GGML_CPU_FEATS_NAME} PRIVATE /clang:-fno-lto)
+        else()
+            target_compile_options(${GGML_CPU_FEATS_NAME} PRIVATE /GL-)
+        endif()
+    else()
+        target_compile_options(${GGML_CPU_FEATS_NAME} PRIVATE -fno-lto)
+    endif()
     target_link_libraries(${cpu_name} PRIVATE ${GGML_CPU_FEATS_NAME})
 endfunction()
 
@@ -117,7 +126,7 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
         if (GGML_ARM_MSVC AND NOT GGML_NATIVE)
             message(FATAL_ERROR "MSVC on ARM requires GGML_NATIVE=ON, use clang for GGML_CPU_ARM_ARCH / GGML_CPU_ALL_VARIANTS")
         else()
-            if (NOT GGML_ARM_MSVC)
+            if (NOT MSVC)
                 check_cxx_compiler_flag(-mfp16-format=ieee GGML_COMPILER_SUPPORTS_FP16_FORMAT_I3E)
                 if (NOT "${GGML_COMPILER_SUPPORTS_FP16_FORMAT_I3E}" STREQUAL "")
                     list(APPEND ARCH_FLAGS -mfp16-format=ieee)
@@ -255,6 +264,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
                 endif()
             endif()
 
+            if (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+                list(TRANSFORM ARCH_FLAGS PREPEND "/clang:")
+            endif()
             message(STATUS "Checking for ARM features using flags:")
             foreach(flag IN LISTS ARCH_FLAGS)
                 message(STATUS "  ${flag}")
@@ -337,6 +349,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
             endif()
             if (GGML_AVX_VNNI)
                 list(APPEND ARCH_DEFINITIONS __AVXVNNI__ GGML_AVX_VNNI)
+                if (CMAKE_C_COMPILER_ID STREQUAL "Clang")
+                    list(APPEND ARCH_FLAGS /clang:-mavxvnni)
+                endif()
             endif()
             if (GGML_BMI2)
                 # MSVC does not define macro __BMI2__
@@ -593,7 +608,12 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
             foreach (ZHW RANGE 15 17)
                 if(DEFINED GGML_INTERNAL_Z${ZHW})
                     message(STATUS "z${ZHW} cross-compile target")
-                    list(APPEND ARCH_FLAGS -march=z${ZHW})
+                    if (ZHW EQUAL 17)
+                        # z17 is an alias of arch15, use the arch level for wider toolchain support
+                        list(APPEND ARCH_FLAGS -march=arch15)
+                    else()
+                        list(APPEND ARCH_FLAGS -march=z${ZHW})
+                    endif()
                 endif()
             endforeach()
         endif()
@@ -630,7 +650,7 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
 
         set(GGML_CPU_KLEIDIAI_AARCH64 OFF)
         if (GGML_SYSTEM_ARCH STREQUAL "ARM" AND
-            (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$") AND
+            (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|OHOS)$") AND
             (CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64|arm64-v8a)$" OR
              CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR
              CMAKE_GENERATOR_PLATFORM_LWR STREQUAL "arm64" OR
@@ -645,9 +665,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
 
         # Fetch KleidiAI sources:
         include(FetchContent)
-        set(KLEIDIAI_COMMIT_TAG "v1.24.0")
+        set(KLEIDIAI_COMMIT_TAG "v1.32.0")
         set(KLEIDIAI_DOWNLOAD_URL "https://github.com/ARM-software/kleidiai/releases/download/${KLEIDIAI_COMMIT_TAG}/kleidiai-${KLEIDIAI_COMMIT_TAG}-src.tar.gz")
-        set(KLEIDIAI_RELEASE_ARCHIVE_MD5  "2f02ebe29573d45813e671eb304f2a00")
+        set(KLEIDIAI_RELEASE_ARCHIVE_MD5  "05f1953428ffe8e8c7f585dc6d508887")
 
         set(KLEIDIAI_FETCH_ARGS
             URL ${KLEIDIAI_DOWNLOAD_URL}

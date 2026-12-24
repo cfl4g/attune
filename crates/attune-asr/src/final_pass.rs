@@ -15,7 +15,7 @@
 //!   windows cut through words); each chunk is one Whisper window, decoded
 //!   alone without timestamp tokens and timed word by word by
 //!   cross-attention alignment
-//!   (`vendor/patches/transcribe.cpp/0003-whisper-word-timings.patch`).
+//!   (`vendor/patches/transcribe.cpp/0002-whisper-word-timings.patch`).
 //!
 //! The meeting's terms bias Parakeet v3 and go into Whisper's prompt
 //! ([`crate::vocabulary`]); then the whole meeting's words are spelled as

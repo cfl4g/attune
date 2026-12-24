@@ -14,6 +14,7 @@
 #include "decoder.h"
 
 #include "parakeet.h"
+#include "transcribe-allowed-languages.h"
 #include "transcribe-batch-util.h"
 #include "transcribe-debug.h"
 #include "transcribe-log.h"
@@ -291,14 +292,15 @@ bool build_pred_weights(HostPredictor & p) {
 namespace {
 
 struct JointGraph {
-    ggml_context *        ctx     = nullptr;
-    ggml_backend_t        backend = nullptr;  // BORROWED (PredGraph's); NOT freed here
-    ggml_backend_buffer_t buf     = nullptr;
-    ggml_cgraph *         graph   = nullptr;
-    ggml_tensor *         pred_in = nullptr;  // [pred_hidden] fp32 input (decoder out)
-    ggml_tensor *         enc_in  = nullptr;  // [joint_h] fp32 input (enc_proj frame)
-    ggml_tensor *         logits  = nullptr;  // [joint_n] fp32 output
-    bool                  ready   = false;
+    ggml_context *        ctx       = nullptr;
+    ggml_backend_t        backend   = nullptr;  // BORROWED (PredGraph's); NOT freed here
+    ggml_backend_buffer_t buf       = nullptr;
+    ggml_cgraph *         graph     = nullptr;
+    ggml_tensor *         pred_in   = nullptr;  // [joint_h] if projected else [pred_hidden]
+    ggml_tensor *         enc_in    = nullptr;  // [joint_h, batch] fp32 input
+    ggml_tensor *         logits    = nullptr;  // [joint_n, batch] fp32 output
+    bool                  projected = false;
+    bool                  ready     = false;
 
     JointGraph() = default;
 
@@ -316,18 +318,28 @@ struct JointGraph {
     JointGraph & operator=(const JointGraph &) = delete;
 };
 
-// Build the full joint graph on the shared `backend` (PredGraph's pool).
-// Returns false if the resident weights are absent or any ggml step
-// fails (→ hard decode error).
-bool build_joint_graph(JointGraph & g, const HostJoint & j, ggml_backend_t backend) {
-    if (backend == nullptr) {
+// Build the joint graph on the shared `backend` (PredGraph's pool).
+// When `projected` is true (batched RNN-T), `pred_in` is the pre-projected
+// [joint_h] vector cached in PredGraph across speculative frames; when false
+// (B=1 TDT/large-vocab, where duration jumps make ~95% of steps emit tokens),
+// `pred_in` is the raw [pred_hidden] LSTM hidden state projected here.
+bool build_joint_graph(JointGraph &      g,
+                       const HostJoint & j,
+                       ggml_backend_t    backend,
+                       int               batch_size = 1,
+                       bool              projected  = false) {
+    if (backend == nullptr || batch_size < 1) {
         return false;
     }
-    if (!j.w_ready || j.gw_w == nullptr || j.gw_b == nullptr || j.g_pred_w == nullptr || j.g_pred_b == nullptr) {
+    if (!j.w_ready || j.gw_w == nullptr || j.gw_b == nullptr) {
+        return false;
+    }
+    if (!projected && (j.g_pred_w == nullptr || j.g_pred_b == nullptr)) {
         return false;
     }
 
-    g.backend = backend;  // borrowed
+    g.backend   = backend;  // borrowed
+    g.projected = projected;
 
     auto fail = [&]() -> bool {
         if (g.buf != nullptr) {
@@ -355,15 +367,15 @@ bool build_joint_graph(JointGraph & g, const HostJoint & j, ggml_backend_t backe
         return fail();
     }
 
-    g.pred_in = ggml_new_tensor_1d(g.ctx, GGML_TYPE_F32, j.pred_hidden);
+    g.pred_in = ggml_new_tensor_1d(g.ctx, GGML_TYPE_F32, projected ? j.joint_h : j.pred_hidden);
     ggml_set_input(g.pred_in);
-    g.enc_in = ggml_new_tensor_1d(g.ctx, GGML_TYPE_F32, j.joint_h);
+    g.enc_in = ggml_new_tensor_2d(g.ctx, GGML_TYPE_F32, j.joint_h, batch_size);
     ggml_set_input(g.enc_in);
 
-    // pred_proj = pred_w @ pred_in + pred_b   [joint_h]
-    ggml_tensor * pred_proj = ggml_add(g.ctx, ggml_mul_mat(g.ctx, j.g_pred_w, g.pred_in), j.g_pred_b);
-    // summed = enc_proj + pred_proj           [joint_h]
-    ggml_tensor * summed    = ggml_add(g.ctx, g.enc_in, pred_proj);
+    ggml_tensor * pred_proj =
+        projected ? g.pred_in : ggml_add(g.ctx, ggml_mul_mat(g.ctx, j.g_pred_w, g.pred_in), j.g_pred_b);
+    // summed = enc_proj + pred_proj           [joint_h, batch_size]
+    ggml_tensor * summed = ggml_add(g.ctx, g.enc_in, pred_proj);
     // activation — loader allow-list guarantees exactly one of relu/sigmoid/tanh.
     ggml_tensor * activated;
     if (j.activation == "relu") {
@@ -425,14 +437,15 @@ struct PredGraph {
     ggml_backend_buffer_t      buf     = nullptr;
     ggml_cgraph *              graph   = nullptr;
     ggml_threadpool_t          tp      = nullptr;
-    ggml_tensor *              x       = nullptr;  // [H] input embedding
-    std::vector<ggml_tensor *> ph;                 // [H] prev hidden per layer (input)
-    std::vector<ggml_tensor *> pc;                 // [H] prev cell   per layer (input)
-    std::vector<ggml_tensor *> nh;                 // [H] new  hidden per layer (output)
-    std::vector<ggml_tensor *> nc;                 // [H] new  cell   per layer (output)
-    int                        H     = 0;
-    int                        L     = 0;
-    bool                       ready = false;
+    ggml_tensor *              x       = nullptr;    // [H] input embedding
+    std::vector<ggml_tensor *> ph;                   // [H] prev hidden per layer (input)
+    std::vector<ggml_tensor *> pc;                   // [H] prev cell   per layer (input)
+    std::vector<ggml_tensor *> nh;                   // [H] new  hidden per layer (output)
+    std::vector<ggml_tensor *> nc;                   // [H] new  cell   per layer (output)
+    ggml_tensor *              projected = nullptr;  // optional [joint_h] predictor projection
+    int                        H         = 0;
+    int                        L         = 0;
+    bool                       ready     = false;
 
     PredGraph() = default;
 
@@ -456,8 +469,11 @@ struct PredGraph {
 // Build the per-call LSTM graph around the resident p.lstm[*].g_Wx/g_Wh/g_b.
 // Returns false if the resident weights are absent or any ggml step fails
 // (→ hard decode error). n_threads is the resolved (>0) thread count.
-bool build_pred_graph(PredGraph & g, const HostPredictor & p, int n_threads) {
+bool build_pred_graph(PredGraph & g, const HostPredictor & p, int n_threads, const HostJoint * joint = nullptr) {
     if (!p.lstm_ready) {
+        return false;
+    }
+    if (joint != nullptr && (!joint->w_ready || joint->g_pred_w == nullptr || joint->g_pred_b == nullptr)) {
         return false;
     }
     const int H = p.pred_hidden;
@@ -481,9 +497,10 @@ bool build_pred_graph(PredGraph & g, const HostPredictor & p, int n_threads) {
             safe_backend_free(g.backend);
             g.backend = nullptr;
         }
-        g.x     = nullptr;
-        g.graph = nullptr;
-        g.ready = false;
+        g.x         = nullptr;
+        g.projected = nullptr;
+        g.graph     = nullptr;
+        g.ready     = false;
         g.ph.clear();
         g.pc.clear();
         g.nh.clear();
@@ -570,6 +587,11 @@ bool build_pred_graph(PredGraph & g, const HostPredictor & p, int n_threads) {
         in = g.nh[l];
     }
 
+    if (joint != nullptr) {
+        g.projected = ggml_add(g.ctx, ggml_mul_mat(g.ctx, joint->g_pred_w, in), joint->g_pred_b);
+        ggml_set_output(g.projected);
+    }
+
     g.buf = ggml_backend_alloc_ctx_tensors(g.ctx, g.backend);
     if (g.buf == nullptr) {
         return fail();
@@ -579,6 +601,9 @@ bool build_pred_graph(PredGraph & g, const HostPredictor & p, int n_threads) {
     for (int l = 0; l < L; ++l) {
         ggml_build_forward_expand(g.graph, g.nh[l]);
         ggml_build_forward_expand(g.graph, g.nc[l]);
+    }
+    if (g.projected != nullptr) {
+        ggml_build_forward_expand(g.graph, g.projected);
     }
     g.ready = true;
     return true;
@@ -815,15 +840,18 @@ const float * predictor_step_ggml(const HostPredictor & predictor,
     }
 
     // Embed lookup (or start-state zeros).
+    const size_t  hb    = static_cast<size_t>(H) * sizeof(float);
+    const float * x_src = nullptr;
     if (last_token < 0) {
         std::fill_n(scratch_x.data(), H, 0.0f);
+        x_src = scratch_x.data();
     } else {
-        const size_t row_off = static_cast<size_t>(last_token) * static_cast<size_t>(H);
-        std::memcpy(scratch_x.data(), predictor.embed_w.data() + row_off, static_cast<size_t>(H) * sizeof(float));
+        x_src = predictor.embed_w.data() + static_cast<size_t>(last_token) * static_cast<size_t>(H);
+        if (transcribe::debug::enabled()) {
+            std::memcpy(scratch_x.data(), x_src, hb);
+        }
     }
-
-    const size_t hb = static_cast<size_t>(H) * sizeof(float);
-    ggml_backend_tensor_set(g.x, scratch_x.data(), 0, hb);
+    ggml_backend_tensor_set(g.x, x_src, 0, hb);
     for (int l = 0; l < g.L; ++l) {
         ggml_backend_tensor_set(g.ph[l], prev_state.h[static_cast<size_t>(l)].data(), 0, hb);
         ggml_backend_tensor_set(g.pc[l], prev_state.c[static_cast<size_t>(l)].data(), 0, hb);
@@ -841,36 +869,7 @@ const float * predictor_step_ggml(const HostPredictor & predictor,
     return new_state.h.back().data();
 }
 
-// Run the joint network for one decode step.
-//
-// `enc_proj` is the precomputed encoder projection for this frame
-// (enc_w @ enc_frame + enc_b, joint_h floats); the caller batches all
-// T_enc projections via one GEMM (precompute_enc_proj_ggml) before the
-// loop. The graph computes:
-//   pred_proj = pred_w @ pred_state + pred_b     [joint_h]
-//   summed    = enc_proj + pred_proj             [joint_h]
-//   activated = activation(summed)               [joint_h]
-//   logits    = out_w @ activated   + out_b      [joint_n]
-// Activation is one of {relu, sigmoid, tanh} (loader allow-list). Returns
-// false if the graph compute fails.
-bool joint_step(const HostJoint &    j,
-                const JointGraph &   g,
-                const float *        enc_proj,
-                const float *        pred_state,
-                std::vector<float> & out_logits) {
-    if (static_cast<int>(out_logits.size()) < j.joint_n) {
-        out_logits.resize(static_cast<size_t>(j.joint_n));
-    }
-
-    // Full joint on the shared decoder pool, one graph, one dispatch.
-    ggml_backend_tensor_set(g.pred_in, pred_state, 0, static_cast<size_t>(j.pred_hidden) * sizeof(float));
-    ggml_backend_tensor_set(g.enc_in, enc_proj, 0, static_cast<size_t>(j.joint_h) * sizeof(float));
-    if (const ggml_status gs = ggml_backend_graph_compute(g.backend, g.graph); gs != GGML_STATUS_SUCCESS) {
-        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: joint compute failed (%d)", static_cast<int>(gs));
-        return false;
-    }
-    ggml_backend_tensor_get(g.logits, out_logits.data(), 0, static_cast<size_t>(j.joint_n) * sizeof(float));
-
+void normalize_joint_dump(const HostJoint & j, float * out_logits) {
     // log_softmax over the full joint output matches NeMo's CPU-inference
     // representation of joint_after_projection. It is a uniform per-row
     // shift, so it leaves token/duration argmax AND token_confidence
@@ -894,8 +893,68 @@ bool joint_step(const HostJoint &    j,
             out_logits[i] -= log_sum;
         }
     }
-    return true;
 }
+
+// Speculate across consecutive encoder frames while the predictor is unchanged.
+// A token invalidates every remaining lane; blanks can reuse any covered frame,
+// including TDT duration jumps. The caller still owns every state/budget advance.
+struct GreedyJoint {
+    // Large vocabularies and multi-frame TDT jumps make discarded speculative
+    // logits costlier than the saved dispatches; project inside JointGraph and
+    // evaluate one joint column per dispatch.
+    explicit GreedyJoint(int joint_n, bool short_hops = true) :
+        batch_size(joint_n <= 2048 && short_hops ? 4 : 1),
+        cached(static_cast<size_t>(batch_size) * static_cast<size_t>(joint_n)) {}
+
+    const int          batch_size;
+    int                first      = 0;
+    int                end        = 0;
+    int                dispatches = 0;
+    std::vector<float> cached;
+
+    const float * step(const HostJoint &          j,
+                       JointGraph &               graph,
+                       const PredGraph &          pred,
+                       const float *              pred_state,
+                       const std::vector<float> & enc,
+                       int                        frame,
+                       int                        frames,
+                       bool                       predictor_changed) {
+        if (predictor_changed) {
+            if (graph.projected) {
+                ggml_backend_tensor_copy(pred.projected, graph.pred_in);
+            } else {
+                ggml_backend_tensor_set(graph.pred_in, pred_state, 0,
+                                        static_cast<size_t>(j.pred_hidden) * sizeof(float));
+            }
+            end = 0;
+        }
+        if (frame < first || frame >= end) {
+            first                  = frame;
+            end                    = std::min(frames, frame + batch_size);
+            const size_t row_bytes = static_cast<size_t>(j.joint_h) * sizeof(float);
+            ggml_backend_tensor_set(graph.enc_in, enc.data() + static_cast<size_t>(frame) * j.joint_h, 0,
+                                    static_cast<size_t>(end - first) * row_bytes);
+            // Fixed-width graph: pad the tail with the final valid frame. These
+            // lanes are never consumed, and cannot read beyond the encoder.
+            for (int lane = end - first; lane < batch_size; ++lane) {
+                ggml_backend_tensor_set(graph.enc_in, enc.data() + static_cast<size_t>(end - 1) * j.joint_h,
+                                        static_cast<size_t>(lane) * row_bytes, row_bytes);
+            }
+            if (const ggml_status gs = ggml_backend_graph_compute(graph.backend, graph.graph);
+                gs != GGML_STATUS_SUCCESS) {
+                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: joint compute failed (%d)",
+                        static_cast<int>(gs));
+                return nullptr;
+            }
+            ++dispatches;
+            ggml_backend_tensor_get(graph.logits, cached.data(), 0, cached.size() * sizeof(float));
+        }
+        float * row = cached.data() + static_cast<size_t>(frame - first) * j.joint_n;
+        normalize_joint_dump(j, row);
+        return row;
+    }
+};
 
 // Compute the per-utterance encoder projection out[T, joint_h] =
 // enc_out[T, d_enc] @ enc_w^T + enc_b as a single GEMM on `backend`
@@ -969,6 +1028,12 @@ int argmax_range(const float * data, int n) {
     return best_i;
 }
 
+// Token argmax under an optional script mask (allowed_languages). Without a
+// mask, or with nothing blocked, it is argmax_range.
+int argmax_tokens(const float * data, int n, const allowed::ScriptMask * mask) {
+    return mask != nullptr && mask->active() ? mask->argmax(data, n) : argmax_range(data, n);
+}
+
 // Entropy-based confidence over a token-logit slice. Mirrors the
 // reference ParakeetTDT.decode_greedy path:
 //
@@ -1018,13 +1083,14 @@ float token_confidence(const float * token_logits, int n_token_classes, std::vec
 // Greedy decode driver
 // ---------------------------------------------------------------------------
 
-transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
-                                    const float *              enc_out,
-                                    int                        T_enc,
-                                    int                        d_enc,
-                                    int                        n_threads,
-                                    std::vector<TdtToken> &    out_tokens,
-                                    DecodeCapture *            capture) {
+transcribe_status decode_tdt_greedy(const HostDecoderWeights &  w,
+                                    const float *               enc_out,
+                                    int                         T_enc,
+                                    int                         d_enc,
+                                    int                         n_threads,
+                                    std::vector<TdtToken> &     out_tokens,
+                                    DecodeCapture *             capture,
+                                    const allowed::ScriptMask * mask) {
     if (enc_out == nullptr || T_enc <= 0 || d_enc <= 0) {
         return TRANSCRIBE_ERR_INVALID_ARG;
     }
@@ -1048,11 +1114,14 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
     // declared first so it is destroyed LAST (jg's buffer lives on pg's
     // backend). Built per decode call, reentrant. A build failure is a
     // hard decode error.
-    PredGraph  pg;
-    JointGraph jg;
-    build_pred_graph(pg, w.predictor, nt);
+    PredGraph   pg;
+    JointGraph  jg;
+    GreedyJoint joint(w.joint.joint_n, std::all_of(w.tdt_durations.begin(), w.tdt_durations.end(),
+                                                   [](int duration) { return duration <= 1; }));
+    const bool  cache_pred_proj = joint.batch_size > 1;
+    build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
     if (pg.ready) {
-        build_joint_graph(jg, w.joint, pg.backend);
+        build_joint_graph(jg, w.joint, pg.backend, joint.batch_size, cache_pred_proj);
     }
     if (!pg.ready || !jg.ready) {
         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: ggml decode graph build failed");
@@ -1071,7 +1140,6 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
 
     // Precompute encoder projections for all T_enc frames (decode-state
     // independent; one sgemm before the loop). See precompute_enc_proj_ggml.
-    const int          joint_h = w.joint.joint_h;
     std::vector<float> enc_proj_all;
     const int64_t      t_enc_proj_start = ggml_time_us();
     if (!precompute_enc_proj_ggml(w.joint, pg.backend, enc_out, T_enc, d_enc, enc_proj_all)) {
@@ -1083,7 +1151,6 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
     // Per-call scratch reused across every decode step.
     std::vector<float> scratch_x;
     std::vector<float> scratch_probs;
-    std::vector<float> logits;
 
     int last_token  = -1;  // sentinel: no previous token (start state)
     int step        = 0;
@@ -1109,8 +1176,9 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
         ++iter;
 
         // ----- Predictor (one LSTM step) -----
-        const int64_t t0 = ggml_time_us();
-        const float * decoder_out;
+        const int64_t t0                = ggml_time_us();
+        const bool    predictor_changed = predictor_dirty;
+        const float * decoder_out       = nullptr;
         if (predictor_dirty) {
             decoder_out = predictor_step_ggml(w.predictor, pg, last_token, state, next_state, scratch_x);
             if (decoder_out == nullptr) {
@@ -1123,8 +1191,9 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
         const int64_t t1 = ggml_time_us();
 
         // ----- Joint (using precomputed encoder projection) -----
-        const float * enc_proj = enc_proj_all.data() + static_cast<size_t>(step) * static_cast<size_t>(joint_h);
-        if (!joint_step(w.joint, jg, enc_proj, decoder_out, logits)) {
+        const float * token_logits =
+            joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc, predictor_changed);
+        if (token_logits == nullptr) {
             return TRANSCRIBE_ERR_BACKEND;
         }
         const int64_t t2 = ggml_time_us();
@@ -1132,10 +1201,9 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
         t_joint_us += t2 - t1;
 
         // ----- Argmax (token + duration) -----
-        const float * token_logits    = logits.data();
-        const float * duration_logits = logits.data() + n_token_cls;
+        const float * duration_logits = token_logits + n_token_cls;
 
-        const int pred_token = argmax_range(token_logits, n_token_cls);
+        const int pred_token = argmax_tokens(token_logits, n_token_cls, mask);
         const int decision   = argmax_range(duration_logits, n_dur);
         const int duration   = w.tdt_durations[static_cast<size_t>(decision)];
 
@@ -1157,7 +1225,7 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
             }
 
             const long long s_n = w.joint.joint_n;
-            transcribe::debug::dump_host_f32("dec.joint.0", logits.data(), s_n, &s_n, 1, "decoder.joint");
+            transcribe::debug::dump_host_f32("dec.joint.0", token_logits, s_n, &s_n, 1, "decoder.joint");
         }
 
         // ----- TDT emit + state advance -----
@@ -1229,6 +1297,7 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
                 max_iters);
         return TRANSCRIBE_ERR_BACKEND;
     }
+    log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG, "decoder: joint dispatches=%d batch=%d", joint.dispatches, joint.batch_size);
     if (capture != nullptr) {
         capture->enc_proj             = std::move(enc_proj_all);
         capture->enc_proj_first_frame = 0;
@@ -1260,13 +1329,14 @@ transcribe_status decode_tdt_greedy(const HostDecoderWeights & w,
 // duration). Matches the reference dump points (`dec.embed.0`,
 // `dec.lstm.{layer}.{h,c}.0`, `dec.joint.0`) emitted on iter 1.
 
-transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
-                                     const float *              enc_out,
-                                     int                        T_enc,
-                                     int                        d_enc,
-                                     int                        n_threads,
-                                     std::vector<TdtToken> &    out_tokens,
-                                     DecodeCapture *            capture) {
+transcribe_status decode_rnnt_greedy(const HostDecoderWeights &  w,
+                                     const float *               enc_out,
+                                     int                         T_enc,
+                                     int                         d_enc,
+                                     int                         n_threads,
+                                     std::vector<TdtToken> &     out_tokens,
+                                     DecodeCapture *             capture,
+                                     const allowed::ScriptMask * mask) {
     if (enc_out == nullptr || T_enc <= 0 || d_enc <= 0) {
         return TRANSCRIBE_ERR_INVALID_ARG;
     }
@@ -1285,11 +1355,13 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
     const int blank_id    = w.blank_id;
 
     // Per-call decode graphs (see decode_tdt_greedy for the lifecycle).
-    PredGraph  pg;
-    JointGraph jg;
-    build_pred_graph(pg, w.predictor, nt);
+    PredGraph   pg;
+    JointGraph  jg;
+    GreedyJoint joint(w.joint.joint_n);
+    const bool  cache_pred_proj = joint.batch_size > 1;
+    build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
     if (pg.ready) {
-        build_joint_graph(jg, w.joint, pg.backend);
+        build_joint_graph(jg, w.joint, pg.backend, joint.batch_size, cache_pred_proj);
     }
     if (!pg.ready || !jg.ready) {
         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: ggml decode graph build failed");
@@ -1302,7 +1374,6 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
     next_state.reset(n_layers, H);
 
     // Precompute encoder projections for all T_enc frames (same as TDT).
-    const int          joint_h = w.joint.joint_h;
     std::vector<float> enc_proj_all;
     const int64_t      t_enc_proj_start = ggml_time_us();
     if (!precompute_enc_proj_ggml(w.joint, pg.backend, enc_out, T_enc, d_enc, enc_proj_all)) {
@@ -1313,7 +1384,6 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
 
     std::vector<float> scratch_x;
     std::vector<float> scratch_probs;
-    std::vector<float> logits;
 
     int last_token  = -1;
     int step        = 0;
@@ -1331,8 +1401,9 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
     while (step < T_enc && iter < max_iters) {
         ++iter;
 
-        const int64_t t0 = ggml_time_us();
-        const float * decoder_out;
+        const int64_t t0                = ggml_time_us();
+        const bool    predictor_changed = predictor_dirty;
+        const float * decoder_out       = nullptr;
         if (predictor_dirty) {
             decoder_out = predictor_step_ggml(w.predictor, pg, last_token, state, next_state, scratch_x);
             if (decoder_out == nullptr) {
@@ -1344,17 +1415,16 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
         }
         const int64_t t1 = ggml_time_us();
 
-        const float * enc_proj = enc_proj_all.data() + static_cast<size_t>(step) * static_cast<size_t>(joint_h);
-        if (!joint_step(w.joint, jg, enc_proj, decoder_out, logits)) {
+        // RNNT joint output is just `n_token_cls` floats (no duration extras).
+        const float * token_logits =
+            joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc, predictor_changed);
+        if (token_logits == nullptr) {
             return TRANSCRIBE_ERR_BACKEND;
         }
         const int64_t t2 = ggml_time_us();
         t_pred_us += t1 - t0;
         t_joint_us += t2 - t1;
-
-        // RNNT joint output is just `n_token_cls` floats (no duration extras).
-        const float * token_logits = logits.data();
-        const int     pred_token   = argmax_range(token_logits, n_token_cls);
+        const int pred_token = argmax_tokens(token_logits, n_token_cls, mask);
 
         if (iter == 1 && transcribe::debug::enabled()) {
             const long long s_h = H;
@@ -1368,7 +1438,7 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
                 transcribe::debug::dump_host_f32(name_c, next_state.c[layer].data(), s_h, &s_h, 1, "decoder.lstm");
             }
             const long long s_n = w.joint.joint_n;
-            transcribe::debug::dump_host_f32("dec.joint.0", logits.data(), s_n, &s_n, 1, "decoder.joint");
+            transcribe::debug::dump_host_f32("dec.joint.0", token_logits, s_n, &s_n, 1, "decoder.joint");
         }
 
         const bool is_blank = (pred_token == blank_id);
@@ -1415,6 +1485,7 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
                 max_iters);
         return TRANSCRIBE_ERR_BACKEND;
     }
+    log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG, "decoder: joint dispatches=%d batch=%d", joint.dispatches, joint.batch_size);
     if (capture != nullptr) {
         capture->enc_proj             = std::move(enc_proj_all);
         capture->enc_proj_first_frame = 0;
@@ -1430,16 +1501,17 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & w,
 // LSTM state (state_io) and previous token (last_token_io). The
 // chunk's encoder frames are decoded in stream-wide coordinates
 // (step_at_emit = frame_offset + local_step). No timing log.
-transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
-                                               const float *              enc_out,
-                                               int                        T_enc_new,
-                                               int                        d_enc,
-                                               LstmState &                state_io,
-                                               int &                      last_token_io,
-                                               int                        frame_offset,
-                                               int                        n_threads,
-                                               std::vector<TdtToken> &    out_tokens,
-                                               DecodeCapture *            capture) {
+transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights &  w,
+                                               const float *               enc_out,
+                                               int                         T_enc_new,
+                                               int                         d_enc,
+                                               LstmState &                 state_io,
+                                               int &                       last_token_io,
+                                               int                         frame_offset,
+                                               int                         n_threads,
+                                               std::vector<TdtToken> &     out_tokens,
+                                               DecodeCapture *             capture,
+                                               const allowed::ScriptMask * mask) {
     if (enc_out == nullptr || T_enc_new <= 0 || d_enc <= 0) {
         return TRANSCRIBE_ERR_INVALID_ARG;
     }
@@ -1468,11 +1540,13 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
     const int blank_id    = w.blank_id;
 
     // Per-call decode graphs (see decode_tdt_greedy for the lifecycle).
-    PredGraph  pg;
-    JointGraph jg;
-    build_pred_graph(pg, w.predictor, nt);
+    PredGraph   pg;
+    JointGraph  jg;
+    GreedyJoint joint(w.joint.joint_n);
+    const bool  cache_pred_proj = joint.batch_size > 1;
+    build_pred_graph(pg, w.predictor, nt, cache_pred_proj ? &w.joint : nullptr);
     if (pg.ready) {
-        build_joint_graph(jg, w.joint, pg.backend);
+        build_joint_graph(jg, w.joint, pg.backend, joint.batch_size, cache_pred_proj);
     }
     if (!pg.ready || !jg.ready) {
         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: ggml decode graph build failed");
@@ -1509,7 +1583,6 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
 
     std::vector<float> scratch_x;
     std::vector<float> scratch_probs;
-    std::vector<float> logits;
 
     int last_token  = last_token_io;
     int step        = 0;
@@ -1523,7 +1596,8 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
     while (step < T_enc_new && iter < max_iters) {
         ++iter;
 
-        const float * decoder_out;
+        const bool    predictor_changed = predictor_dirty;
+        const float * decoder_out       = nullptr;
         if (predictor_dirty) {
             decoder_out = predictor_step_ggml(w.predictor, pg, last_token, state, next_state, scratch_x);
             if (decoder_out == nullptr) {
@@ -1534,13 +1608,12 @@ transcribe_status decode_rnnt_greedy_streaming(const HostDecoderWeights & w,
             decoder_out = next_state.h.back().data();
         }
 
-        const float * enc_proj = enc_proj_all.data() + static_cast<size_t>(step) * static_cast<size_t>(joint_h);
-        if (!joint_step(w.joint, jg, enc_proj, decoder_out, logits)) {
+        const float * token_logits =
+            joint.step(w.joint, jg, pg, decoder_out, enc_proj_all, step, T_enc_new, predictor_changed);
+        if (token_logits == nullptr) {
             return TRANSCRIBE_ERR_BACKEND;
         }
-
-        const float * token_logits = logits.data();
-        const int     pred_token   = argmax_range(token_logits, n_token_cls);
+        const int pred_token = argmax_tokens(token_logits, n_token_cls, mask);
 
         const bool is_blank = (pred_token == blank_id);
         if (is_blank) {
@@ -1625,12 +1698,13 @@ transcribe_status seed_rnnt_predictor(const HostDecoderWeights & w,
 // Per-frame: logits[t] = W @ enc[t] + b -> log_softmax -> argmax.
 // Collapse: drop adjacent duplicates ("aaab" -> "ab"), then drop blanks
 // (standard CTC greedy, cf. NeMo GreedyCTCInfer).
-transcribe_status decode_ctc_greedy(const HostDecoderWeights & w,
-                                    const float *              enc_out,
-                                    int                        T_enc,
-                                    int                        d_enc,
-                                    int                        n_threads,
-                                    std::vector<TdtToken> &    out_tokens) {
+transcribe_status decode_ctc_greedy(const HostDecoderWeights &  w,
+                                    const float *               enc_out,
+                                    int                         T_enc,
+                                    int                         d_enc,
+                                    int                         n_threads,
+                                    std::vector<TdtToken> &     out_tokens,
+                                    const allowed::ScriptMask * mask) {
     if (enc_out == nullptr || T_enc <= 0 || d_enc <= 0) {
         return TRANSCRIBE_ERR_INVALID_ARG;
     }
@@ -1721,7 +1795,7 @@ transcribe_status decode_ctc_greedy(const HostDecoderWeights & w,
     int prev_label = -1;
     for (int t = 0; t < T_enc; ++t) {
         const float * row   = logits_all.data() + static_cast<size_t>(t) * static_cast<size_t>(n_classes);
-        const int     label = argmax_range(row, n_classes);
+        const int     label = argmax_tokens(row, n_classes, mask);
         if (label == prev_label) {
             continue;  // run-length collapse
         }
@@ -2011,135 +2085,159 @@ transcribe_status rescore_vocabulary(const HostDecoderWeights &    w,
                                      std::vector<TdtToken> &       tokens) {
     const int64_t joint_h  = w.joint.joint_h;
     const int     n_frames = joint_h > 0 ? static_cast<int>(capture.enc_proj.size() / static_cast<size_t>(joint_h)) : 0;
-    if (!bias.active() || tokens.empty() || n_frames <= 0 || capture.checkpoints.empty() ||
-        w.head_kind == HostHeadKind::CTC) {
+    if (!bias.active() || tokens.empty() || w.head_kind == HostHeadKind::CTC) {
         return TRANSCRIBE_OK;
     }
-    const float *                          enc_proj             = capture.enc_proj.data();
-    const int64_t                          enc_proj_first_frame = capture.enc_proj_first_frame;
-    const int64_t                          t_start              = ggml_time_us();
-    const std::vector<VocabularyWord>      words                = vocabulary_words(tok, tokens);
-    const std::vector<VocabularyCandidate> candidates           = find_vocabulary_candidates(words, bias);
+    const int64_t                          t_start    = ggml_time_us();
+    const std::vector<VocabularyWord>      words      = vocabulary_words(tok, tokens);
+    const std::vector<VocabularyCandidate> candidates = find_vocabulary_candidates(words, bias);
     if (candidates.empty()) {
         return TRANSCRIBE_OK;
     }
 
-    PredGraph pg;
-    build_pred_graph(pg, w.predictor, resolve_decode_threads(n_threads));
-    if (!pg.ready) {
-        return TRANSCRIBE_ERR_BACKEND;
-    }
-
-    // Predictor state before each candidate's first token: the decoder's
-    // nearest checkpoint at or before it, stepped through the tokens in
-    // between (the same lazy state machine as the decoders). A candidate
-    // before the first retained checkpoint is not rescored.
-    std::vector<int> needed;
+    // Exact spellings need no scores and never enter the acoustic
+    // comparison. Resolve them first so they win any overlap with an
+    // ordinary candidate, then score only the candidates that remain.
+    const std::vector<VocabularyCandidate> spellings = resolve_vocabulary_spellings(candidates, words, bias);
+    std::vector<VocabularyCandidate>       scored_candidates;
     for (const VocabularyCandidate & c : candidates) {
-        if (c.first >= capture.checkpoints.front().token) {
-            needed.push_back(c.first);
+        if (c.spelling) {
+            continue;
         }
-    }
-    std::sort(needed.begin(), needed.end());
-    needed.erase(std::unique(needed.begin(), needed.end()), needed.end());
-    std::vector<PredictorSnapshot> snapshots(needed.size());
-    {
-        const int          n_layers = static_cast<int>(w.predictor.lstm.size());
-        const int          H        = w.predictor.pred_hidden;
-        LstmState          next_state;
-        std::vector<float> scratch_x;
-        next_state.reset(n_layers, H);
-        for (size_t k = 0; k < needed.size(); ++k) {
-            const auto cp    = std::upper_bound(capture.checkpoints.begin(), capture.checkpoints.end(), needed[k],
-                                                [](int t, const PredictorCheckpoint & c) { return t < c.token; }) -
-                               1;
-            LstmState  state = cp->state;
-            int        last  = cp->last_token;
-            for (int i = cp->token; i < needed[k]; ++i) {
-                if (predictor_step_ggml(w.predictor, pg, last, state, next_state, scratch_x) == nullptr) {
-                    return TRANSCRIBE_ERR_BACKEND;
-                }
-                std::swap(state, next_state);
-                last = tokens[static_cast<size_t>(i)].id;
-            }
-            snapshots[k].state      = std::move(state);
-            snapshots[k].last_token = last;
+        bool overlaps_spelling = false;
+        for (const VocabularyCandidate & s : spellings) {
+            overlaps_spelling = overlaps_spelling || (c.first < s.end && s.first < c.end);
+        }
+        if (!overlaps_spelling) {
+            scored_candidates.push_back(c);
         }
     }
 
-    const int64_t                t_replayed = ggml_time_us();
-    const int64_t                last_frame = enc_proj_first_frame + n_frames - 1;
     std::vector<ScoredCandidate> accepted;
     int64_t                      joint_columns = 0;
     int                          scored        = 0;
-    for (const VocabularyCandidate & c : candidates) {
-        const TdtToken & first = tokens[static_cast<size_t>(c.first)];
-        const TdtToken & lastk = tokens[static_cast<size_t>(c.end - 1)];
-        // Window: a few frames either side of the span, clipped to the
-        // neighbouring tokens' frames. When the next token falls inside the
-        // tail, both paths must end by emitting it there; otherwise by a
-        // blank at the window's last frame.
-        int64_t          s     = std::max<int64_t>(first.step_at_emit - k_vocab_window_lead, 0);
-        if (c.first > 0) {
-            s = std::max<int64_t>(s, tokens[static_cast<size_t>(c.first - 1)].step_at_emit);
-        }
-        int     next_id = -1;
-        int64_t e       = lastk.step_at_emit + std::max(lastk.duration_frames, 1) + k_vocab_window_tail;
-        if (c.end < static_cast<int>(tokens.size())) {
-            const TdtToken & nx = tokens[static_cast<size_t>(c.end)];
-            if (nx.step_at_emit <= e) {
-                e       = nx.step_at_emit;
-                next_id = nx.id;
+    int64_t                      t_replayed    = t_start;
+    if (!scored_candidates.empty() && n_frames > 0 && !capture.checkpoints.empty()) {
+        const float * enc_proj             = capture.enc_proj.data();
+        const int64_t enc_proj_first_frame = capture.enc_proj_first_frame;
+
+        // Predictor state before each candidate's first token: the decoder's
+        // nearest checkpoint at or before it, stepped through the tokens in
+        // between (the same lazy state machine as the decoders). A candidate
+        // before the first retained checkpoint is not rescored.
+        std::vector<int> needed;
+        for (const VocabularyCandidate & c : scored_candidates) {
+            if (c.first >= capture.checkpoints.front().token) {
+                needed.push_back(c.first);
             }
         }
-        e = std::min(e, last_frame);
-        if (s < enc_proj_first_frame || e < s || e - s + 1 > k_vocab_max_window_frames) {
-            continue;
-        }
-        const int W = static_cast<int>(e - s + 1);
-
-        WindowJoint joint;
-        if (!build_window_joint(joint, w.joint, pg.backend, W)) {
-            return TRANSCRIBE_ERR_BACKEND;
-        }
-        ggml_backend_tensor_set(
-            joint.enc_in,
-            enc_proj + static_cast<size_t>(s - enc_proj_first_frame) * static_cast<size_t>(w.joint.joint_h), 0,
-            static_cast<size_t>(W) * static_cast<size_t>(w.joint.joint_h) * sizeof(float));
-
-        const auto snap_at = std::lower_bound(needed.begin(), needed.end(), c.first);
-        if (snap_at == needed.end() || *snap_at != c.first) {
-            continue;
-        }
-        const size_t         snap = static_cast<size_t>(snap_at - needed.begin());
-        std::vector<int32_t> heard;
-        for (int i = c.first; i < c.end; ++i) {
-            heard.push_back(tokens[static_cast<size_t>(i)].id);
-        }
-        WindowScorer scorer{ w, pg, joint, {}, {}, 0 };
-        double       heard_lp = 0.0;
-        double       term_lp  = 0.0;
-        const auto & term     = bias.terms[static_cast<size_t>(c.term)];
-        const double boost    = static_cast<double>(bias.boost) * static_cast<double>(term.ids.size());
-        if (!scorer.score(snapshots[snap], heard, next_id, k_neg_inf, heard_lp) ||
-            !scorer.score(snapshots[snap], term.ids, next_id, heard_lp - boost, term_lp)) {
-            return TRANSCRIBE_ERR_BACKEND;
-        }
-        joint_columns += scorer.joint_columns;
-        ++scored;
-        const double gain = term_lp + boost - heard_lp;
-        std::string  span;
-        for (const VocabularyWord & word : words) {
-            if (word.first >= c.first && word.first < c.end) {
-                span += span.empty() ? word.text : " " + word.text;
+        std::sort(needed.begin(), needed.end());
+        needed.erase(std::unique(needed.begin(), needed.end()), needed.end());
+        if (!needed.empty()) {
+            PredGraph pg;
+            build_pred_graph(pg, w.predictor, resolve_decode_threads(n_threads));
+            if (!pg.ready) {
+                return TRANSCRIBE_ERR_BACKEND;
             }
-        }
-        log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG,
-                "parakeet vocabulary: \"%s\" for \"%s\" frames %lld-%lld heard %.2f term %.2f boost %.2f -> %s",
-                term.text.c_str(), span.c_str(), static_cast<long long>(s), static_cast<long long>(e), heard_lp,
-                term_lp, boost, gain >= 0.0 ? "replace" : "keep");
-        if (gain >= 0.0) {
-            accepted.push_back({ c, gain });
+
+            std::vector<PredictorSnapshot> snapshots(needed.size());
+            {
+                const int          n_layers = static_cast<int>(w.predictor.lstm.size());
+                const int          H        = w.predictor.pred_hidden;
+                LstmState          next_state;
+                std::vector<float> scratch_x;
+                next_state.reset(n_layers, H);
+                for (size_t k = 0; k < needed.size(); ++k) {
+                    const auto cp = std::upper_bound(capture.checkpoints.begin(), capture.checkpoints.end(), needed[k],
+                                                     [](int t, const PredictorCheckpoint & c) { return t < c.token; }) -
+                                    1;
+                    LstmState  state = cp->state;
+                    int        last  = cp->last_token;
+                    for (int i = cp->token; i < needed[k]; ++i) {
+                        if (predictor_step_ggml(w.predictor, pg, last, state, next_state, scratch_x) == nullptr) {
+                            return TRANSCRIBE_ERR_BACKEND;
+                        }
+                        std::swap(state, next_state);
+                        last = tokens[static_cast<size_t>(i)].id;
+                    }
+                    snapshots[k].state      = std::move(state);
+                    snapshots[k].last_token = last;
+                }
+            }
+            t_replayed = ggml_time_us();
+
+            const int64_t last_frame = enc_proj_first_frame + n_frames - 1;
+            for (const VocabularyCandidate & c : scored_candidates) {
+                const TdtToken & first = tokens[static_cast<size_t>(c.first)];
+                const TdtToken & lastk = tokens[static_cast<size_t>(c.end - 1)];
+                // Window: a few frames either side of the span, clipped to the
+                // neighbouring tokens' frames. When the next token falls inside the
+                // tail, both paths must end by emitting it there; otherwise by a
+                // blank at the window's last frame.
+                int64_t          s     = std::max<int64_t>(first.step_at_emit - k_vocab_window_lead, 0);
+                if (c.first > 0) {
+                    s = std::max<int64_t>(s, tokens[static_cast<size_t>(c.first - 1)].step_at_emit);
+                }
+                int     next_id = -1;
+                int64_t e       = lastk.step_at_emit + std::max(lastk.duration_frames, 1) + k_vocab_window_tail;
+                if (c.end < static_cast<int>(tokens.size())) {
+                    const TdtToken & nx = tokens[static_cast<size_t>(c.end)];
+                    if (nx.step_at_emit <= e) {
+                        e       = nx.step_at_emit;
+                        next_id = nx.id;
+                    }
+                }
+                e = std::min(e, last_frame);
+                if (s < enc_proj_first_frame || e < s || e - s + 1 > k_vocab_max_window_frames) {
+                    continue;
+                }
+                const int W = static_cast<int>(e - s + 1);
+
+                WindowJoint joint;
+                if (!build_window_joint(joint, w.joint, pg.backend, W)) {
+                    return TRANSCRIBE_ERR_BACKEND;
+                }
+                ggml_backend_tensor_set(
+                    joint.enc_in,
+                    enc_proj + static_cast<size_t>(s - enc_proj_first_frame) * static_cast<size_t>(w.joint.joint_h), 0,
+                    static_cast<size_t>(W) * static_cast<size_t>(w.joint.joint_h) * sizeof(float));
+
+                const auto snap_at = std::lower_bound(needed.begin(), needed.end(), c.first);
+                if (snap_at == needed.end() || *snap_at != c.first) {
+                    continue;
+                }
+                const size_t         snap = static_cast<size_t>(snap_at - needed.begin());
+                std::vector<int32_t> heard;
+                for (int i = c.first; i < c.end; ++i) {
+                    heard.push_back(tokens[static_cast<size_t>(i)].id);
+                }
+                WindowScorer scorer{ w, pg, joint, {}, {}, 0 };
+                double       heard_lp = 0.0;
+                double       term_lp  = 0.0;
+                const auto & term     = bias.terms[static_cast<size_t>(c.term)];
+                const double boost =
+                    vocabulary_term_bonus(static_cast<double>(bias.boost), static_cast<int>(term.ids.size()));
+                if (!scorer.score(snapshots[snap], heard, next_id, k_neg_inf, heard_lp) ||
+                    !scorer.score(snapshots[snap], term.ids, next_id, heard_lp - boost, term_lp)) {
+                    return TRANSCRIBE_ERR_BACKEND;
+                }
+                joint_columns += scorer.joint_columns;
+                ++scored;
+                const double gain = term_lp + boost - heard_lp;
+                std::string  span;
+                for (const VocabularyWord & word : words) {
+                    if (word.first >= c.first && word.first < c.end) {
+                        span += span.empty() ? word.text : " " + word.text;
+                    }
+                }
+                log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG,
+                        "parakeet vocabulary: \"%s\" for \"%s\" frames %lld-%lld heard %.2f term %.2f boost %.2f -> %s",
+                        term.text.c_str(), span.c_str(), static_cast<long long>(s), static_cast<long long>(e), heard_lp,
+                        term_lp, boost, gain >= 0.0 ? "replace" : "keep");
+                if (gain >= 0.0) {
+                    accepted.push_back({ c, gain });
+                }
+            }
         }
     }
 
@@ -2156,50 +2254,22 @@ transcribe_status rescore_vocabulary(const HostDecoderWeights &    w,
             chosen.push_back(a);
         }
     }
-    std::sort(chosen.begin(), chosen.end(),
-              [](const ScoredCandidate & a, const ScoredCandidate & b) { return a.c.first < b.c.first; });
 
-    if (!chosen.empty()) {
-        std::vector<TdtToken> out;
-        out.reserve(tokens.size() + 16);
-        int i = 0;
-        for (const ScoredCandidate & ch : chosen) {
-            for (; i < ch.c.first; ++i) {
-                out.push_back(tokens[static_cast<size_t>(i)]);
-            }
-            const TdtToken & first = tokens[static_cast<size_t>(ch.c.first)];
-            const TdtToken & lastk = tokens[static_cast<size_t>(ch.c.end - 1)];
-            float            p     = 1.0f;
-            for (int k = ch.c.first; k < ch.c.end; ++k) {
-                p = std::min(p, tokens[static_cast<size_t>(k)].p);
-            }
-            const auto & ids  = bias.terms[static_cast<size_t>(ch.c.term)].ids;
-            const int    n    = static_cast<int>(ids.size());
-            const int    span = lastk.step_at_emit - first.step_at_emit;
-            for (int k = 0; k < n; ++k) {
-                TdtToken t;
-                t.id              = ids[static_cast<size_t>(k)];
-                t.p               = p;
-                t.step_at_emit    = first.step_at_emit + (n > 1 ? span * k / (n - 1) : 0);
-                t.duration_frames = (k == n - 1) ? lastk.duration_frames : 1;
-                out.push_back(t);
-            }
-            i = ch.c.end;
-        }
-        for (; i < static_cast<int>(tokens.size()); ++i) {
-            out.push_back(tokens[static_cast<size_t>(i)]);
-        }
-        tokens.swap(out);
+    std::vector<VocabularyCandidate> replacements = spellings;
+    for (const ScoredCandidate & ch : chosen) {
+        replacements.push_back(ch.c);
     }
+    std::sort(replacements.begin(), replacements.end(),
+              [](const VocabularyCandidate & a, const VocabularyCandidate & b) { return a.first < b.first; });
+    splice_vocabulary_replacements(replacements, bias, tokens);
 
     log_msg(TRANSCRIBE_LOG_LEVEL_INFO,
             "parakeet vocabulary: %d candidates, %d scored, %d replaced, %lld joint columns, %.1f ms (replay %.1f ms)",
-            static_cast<int>(candidates.size()), scored, static_cast<int>(chosen.size()),
+            static_cast<int>(candidates.size()), scored, static_cast<int>(replacements.size()),
             static_cast<long long>(joint_columns), (ggml_time_us() - t_start) / 1000.0,
             (t_replayed - t_start) / 1000.0);
     return TRANSCRIBE_OK;
 }
-
 
 // ---------------------------------------------------------------------------
 // RNN-T greedy decode with vocabulary-tree branching
@@ -2268,9 +2338,9 @@ bool build_batch_pred_graph(BatchPredGraph &      g,
             ggml_add(g.ctx, ggml_add(g.ctx, ggml_mul_mat(g.ctx, lh.g_Wx, in), ggml_mul_mat(g.ctx, lh.g_Wh, g.ph[l])),
                      lh.g_b);  // [4H, N]
         auto part = [&](int k) {
-            return ggml_cont(g.ctx, ggml_view_2d(g.ctx, gates, H, N, gates->nb[1],
-                                                 static_cast<size_t>(k) * static_cast<size_t>(H) *
-                                                     ggml_element_size(gates)));
+            return ggml_cont(g.ctx,
+                             ggml_view_2d(g.ctx, gates, H, N, gates->nb[1],
+                                          static_cast<size_t>(k) * static_cast<size_t>(H) * ggml_element_size(gates)));
         };
         ggml_tensor * i_ = ggml_sigmoid(g.ctx, part(0));
         ggml_tensor * f_ = ggml_sigmoid(g.ctx, part(1));
@@ -2371,14 +2441,14 @@ struct BeamNode {
 };
 
 struct BeamHyp {
-    double     score = 0.0;  // log P(tokens, alignment so far)
-    uint64_t   key        = 0;  // hash of the token sequence
-    int        tail       = -1;
-    int        len        = 0;
-    int        last_token = -1;
-    LstmState  prev;   // the predictor before consuming last_token
-    LstmState  state;  // and after; state.h.back() is the decoder output
-    std::shared_ptr<const std::vector<float>> proj;  // pred_w @ state.h.back() + pred_b
+    double                                    score      = 0.0;  // log P(tokens, alignment so far)
+    uint64_t                                  key        = 0;    // hash of the token sequence
+    int                                       tail       = -1;
+    int                                       len        = 0;
+    int                                       last_token = -1;
+    LstmState                                 prev;   // the predictor before consuming last_token
+    LstmState                                 state;  // and after; state.h.back() is the decoder output
+    std::shared_ptr<const std::vector<float>> proj;   // pred_w @ state.h.back() + pred_b
 };
 
 // A predictor step's result, kept by token-sequence key: in a long pause the
@@ -2401,53 +2471,53 @@ uint64_t extend_key(uint64_t key, int token) {
 namespace {
 
 struct TreeShadow {
-    double   raw_score             = 0.0;
-    double   vit_score             = 0.0;
-    uint64_t key                   = 0;
-    int      tail                  = -1;
-    int      len                   = 0;
-    int      last_token            = -1;
-    int      origin_len            = 0;
-    int      origin_frame          = 0;
-    int      node                  = 0;
-    int      depth                 = 0;
-    int      wait_left             = 0;
-    int      completed_term        = -1;
-    int      completed_pieces      = 0;
-    int      completed_frame       = 0;
-    int      post_tokens           = 0;
-    int      post_words            = 0;
-    int      first_post_word_frame = -1;
-    bool     post_apostrophe       = false;
+    double                                    raw_score             = 0.0;
+    double                                    vit_score             = 0.0;
+    uint64_t                                  key                   = 0;
+    int                                       tail                  = -1;
+    int                                       len                   = 0;
+    int                                       last_token            = -1;
+    int                                       origin_len            = 0;
+    int                                       origin_frame          = 0;
+    int                                       node                  = 0;
+    int                                       depth                 = 0;
+    int                                       wait_left             = 0;
+    int                                       completed_term        = -1;
+    int                                       completed_pieces      = 0;
+    int                                       completed_frame       = 0;
+    int                                       post_tokens           = 0;
+    int                                       post_words            = 0;
+    int                                       first_post_word_frame = -1;
+    bool                                      post_apostrophe       = false;
     LstmState                                 prev;
     LstmState                                 state;
     std::shared_ptr<const std::vector<float>> proj;
 };
 
 struct TreeExpansion {
-    int    parent                = -1;
-    int    token                 = 0;
-    double raw_score             = 0.0;
-    double vit_score             = 0.0;
-    int    origin_len            = 0;
-    int    origin_frame          = 0;
-    int    node                  = 0;
-    int    depth                 = 0;
-    int    completed_term        = -1;
-    int    completed_pieces      = 0;
-    int    completed_frame       = 0;
-    int    post_tokens           = 0;
-    int    post_words            = 0;
-    int    first_post_word_frame = -1;
-    bool   post_apostrophe       = false;
-    uint64_t         g_key        = 0;
-    int              g_tail       = -1;
-    int              g_len        = 0;
-    int              g_last_token = -1;
-    LstmState        g_prev;
-    LstmState        g_state;
-    float            tok_p        = 0.0f;
-    int              target_step  = 1;
+    int       parent                = -1;
+    int       token                 = 0;
+    double    raw_score             = 0.0;
+    double    vit_score             = 0.0;
+    int       origin_len            = 0;
+    int       origin_frame          = 0;
+    int       node                  = 0;
+    int       depth                 = 0;
+    int       completed_term        = -1;
+    int       completed_pieces      = 0;
+    int       completed_frame       = 0;
+    int       post_tokens           = 0;
+    int       post_words            = 0;
+    int       first_post_word_frame = -1;
+    bool      post_apostrophe       = false;
+    uint64_t  g_key                 = 0;
+    int       g_tail                = -1;
+    int       g_len                 = 0;
+    int       g_last_token          = -1;
+    LstmState g_prev;
+    LstmState g_state;
+    float     tok_p       = 0.0f;
+    int       target_step = 1;
 };
 
 void merge_shadow(std::vector<TreeShadow> & set, TreeShadow && h) {
@@ -2478,7 +2548,8 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                                    const TreeOptions &           options,
                                    const VocabularyBias &        bias,
                                    std::vector<TdtToken> &       out_tokens,
-                                   DecodeCapture *               capture) {
+                                   DecodeCapture *               capture,
+                                   const allowed::ScriptMask *   mask) {
     if (enc_out == nullptr || T_enc <= 0 || d_enc <= 0) {
         return TRANSCRIBE_ERR_INVALID_ARG;
     }
@@ -2502,10 +2573,12 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
     constexpr double       k_prune_slack = 4.5;
     constexpr int          k_max_age     = 28;
     const double           tree_boost    = static_cast<double>(options.boost);
-    const double           skel_boost =
-        options.skeleton_boost > 0.0f ? static_cast<double>(options.skeleton_boost) : tree_boost;
-    const double B_max          = std::max(tree_boost, skel_boost);
-    const double max_tree_bonus = static_cast<double>(tree.nodes[0].max_rem) * B_max;
+    const double skel_boost = options.skeleton_boost > 0.0f ? static_cast<double>(options.skeleton_boost) : tree_boost;
+    const double B_max      = std::max(tree_boost, skel_boost);
+    auto         bonus_n    = [&](int n_pcs) -> double {
+        return vocabulary_term_bonus(B_max, n_pcs);
+    };
+    const double max_tree_bonus = bonus_n(tree.nodes[0].max_rem);
 
     int apostrophe_id = -1;
     for (int id = 0; id < tok.n_tokens(); ++id) {
@@ -2623,10 +2696,10 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
 
     auto max_bonus_of = [&](const TreeShadow & s) -> double {
         if (s.completed_term >= 0) {
-            return static_cast<double>(s.completed_pieces) * B_max;
+            return bonus_n(s.completed_pieces);
         }
         if (s.node > 0) {
-            return static_cast<double>(s.depth + tree.nodes[static_cast<size_t>(s.node)].max_rem) * B_max;
+            return bonus_n(s.depth + tree.nodes[static_cast<size_t>(s.node)].max_rem);
         }
         return max_tree_bonus;
     };
@@ -2660,10 +2733,8 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
     int g_last_emit_frame       = -10;
     int g_last_word_start_frame = -10;
 
-    auto materialize_expansions = [&](std::vector<TreeExpansion> &          exps,
-                                      const std::vector<TreeShadow> *       parents,
-                                      std::vector<std::vector<TreeShadow>> & dst_steps,
-                                      int                                   fixed_step) -> bool {
+    auto materialize_expansions = [&](std::vector<TreeExpansion> & exps, const std::vector<TreeShadow> * parents,
+                                      std::vector<std::vector<TreeShadow>> & dst_steps, int fixed_step) -> bool {
         if (exps.empty()) {
             return true;
         }
@@ -2696,13 +2767,14 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
             }
         }
         for (size_t k = 0; k < exps.size(); ++k) {
-            const TreeExpansion & e          = exps[k];
-            const int             p_tail     = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].tail : e.g_tail;
-            const int             p_len      = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].len : e.g_len;
-            const int             p_last_tok = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].last_token : e.g_last_token;
-            const LstmState &     p_prev     = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].prev : e.g_prev;
-            const LstmState &     p_state    = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].state : e.g_state;
-            BeamNode              node;
+            const TreeExpansion & e      = exps[k];
+            const int             p_tail = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].tail : e.g_tail;
+            const int             p_len  = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].len : e.g_len;
+            const int             p_last_tok =
+                e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].last_token : e.g_last_token;
+            const LstmState & p_prev  = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].prev : e.g_prev;
+            const LstmState & p_state = e.parent >= 0 ? (*parents)[static_cast<size_t>(e.parent)].state : e.g_state;
+            BeamNode          node;
             node.parent = p_tail;
             node.id     = e.token;
             node.p      = e.tok_p;
@@ -2713,9 +2785,9 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
             }
             nodes.push_back(std::move(node));
 
-            const PredResult & r = pred_cache.count(keys[k]) != 0 ? pred_cache.at(keys[k]) :
-                                                                    new_states[static_cast<size_t>(batch_of[k])];
-            TreeShadow         h;
+            const PredResult & r =
+                pred_cache.count(keys[k]) != 0 ? pred_cache.at(keys[k]) : new_states[static_cast<size_t>(batch_of[k])];
+            TreeShadow h;
             h.raw_score             = e.raw_score;
             h.vit_score             = e.vit_score;
             h.key                   = keys[k];
@@ -2757,7 +2829,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                 return TRANSCRIBE_ERR_BACKEND;
             }
             const float * col        = logits.data();
-            const int     pred_token = argmax_range(col, n_token_cls);
+            const int     pred_token = argmax_tokens(col, n_token_cls, mask);
             const double  lse        = log_sum_exp(col, n_token_cls);
             const float   best_logit = col[pred_token];
 
@@ -2780,7 +2852,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                         continue;
                     }
                     const int    rem       = tree.nodes[static_cast<size_t>(rnode)].max_rem;
-                    const double max_bonus = static_cast<double>(1 + rem) * B_max;
+                    const double max_bonus = bonus_n(1 + rem);
                     if (lp + max_bonus < -k_prune_slack) {
                         continue;
                     }
@@ -2870,12 +2942,12 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
             const PredResult & r = pred_cache.at(new_key);
             G.key                = new_key;
             G.tail               = static_cast<int>(nodes.size()) - 1;
-            G.len               += 1;
-            G.last_token         = pred_token;
-            G.prev               = std::move(G.state);
-            G.state              = r.state;
-            G.proj               = r.proj;
-            g_last_emit_frame    = t;
+            G.len += 1;
+            G.last_token      = pred_token;
+            G.prev            = std::move(G.state);
+            G.state           = r.state;
+            G.proj            = r.proj;
+            g_last_emit_frame = t;
             if (pred_token >= 0 && pred_token < static_cast<int>(tree.piece_kind.size()) &&
                 tree.piece_kind[static_cast<size_t>(pred_token)] == VocabularyTree::k_word_start) {
                 g_last_word_start_frame = t;
@@ -2884,22 +2956,20 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
 
         // Materialize root spawns from G into step_shadows[gs + 1].
         if (!root_reqs.empty()) {
-            root_reqs.erase(std::remove_if(root_reqs.begin(), root_reqs.end(),
-                                           [&](const TreeExpansion & e) {
-                                               const double mb =
-                                                   e.completed_term >= 0 ?
-                                                       static_cast<double>(e.completed_pieces) * B_max :
-                                                       static_cast<double>(
-                                                           e.depth +
-                                                           tree.nodes[static_cast<size_t>(e.node)].max_rem) *
-                                                           B_max;
-                                               return e.raw_score + mb < G.score - k_prune_slack;
-                                           }),
-                            root_reqs.end());
-            if (static_cast<int>(root_reqs.size()) > 4) {
+            root_reqs.erase(
+                std::remove_if(root_reqs.begin(), root_reqs.end(),
+                               [&](const TreeExpansion & e) {
+                                   const double mb =
+                                       e.completed_term >= 0 ?
+                                           bonus_n(e.completed_pieces) :
+                                           bonus_n(e.depth + tree.nodes[static_cast<size_t>(e.node)].max_rem);
+                                   return e.raw_score + mb < G.score - k_prune_slack;
+                               }),
+                root_reqs.end());
+            if (static_cast<int>(root_reqs.size()) > 12) {
                 std::sort(root_reqs.begin(), root_reqs.end(),
                           [](const TreeExpansion & a, const TreeExpansion & b) { return a.raw_score > b.raw_score; });
-                root_reqs.resize(4);
+                root_reqs.resize(12);
             }
             const size_t n_before = nodes.size();
             if (!materialize_expansions(root_reqs, nullptr, step_shadows, -1)) {
@@ -2987,7 +3057,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                             continue;
                         }
                         const int    rem = tree.nodes[static_cast<size_t>(rnode)].max_rem;
-                        const double mb  = static_cast<double>(1 + rem) * B_max;
+                        const double mb  = bonus_n(1 + rem);
                         if (a.raw_score + lp + mb < G.score - k_prune_slack) {
                             continue;
                         }
@@ -3023,7 +3093,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                         const int    next_depth = a.depth + 1;
                         const auto & nn         = tree.nodes[static_cast<size_t>(next_node)];
                         if (nn.end) {
-                            const double mb = static_cast<double>(next_depth) * B_max;
+                            const double mb = bonus_n(next_depth);
                             if (a.raw_score + lp + mb >= G.score - k_prune_slack) {
                                 TreeExpansion e;
                                 e.parent           = static_cast<int>(i);
@@ -3042,7 +3112,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                             }
                         }
                         if (!nn.children.empty()) {
-                            const double mb = static_cast<double>(next_depth + nn.max_rem) * B_max;
+                            const double mb = bonus_n(next_depth + nn.max_rem);
                             if (a.raw_score + lp + mb >= G.score - k_prune_slack) {
                                 TreeExpansion e;
                                 e.parent       = static_cast<int>(i);
@@ -3059,14 +3129,14 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                         }
                     }
                 } else {
-                    const int gtok = argmax_range(col, n_token_cls);
+                    const int gtok = argmax_tokens(col, n_token_cls, mask);
                     if (gtok != blank_id) {
                         const auto kind = (gtok >= 0 && gtok < static_cast<int>(tree.piece_kind.size())) ?
                                               tree.piece_kind[static_cast<size_t>(gtok)] :
                                               VocabularyTree::k_other;
                         if (!(a.post_tokens == 0 && kind == VocabularyTree::k_word_continue)) {
                             const double lp = static_cast<double>(col[gtok]) - lse;
-                            const double mb = static_cast<double>(a.completed_pieces) * B_max;
+                            const double mb = bonus_n(a.completed_pieces);
                             if (a.raw_score + lp + mb >= G.score - k_prune_slack) {
                                 TreeExpansion e;
                                 e.parent                = static_cast<int>(i);
@@ -3083,8 +3153,8 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                                 e.first_post_word_frame = (a.post_words == 0 && kind == VocabularyTree::k_word_start) ?
                                                               t :
                                                               a.first_post_word_frame;
-                                e.post_apostrophe       = a.post_apostrophe || (a.post_tokens == 0 && gtok == apostrophe_id);
-                                e.tok_p                 = conf();
+                                e.post_apostrophe = a.post_apostrophe || (a.post_tokens == 0 && gtok == apostrophe_id);
+                                e.tok_p           = conf();
                                 expansions.push_back(std::move(e));
                             }
                         }
@@ -3098,13 +3168,11 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
             if (static_cast<int>(expansions.size()) > k_max_shadows) {
                 std::sort(expansions.begin(), expansions.end(), [&](const TreeExpansion & a, const TreeExpansion & b) {
                     const double ma = a.completed_term >= 0 ?
-                                          static_cast<double>(a.completed_pieces) * B_max :
-                                          static_cast<double>(a.depth + tree.nodes[static_cast<size_t>(a.node)].max_rem) *
-                                              B_max;
+                                          bonus_n(a.completed_pieces) :
+                                          bonus_n(a.depth + tree.nodes[static_cast<size_t>(a.node)].max_rem);
                     const double mb = b.completed_term >= 0 ?
-                                          static_cast<double>(b.completed_pieces) * B_max :
-                                          static_cast<double>(b.depth + tree.nodes[static_cast<size_t>(b.node)].max_rem) *
-                                              B_max;
+                                          bonus_n(b.completed_pieces) :
+                                          bonus_n(b.depth + tree.nodes[static_cast<size_t>(b.node)].max_rem);
                     return a.raw_score + ma > b.raw_score + mb;
                 });
                 expansions.resize(k_max_shadows);
@@ -3195,7 +3263,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
             }
             const double per_pc = (cls > 0) ? skel_boost : tree_boost;
             const double base   = cls == 0 ? s.vit_score : s.raw_score;
-            const double eff    = base + static_cast<double>(s.completed_pieces) * per_pc;
+            const double eff    = base + vocabulary_term_bonus(per_pc, s.completed_pieces);
             if (eff > best_eff) {
                 best_eff = eff;
                 best_idx = static_cast<int>(i);
@@ -3204,8 +3272,7 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
 
         if (best_idx >= 0) {
             TreeShadow & win = shadows[static_cast<size_t>(best_idx)];
-            log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG,
-                    "parakeet tree: \"%s\" beat greedy at frame %d (score %.2f > %.2f)",
+            log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG, "parakeet tree: \"%s\" beat greedy at frame %d (score %.2f > %.2f)",
                     bias.terms[static_cast<size_t>(win.completed_term)].text.c_str(), t, best_eff, G.score);
             if (win.tail >= 0) {
                 g_last_emit_frame = std::max(g_last_emit_frame, nodes[static_cast<size_t>(win.tail)].step);
@@ -3232,13 +3299,12 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
                                                  return t - s.origin_frame > k_max_age ||
                                                         s.raw_score + max_bonus_of(s) < G.score - k_prune_slack;
                                              }
-                                             const bool synced =
-                                                 (t == T_enc - 1) ||
-                                                 (s.post_words >= 1 && s.last_token == G.last_token &&
-                                                  g_last_word_start_frame > s.origin_frame) ||
-                                                 (s.post_words == 0 && t - s.completed_frame >= 3 &&
-                                                  t - g_last_emit_frame >= 2) ||
-                                                 (t - s.completed_frame >= 6);
+                                             const bool synced = (t == T_enc - 1) ||
+                                                                 (s.post_words >= 1 && s.last_token == G.last_token &&
+                                                                  g_last_word_start_frame > s.origin_frame) ||
+                                                                 (s.post_words == 0 && t - s.completed_frame >= 3 &&
+                                                                  t - g_last_emit_frame >= 2) ||
+                                                                 (t - s.completed_frame >= 6);
                                              return synced || s.raw_score + max_bonus_of(s) < G.score - k_prune_slack;
                                          }),
                           shadows.end());
@@ -3252,7 +3318,8 @@ transcribe_status decode_rnnt_tree(const HostDecoderWeights &    w,
 
         if (capture != nullptr && (t % 64 == 63)) {
             reached.assign(nodes.size(), 0);
-            for (int i = G.tail; i >= 0 && reached[static_cast<size_t>(i)] == 0; i = nodes[static_cast<size_t>(i)].parent) {
+            for (int i = G.tail; i >= 0 && reached[static_cast<size_t>(i)] == 0;
+                 i     = nodes[static_cast<size_t>(i)].parent) {
                 reached[static_cast<size_t>(i)] = 1;
             }
             for (const TreeShadow & h : shadows) {

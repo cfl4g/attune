@@ -1,57 +1,27 @@
 //! [`DiarizeSession`] — the DIARIZE role (who spoke when), from [`Model::diarize_session`].
 //! Threading, lifetime, and compute-lock rules are those of [`Session`](crate::Session).
 
-use std::borrow::BorrowMut;
 use std::os::raw::c_void;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use transcribe_cpp_sys as sys;
+use transcribe_cpp_types::{
+    DiarizeOptions, DiarizeSessionOptions, DiarizeUpdate, SpeakerSegment, Timings,
+};
 
 use crate::cancel::{abort_trampoline, CancelToken};
 use crate::error::{check, Result};
-use crate::family::DiarizeExtension;
+use crate::family::Materialize;
 use crate::model::{Model, ModelInner};
-use crate::result::{SpeakerSegment, Timings};
 use crate::session::clamp_len;
+use crate::types::FromRaw;
 
-/// Why a diarize call is refused while an ASR stream holds the model.
-const BUSY: &str = "a stream is active on this model; finish or drop it before diarize run()";
-
-/// Static facts about a diarization model ([`Model::diarize_info`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct DiarizeInfo {
-    /// Input PCM rate (16000).
-    pub sample_rate: i32,
-    /// `speaker_id` is in `[1, max_speakers]`.
-    pub max_speakers: i32,
-}
-
-/// Options for creating a diarization session.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(default)
-)]
-pub struct DiarizeSessionOptions {
-    /// CPU threads for ops that run on CPU; 0 = library default.
-    pub n_threads: i32,
-}
-
-/// Per-run diarization parameters.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(default)
-)]
-pub struct DiarizeOptions {
-    /// Optional family-specific extension (e.g. the Sortformer preset).
-    pub family: Option<DiarizeExtension>,
-}
+const BUSY_BEGIN: &str =
+    "a stream is active on this model; finish or drop it before diarize stream()";
+const BUSY_FEED: &str = "a stream is active on this model; finish or drop it before diarize feed()";
+const BUSY_FLUSH: &str =
+    "a stream is active on this model; finish or drop it before diarize flush()";
 
 /// A diarization session.
 pub struct DiarizeSession {
@@ -97,9 +67,9 @@ impl DiarizeSession {
         })
     }
 
-    /// Install a [`CancelToken`] so an in-flight run can be aborted from
-    /// another thread (the run then returns [`Error::Aborted`](crate::Error)).
-    /// Replaces any previously installed token.
+    /// Install a [`CancelToken`] so an in-flight run, stream feed or flush can
+    /// be aborted from another thread ([`Error::Aborted`](crate::Error); an
+    /// aborted feed or flush ends the stream). Replaces any previous token.
     pub fn set_cancel_token(&mut self, token: &CancelToken) {
         let flag = Arc::clone(&token.flag);
         let userdata = Arc::as_ptr(&flag) as *mut c_void;
@@ -120,65 +90,79 @@ impl DiarizeSession {
     /// segments of different speakers may overlap.
     pub fn run(&mut self, pcm: &[f32], options: &DiarizeOptions) -> Result<Vec<SpeakerSegment>> {
         let n = clamp_len(pcm.len())?;
-        let family = options.family.as_ref().map(DiarizeExtension::materialize);
+        let family = options
+            .family
+            .as_ref()
+            .map(Materialize::materialize)
+            .transpose()?;
         let mut params: sys::transcribe_diarize_params = unsafe { std::mem::zeroed() };
         unsafe { sys::transcribe_diarize_params_init(&mut params) };
         params.family = family.as_ref().map_or(std::ptr::null(), |f| f.ext_ptr());
 
-        let status = self.model.with_compute(Some(BUSY), |_| unsafe {
-            sys::transcribe_diarize_run(self.ptr, pcm.as_ptr(), n, &params)
-        })?;
-        check(status, "diarize run")?;
-
-        let count = unsafe { sys::transcribe_diarize_n_segments(self.ptr) };
-        Ok((0..count)
-            .map(|i| {
-                let mut raw: sys::transcribe_speaker_segment = unsafe { std::mem::zeroed() };
-                unsafe { sys::transcribe_speaker_segment_init(&mut raw) };
-                let _ = unsafe { sys::transcribe_diarize_get_segment(self.ptr, i, &mut raw) };
-                SpeakerSegment::from_raw(&raw)
-            })
-            .collect())
+        let ptr = self.ptr;
+        self.model.with_compute(
+            Some("a stream is active on this model; finish or drop it before diarize run()"),
+            |_| -> Result<Vec<SpeakerSegment>> {
+                check(
+                    unsafe { sys::transcribe_diarize_run(ptr, pcm.as_ptr(), n, &params) },
+                    "diarize run",
+                )?;
+                Ok(copy_segments(ptr))
+            },
+        )?
     }
 
-    /// Start a push-audio stream: feed audio as it arrives and read the
-    /// frames decided so far ([`DiarizeStream`]). `options` picks the
-    /// operating point as for [`run`](Self::run). Discards any earlier
-    /// stream or run result of this session.
-    ///
-    /// Unlike an ASR [`Stream`](crate::Stream), a diarize stream does not
-    /// hold the model between calls: its state lives in this session, and
-    /// each begin, feed and finalize takes the model's compute lock for that
-    /// call only. Runs and streams on other sessions of the same model can
-    /// interleave with it (for example an offline run while a live stream is
-    /// open).
-    pub fn stream(&mut self, options: &DiarizeOptions) -> Result<DiarizeStream<&mut Self>> {
-        self.begin_stream(options)?;
-        Ok(DiarizeStream { session: self })
-    }
-
-    /// As [`stream`](Self::stream), for a caller that keeps the stream
-    /// between calls (an engine that feeds it from a loop it does not own):
-    /// the stream owns the session, and
-    /// [`into_session`](DiarizeStream::into_session) hands it back. On error
-    /// the session is dropped.
-    pub fn into_stream(self, options: &DiarizeOptions) -> Result<DiarizeStream<Self>> {
-        self.begin_stream(options)?;
-        Ok(DiarizeStream { session: self })
-    }
-
-    fn begin_stream(&self, options: &DiarizeOptions) -> Result<()> {
-        let family = options.family.as_ref().map(DiarizeExtension::materialize);
+    /// Start a stream (ending any live one); `options` as for [`run`](Self::run).
+    /// The default preset is the offline one: pass a low-latency preset for
+    /// live use. [`Error::Busy`](crate::Error) under an ASR stream lease;
+    /// `Error::NotImplemented` unless `supports_streaming`.
+    pub fn stream(&mut self, options: &DiarizeOptions) -> Result<DiarizeStream<'_>> {
+        let family = options
+            .family
+            .as_ref()
+            .map(Materialize::materialize)
+            .transpose()?;
         let mut params: sys::transcribe_diarize_params = unsafe { std::mem::zeroed() };
         unsafe { sys::transcribe_diarize_params_init(&mut params) };
         params.family = family.as_ref().map_or(std::ptr::null(), |f| f.ext_ptr());
-        let status = self.model.with_compute(Some(BUSY), |_| unsafe {
-            sys::transcribe_diarize_stream_begin(self.ptr, &params)
-        })?;
-        check(status, "diarize stream begin")
+        let ptr = self.ptr;
+        self.model.with_compute(Some(BUSY_BEGIN), |_| {
+            check(
+                unsafe { sys::transcribe_diarize_stream_begin(ptr, &params) },
+                "diarize stream begin",
+            )
+        })??;
+        Ok(DiarizeStream {
+            session: self,
+            live: true,
+        })
     }
 
-    /// Model load time plus the last run's stage timings (`decode_ms` is 0).
+    /// Start a stream that owns this session until [`OwnedDiarizeStream::into_session`]
+    /// or drop. Same semantics as [`stream`](Self::stream).
+    pub fn into_stream(self, options: &DiarizeOptions) -> Result<OwnedDiarizeStream> {
+        let family = options
+            .family
+            .as_ref()
+            .map(Materialize::materialize)
+            .transpose()?;
+        let mut params: sys::transcribe_diarize_params = unsafe { std::mem::zeroed() };
+        unsafe { sys::transcribe_diarize_params_init(&mut params) };
+        params.family = family.as_ref().map_or(std::ptr::null(), |f| f.ext_ptr());
+        let ptr = self.ptr;
+        self.model.with_compute(Some(BUSY_BEGIN), |_| {
+            check(
+                unsafe { sys::transcribe_diarize_stream_begin(ptr, &params) },
+                "diarize stream begin",
+            )
+        })??;
+        Ok(OwnedDiarizeStream {
+            session: Some(self),
+            live: true,
+        })
+    }
+
+    /// Load time plus the last run, begin, feed or flush (`decode_ms` is 0).
     pub fn timings(&self) -> Timings {
         let mut raw: sys::transcribe_timings = unsafe { std::mem::zeroed() };
         unsafe { sys::transcribe_timings_init(&mut raw) };
@@ -187,159 +171,287 @@ impl DiarizeSession {
     }
 }
 
-/// Where a [`DiarizeStream`] stands ([`DiarizeStream::status`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct DiarizeStreamStatus {
-    /// Between begin and finalize, and no feed has failed.
-    pub active: bool,
-    /// Finalize succeeded: every frame of the audio is decided.
-    pub finalized: bool,
-    /// Columns per frame: speaker IDs `1..=n_speakers`.
-    pub n_speakers: usize,
-    /// Frames decided since begin. A decided frame never changes.
-    pub n_frames: usize,
-    /// Duration of one frame (80 ms for Sortformer); frame `i` covers
-    /// `[i * frame_ms, (i + 1) * frame_ms)`.
-    pub frame_ms: f64,
-    /// Samples fed since begin.
-    pub samples_fed: i64,
+fn copy_segments(ptr: *mut sys::transcribe_diarize_session) -> Vec<SpeakerSegment> {
+    let count = unsafe { sys::transcribe_diarize_n_segments(ptr) };
+    (0..count)
+        .map(|i| {
+            let mut raw: sys::transcribe_speaker_segment = unsafe { std::mem::zeroed() };
+            unsafe { sys::transcribe_speaker_segment_init(&mut raw) };
+            let _ = unsafe { sys::transcribe_diarize_get_segment(ptr, i, &mut raw) };
+            SpeakerSegment::from_raw(&raw)
+        })
+        .collect()
 }
 
-/// Decided frames of a [`DiarizeStream`] ([`DiarizeStream::frames`]): each
-/// speaker's activity probability per frame. A speaker is active in a frame
-/// when its probability is above 0.5, the rule
-/// [`DiarizeSession::run`] turns into segments.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+fn copy_update(ptr: *mut sys::transcribe_diarize_session) -> Result<DiarizeUpdate> {
+    let mut raw: sys::transcribe_diarize_result = unsafe { std::mem::zeroed() };
+    unsafe { sys::transcribe_diarize_result_init(&mut raw) };
+    check(
+        unsafe { sys::transcribe_diarize_get_result(ptr, &mut raw) },
+        "diarize get result",
+    )?;
+    let mut update = DiarizeUpdate::default();
+    update.segments = copy_segments(ptr);
+    debug_assert_eq!(update.segments.len(), raw.n_segments as usize);
+    update.processed_ms = raw.processed_ms;
+    Ok(update)
+}
+
+fn copy_delta_probs(ptr: *mut sys::transcribe_diarize_session) -> DiarizeFrames {
+    let mut n_frames: i32 = 0;
+    let mut n_speakers: i32 = 0;
+    let mut frame_ms: f64 = 0.0;
+    let raw = unsafe {
+        sys::transcribe_diarize_stream_delta_probs(
+            ptr,
+            &mut n_frames,
+            &mut n_speakers,
+            &mut frame_ms,
+        )
+    };
+    let n_frames = n_frames.max(0) as usize;
+    let n_speakers = n_speakers.max(0) as usize;
+    let probs = if raw.is_null() || n_frames == 0 || n_speakers == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(raw, n_frames * n_speakers) }.to_vec()
+    };
+    DiarizeFrames {
+        probs,
+        n_frames,
+        n_speakers,
+        frame_ms,
+    }
+}
+
+/// Raw per-frame speaker probabilities emitted by one streaming `feed_probs` or
+/// `flush_probs` call, in row-major `[n_frames, n_speakers]` order.
+#[derive(Clone, Debug, Default)]
 pub struct DiarizeFrames {
-    /// Index of the first frame here since the stream began.
-    pub first: usize,
-    /// Columns per frame: speaker IDs `1..=n_speakers`.
-    pub n_speakers: usize,
-    /// Row-major `[frames, n_speakers]`.
     pub probs: Vec<f32>,
+    pub n_frames: usize,
+    pub n_speakers: usize,
+    pub frame_ms: f64,
 }
 
 impl DiarizeFrames {
-    /// Number of frames held.
     pub fn len(&self) -> usize {
-        self.probs.len().checked_div(self.n_speakers).unwrap_or(0)
+        self.n_frames
     }
 
-    /// Whether no frame is held.
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.n_frames == 0
     }
 
-    /// The probabilities of frame `first + i`, one per speaker.
-    pub fn frame(&self, i: usize) -> &[f32] {
-        &self.probs[i * self.n_speakers..(i + 1) * self.n_speakers]
+    pub fn frame(&self, index: usize) -> &[f32] {
+        let start = index * self.n_speakers;
+        &self.probs[start..start + self.n_speakers]
     }
 }
 
-/// A push-audio diarization stream, from [`DiarizeSession::stream`] (which
-/// borrows the session) or [`DiarizeSession::into_stream`] (which owns it):
-/// feed 16 kHz mono PCM as it arrives; each feed decides every chunk of
-/// frames the new audio completes (with the model's look-ahead), and
-/// [`finalize`](Self::finalize) decides the rest. After finalize the frames
-/// equal those [`DiarizeSession::run`] gives for the whole audio, up to float
-/// rounding in the feature front end.
-pub struct DiarizeStream<S: BorrowMut<DiarizeSession>> {
-    session: S,
+/// A live diarization stream: feed 16 kHz mono f32 pieces of any size; each
+/// call returns the whole [`DiarizeUpdate`]. [`flush`](Self::flush) equals
+/// [`DiarizeSession::run`] on all fed audio. Drop / reset end it; afterwards
+/// feed / flush return [`Error::InvalidArgument`](crate::Error). It borrows
+/// the session:
+///
+/// ```compile_fail,E0499
+/// use transcribe_cpp::{DiarizeOptions, Model};
+/// let model = Model::load("diarizer.gguf").unwrap();
+/// let mut session = model.diarize_session().unwrap();
+/// let mut stream = session.stream(&DiarizeOptions::default()).unwrap();
+/// session.run(&[0.0; 160], &DiarizeOptions::default()).unwrap(); // error[E0499]
+/// stream.feed(&[0.0; 160]).unwrap();
+/// ```
+pub struct DiarizeStream<'s> {
+    session: &'s mut DiarizeSession,
+    // False once the native stream ended.
+    live: bool,
 }
 
-impl<S: BorrowMut<DiarizeSession>> std::fmt::Debug for DiarizeStream<S> {
+impl std::fmt::Debug for DiarizeStream<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DiarizeStream")
-            .field("status", &self.status())
-            .finish()
+        f.debug_struct("DiarizeStream").finish_non_exhaustive()
     }
 }
 
-impl DiarizeStream<DiarizeSession> {
-    /// Returns the session, for another stream or run. The decided frames
-    /// stay in the session until then.
-    pub fn into_session(self) -> DiarizeSession {
-        self.session
-    }
+fn ended() -> crate::Error {
+    crate::Error::InvalidArgument("this diarize stream has ended".to_string())
 }
 
-impl<S: BorrowMut<DiarizeSession>> DiarizeStream<S> {
-    /// Feed 16 kHz mono float32 PCM. Runs every chunk it completes before it
-    /// returns. A failed feed (including cancellation) ends the stream.
-    pub fn feed(&mut self, pcm: &[f32]) -> Result<()> {
+impl DiarizeStream<'_> {
+    /// Append audio (may be empty). Invalid input (e.g. NaN) leaves the stream
+    /// intact; an abort or processing error ends it.
+    pub fn feed(&mut self, pcm: &[f32]) -> Result<DiarizeUpdate> {
+        if !self.live {
+            return Err(ended());
+        }
         let n = clamp_len(pcm.len())?;
-        let session = self.session.borrow();
-        let status = session.model.with_compute(Some(BUSY), |_| unsafe {
-            sys::transcribe_diarize_stream_feed(session.ptr, pcm.as_ptr(), n)
-        })?;
-        check(status, "diarize stream feed")
+        let ptr = self.session.ptr;
+        let result = self
+            .session
+            .model
+            .with_compute(Some(BUSY_FEED), |_| -> Result<DiarizeUpdate> {
+                check(
+                    unsafe { sys::transcribe_diarize_stream_feed(ptr, pcm.as_ptr(), n) },
+                    "diarize stream feed",
+                )?;
+                copy_update(ptr)
+            })
+            .and_then(|r| r);
+        self.note_result(&result);
+        result
     }
 
-    /// End the input and decide the remaining frames.
-    pub fn finalize(&mut self) -> Result<()> {
-        let session = self.session.borrow();
-        let status = session.model.with_compute(Some(BUSY), |_| unsafe {
-            sys::transcribe_diarize_stream_finalize(session.ptr)
-        })?;
-        check(status, "diarize stream finalize")
-    }
-
-    /// Where the stream stands.
-    pub fn status(&self) -> DiarizeStreamStatus {
-        let raw = raw_status(self.session.borrow().ptr);
-        DiarizeStreamStatus {
-            active: raw.active != 0,
-            finalized: raw.finalized != 0,
-            n_speakers: usize::try_from(raw.n_speakers).unwrap_or(0),
-            n_frames: usize::try_from(raw.n_frames).unwrap_or(0),
-            frame_ms: raw.frame_ms,
-            samples_fed: raw.n_samples_fed,
+    /// Process the rest, close open turns and end the stream.
+    pub fn flush(&mut self) -> Result<DiarizeUpdate> {
+        if !self.live {
+            return Err(ended());
         }
-    }
-
-    /// The decided frames from `first` on (empty when `first` is at or past
-    /// the decided count).
-    pub fn frames(&self, first: usize) -> Result<DiarizeFrames> {
-        let status = self.status();
-        let first = first.min(status.n_frames);
-        let count = status.n_frames - first;
-        let mut probs = vec![0.0f32; count * status.n_speakers];
-        if count > 0 {
-            check(
-                unsafe {
-                    sys::transcribe_diarize_stream_get_frames(
-                        self.session.borrow().ptr,
-                        clamp_len(first)?,
-                        clamp_len(count)?,
-                        probs.as_mut_ptr(),
-                    )
-                },
-                "diarize stream frames",
-            )?;
+        let ptr = self.session.ptr;
+        let result = self
+            .session
+            .model
+            .with_compute(Some(BUSY_FLUSH), |_| -> Result<DiarizeUpdate> {
+                check(
+                    unsafe { sys::transcribe_diarize_stream_flush(ptr) },
+                    "diarize stream flush",
+                )?;
+                copy_update(ptr)
+            })
+            .and_then(|r| r);
+        if result.is_ok() {
+            self.live = false;
+        } else {
+            self.note_result(&result);
         }
-        Ok(DiarizeFrames {
-            first,
-            n_speakers: status.n_speakers,
-            probs,
-        })
+        result
     }
 
-    /// Model load time plus this stream's accumulated stage timings.
-    pub fn timings(&self) -> Timings {
-        self.session.borrow().timings()
+    /// End the stream and drop its pending audio. Idempotent.
+    pub fn reset(&mut self) {
+        if !self.live {
+            return;
+        }
+        self.live = false;
+        let ptr = self.session.ptr;
+        let _ = self.session.model.with_compute(None, |_| unsafe {
+            sys::transcribe_diarize_stream_reset(ptr)
+        });
+    }
+
+    // Every failure ends the native stream except rejected input and Busy.
+    fn note_result(&mut self, result: &Result<DiarizeUpdate>) {
+        if let Err(e) = result {
+            if !matches!(e, crate::Error::InvalidArgument(_) | crate::Error::Busy(_)) {
+                self.live = false;
+            }
+        }
     }
 }
 
-fn raw_status(
-    ptr: *const sys::transcribe_diarize_session,
-) -> sys::transcribe_diarize_stream_status {
-    let mut raw: sys::transcribe_diarize_stream_status = unsafe { std::mem::zeroed() };
-    unsafe { sys::transcribe_diarize_stream_status_init(&mut raw) };
-    let _ = unsafe { sys::transcribe_diarize_stream_get_status(ptr, &mut raw) };
-    raw
+impl Drop for DiarizeStream<'_> {
+    fn drop(&mut self) {
+        self.reset();
+    }
+}
+
+/// An owned [`DiarizeStream`] returned by [`DiarizeSession::into_stream`].
+pub struct OwnedDiarizeStream {
+    session: Option<DiarizeSession>,
+    live: bool,
+}
+
+impl std::fmt::Debug for OwnedDiarizeStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnedDiarizeStream").finish_non_exhaustive()
+    }
+}
+
+impl OwnedDiarizeStream {
+    /// Append audio and return the newly finalized per-frame speaker probabilities.
+    pub fn feed_probs(&mut self, pcm: &[f32]) -> Result<DiarizeFrames> {
+        if !self.live {
+            return Err(ended());
+        }
+        let n = clamp_len(pcm.len())?;
+        let Some(session) = self.session.as_ref() else {
+            return Err(ended());
+        };
+        let ptr = session.ptr;
+        let result = session
+            .model
+            .with_compute(Some(BUSY_FEED), |_| -> Result<DiarizeFrames> {
+                check(
+                    unsafe { sys::transcribe_diarize_stream_feed(ptr, pcm.as_ptr(), n) },
+                    "diarize stream feed",
+                )?;
+                Ok(copy_delta_probs(ptr))
+            })
+            .and_then(|r| r);
+        if let Err(e) = &result {
+            if !matches!(e, crate::Error::InvalidArgument(_) | crate::Error::Busy(_)) {
+                self.live = false;
+            }
+        }
+        result
+    }
+
+    /// Flush remaining audio, end the stream, and return the final per-frame probabilities.
+    pub fn flush_probs(&mut self) -> Result<DiarizeFrames> {
+        if !self.live {
+            return Err(ended());
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Err(ended());
+        };
+        let ptr = session.ptr;
+        let result = session
+            .model
+            .with_compute(Some(BUSY_FLUSH), |_| -> Result<DiarizeFrames> {
+                check(
+                    unsafe { sys::transcribe_diarize_stream_flush(ptr) },
+                    "diarize stream flush",
+                )?;
+                Ok(copy_delta_probs(ptr))
+            })
+            .and_then(|r| r);
+        if result.is_ok() {
+            self.live = false;
+        } else if let Err(e) = &result {
+            if !matches!(e, crate::Error::InvalidArgument(_) | crate::Error::Busy(_)) {
+                self.live = false;
+            }
+        }
+        result
+    }
+
+    /// End the stream and recover the underlying [`DiarizeSession`].
+    pub fn into_session(mut self) -> DiarizeSession {
+        self.reset();
+        self.session
+            .take()
+            .expect("OwnedDiarizeStream holds a session until into_session")
+    }
+
+    fn reset(&mut self) {
+        if !self.live {
+            return;
+        }
+        self.live = false;
+        if let Some(session) = self.session.as_ref() {
+            let ptr = session.ptr;
+            let _ = session.model.with_compute(None, |_| unsafe {
+                sys::transcribe_diarize_stream_reset(ptr)
+            });
+        }
+    }
+}
+
+impl Drop for OwnedDiarizeStream {
+    fn drop(&mut self) {
+        self.reset();
+    }
 }
 
 #[cfg(test)]
@@ -370,5 +482,10 @@ mod tests {
             msg,
             "a stream is active on this model; finish or drop it before diarize run()"
         );
+        let err = session.stream(&DiarizeOptions::default()).unwrap_err();
+        let Error::Busy(msg) = err else {
+            panic!("expected Busy, got {err:?}");
+        };
+        assert_eq!(msg, BUSY_BEGIN);
     }
 }

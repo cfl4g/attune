@@ -8,14 +8,6 @@
  * transcribe_model_accepts_ext_kind(model, TRANSCRIBE_EXT_SLOT_DIARIZE_RUN,
  * TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE).
  *
- * Nemotron-3 Diarization (`nemotron3_diar`, Streaming Sortformer v3, eight
- * speakers) takes the same extension on the same slot, for runs and push
- * streams: DEFAULT is its GGUF-shipped offline geometry, VERY_HIGH_LATENCY
- * NVIDIA's published offline one (30.4 s), LOW_LATENCY the published 1.04 s
- * one (chunk 9 + rc 4 frames @ 80 ms). It has no published HIGH_LATENCY
- * geometry: that preset is rejected with TRANSCRIBE_ERR_INVALID_ARG. Its
- * frames are 10 ms.
- *
  * FourCC kinds are reserved in docs/extension-kinds.md.
  */
 

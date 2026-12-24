@@ -9,37 +9,48 @@
 #include "transcribe-session-core.h"
 #include "transcribe/diarize.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace transcribe {
 
-enum class DiarizeStreamState {
-    Idle,       // no stream since the last run (or ever)
-    Active,     // between begin and finalize
-    Finalized,  // finalize succeeded; frames are complete
-    Failed,     // a feed or finalize failed; frames so far stay readable
+// Incremental probs -> speaker turns (runs of p > 0.5 per speaker). Shared by
+// run and stream so both give identical rows; open turns end at the last frame.
+struct DiarizeSegmentBuilder {
+    int                                           n_speakers = 0;
+    double                                        frame_ms   = 0.0;
+    int64_t                                       n_frames   = 0;
+    std::vector<int64_t>                          open_start;  // per speaker; -1 = no open turn
+    std::vector<std::vector<SpeakerSegmentEntry>> closed;      // per speaker
+
+    void    reset();
+    // probs: row-major [n, n_spk]; the first push fixes n_spk and ms.
+    void    push(const float * probs, int n, int n_spk, double ms);
+    void    close();
+    void    snapshot(std::vector<SpeakerSegmentEntry> & out) const;
+    int64_t end_ms() const;  // llround(n_frames * frame_ms)
 };
 
 }  // namespace transcribe
 
 struct transcribe_diarize_session : transcribe::SessionCore {
-    std::vector<transcribe::SpeakerSegmentEntry> segments;  // last successful run's rows
+    std::vector<transcribe::SpeakerSegmentEntry> segments;  // last result's rows
+    int64_t                                      processed_ms = 0;
 
-    // Push-audio stream (transcribe_diarize_stream_*). The dispatcher owns
-    // the state; the family appends decided frames to stream_probs
-    // (row-major [stream_n_frames, stream_n_speakers]) and never changes a
-    // frame it appended.
-    transcribe::DiarizeStreamState stream_state = transcribe::DiarizeStreamState::Idle;
-    std::vector<float>             stream_probs;
-    int                            stream_n_frames   = 0;
-    int                            stream_n_speakers = 0;
-    double                         stream_frame_ms   = 0.0;
-    int64_t                        stream_n_samples  = 0;
+    // Live stream (begin .. flush / reset / run / failure).
+    bool                              stream_live    = false;
+    int64_t                           stream_samples = 0;  // samples fed since begin
+    transcribe::DiarizeSegmentBuilder stream_segments;
+    std::vector<float>                stream_probs;  // last feed/flush delta probs
+    int                               stream_delta_frames = 0;
+    int                               stream_n_speakers   = 0;
+    double                            stream_frame_ms     = 0.0;
 };
 
 namespace transcribe {
 
-// One run's family output: probs is row-major [n_frames, n_speakers].
+// Family output, row-major [n_frames, n_speakers]: the whole clip for run, the
+// frames that became final for a feed / flush (n_speakers, frame_ms always set).
 struct DiarizeProbs {
     std::vector<float> probs;
     int                n_frames   = 0;
@@ -59,14 +70,16 @@ struct DiarizeOps {
                              const transcribe_diarize_params * params,
                              DiarizeProbs &                    out);
 
-    // Push-audio streaming; NULL when the family cannot stream (the entry
-    // points then return UNSUPPORTED_ROLE). params is validated as for run.
-    // begin resets the family's stream state and sets stream_n_speakers and
-    // stream_frame_ms; feed and finalize append decided frames to
-    // stream_probs / stream_n_frames. finalize decides every remaining frame.
+    // Streaming: all four or none (= supports_streaming). Inputs are validated;
+    // the deltas of all feeds and the flush together equal run's probs.
+    // stream_reset must not fail.
     transcribe_status (*stream_begin)(transcribe_diarize_session * session, const transcribe_diarize_params * params);
-    transcribe_status (*stream_feed)(transcribe_diarize_session * session, const float * pcm, int n_samples);
-    transcribe_status (*stream_finalize)(transcribe_diarize_session * session);
+    transcribe_status (*stream_feed)(transcribe_diarize_session * session,
+                                     const float *                pcm,
+                                     int                          n_samples,
+                                     DiarizeProbs &               delta);
+    transcribe_status (*stream_flush)(transcribe_diarize_session * session, DiarizeProbs & delta);
+    void (*stream_reset)(transcribe_diarize_session * session);
 };
 
 // Append one segment per contiguous run of probs > 0.5 per speaker,

@@ -376,8 +376,8 @@ change to the speech path, with nothing else busy, and report the median and ran
 
 The speaker backend is transcribe.cpp's streaming Sortformer (`attune_diar::Sortformer`,
 pinned in `attune_asr::catalog`), with labels that never change (ADR 0006): on a Mac the
-Nemotron 3 Diarization checkpoint (199 MB, F16, up to eight voices,
-`vendor/patches/transcribe.cpp/0004-nemotron3-diarization.patch`), elsewhere the
+Nemotron 3 Diarization checkpoint (199 MB, F16, up to eight voices; upstream
+`nemotron3_diar` with `0004-nemotron3-diar-legacy-gguf.patch` for the pinned GGUF), elsewhere the
 four-voice one (139 MB). On a call the microphone is "You" and the speaker model hears
 the other side; in a room it hears the microphone (`attune_core::session::SpeakerWorker`).
 `ATTUNE_SPEAKER_MODEL=nemotron` (or `sortformer`, `sortformer-low`, `sortformer-high`,

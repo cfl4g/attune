@@ -81,7 +81,7 @@ patch. Each word is then kept inside the speech it starts in.
 ## The transcribe.cpp patches
 
 `vendor/README.md` lists them; `vendor/transcribe.cpp` is transcribe.cpp with them
-applied (`vendor/patches/transcribe.cpp/0002-…` and `0003-…`).
+applied (`vendor/patches/transcribe.cpp/0001-…` and `0002-…`).
 
 **Forced language prefix** (Nemotron, opt-in, off). A stream that asks for it starts its
 RNN-T predictor as if it had just emitted the language's tag (`<da-DK>`), as FluidAudio

@@ -1,0 +1,517 @@
+diff --git a/src/arch/whisper/capabilities.cpp b/src/arch/whisper/capabilities.cpp
+index 68c4c58..ac01d6b 100644
+--- a/src/arch/whisper/capabilities.cpp
++++ b/src/arch/whisper/capabilities.cpp
+@@ -15,10 +15,10 @@ void apply_family_invariants(transcribe_model & model) {
+     caps.supports_translate       = true;
+     // supports_streaming left at its zero-init default (false).
+ 
+-    // Segment timestamps via the timestamp-token stream (ids 50364+).
+-    // Word-level DTW timing is not yet implemented; cap at SEGMENT so the
+-    // dispatcher rejects WORD-grain requests rather than falling back.
+-    caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_SEGMENT;
++    // Segment timestamps via the timestamp-token stream (ids 50364+); word
++    // and token timings by cross-attention alignment (Attune patch,
++    // model.cpp align_window). AUTO still resolves to segments in whisper_run.
++    caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_TOKEN;
+ 
+     // Run knobs are reached through transcribe_whisper_run_ext. No PNC/ITN
+     // runtime toggle — whisper emits whatever its training distribution does.
+diff --git a/src/arch/whisper/decoder.cpp b/src/arch/whisper/decoder.cpp
+index 4808dbb..a075e5b 100644
+--- a/src/arch/whisper/decoder.cpp
++++ b/src/arch/whisper/decoder.cpp
+@@ -57,7 +57,8 @@ ggml_tensor * mha_decoder(ggml_context * ctx,
+                           ggml_tensor *  out_b,
+                           int            n_heads,
+                           int            d_model,
+-                          bool           use_flash) {
++                          bool           use_flash,
++                          ggml_tensor ** kq_out = nullptr) {
+     const int     head_dim = d_model / n_heads;
+     const float   scale    = 1.0f / std::sqrt(static_cast<float>(head_dim));
+     const int64_t T_q      = x->ne[1];
+@@ -89,14 +90,19 @@ ggml_tensor * mha_decoder(ggml_context * ctx,
+     v = ggml_permute(ctx, v, 0, 2, 1, 3);
+ 
+     ggml_tensor * o;
+-    if (use_flash) {
++    if (use_flash && kq_out == nullptr) {
+         ggml_tensor * q_c = ggml_cont(ctx, q);
+         ggml_tensor * k_c = ggml_cont(ctx, k);
+         ggml_tensor * v_c = ggml_cont(ctx, v);
+         o                 = ggml_flash_attn_ext(ctx, q_c, k_c, v_c, mask, scale, 0.0f, 0.0f);
+         o                 = ggml_reshape_2d(ctx, o, d_model, T_q);
+     } else {
+-        ggml_tensor * kq      = ggml_mul_mat(ctx, ggml_cont(ctx, k), ggml_cont(ctx, q));
++        ggml_tensor * kq = ggml_mul_mat(ctx, ggml_cont(ctx, k), ggml_cont(ctx, q));
++        // Attune patch (Whisper word timings): the unscaled scores
++        // [T_k, T_q, n_heads], before the softmax, for the alignment pass.
++        if (kq_out != nullptr) {
++            *kq_out = kq;
++        }
+         ggml_tensor * kq_soft = ggml_soft_max_ext(ctx, kq, mask, scale, 0.0f);
+ 
+         ggml_tensor * v_t = ggml_cont(ctx, ggml_permute(ctx, v, 1, 0, 2, 3));
+@@ -142,7 +148,8 @@ ggml_tensor * build_block(ggml_context *          ctx,
+                           const WhisperDecBlock & b,
+                           int                     n_heads,
+                           int                     d_model,
+-                          bool                    use_flash) {
++                          bool                    use_flash,
++                          ggml_tensor **          cross_kq_out = nullptr) {
+     // Self-attention (causal).
+     {
+         ggml_tensor * y = layer_norm(ctx, x, b.norm_self_w, b.norm_self_b);
+@@ -154,7 +161,7 @@ ggml_tensor * build_block(ggml_context *          ctx,
+     {
+         ggml_tensor * y = layer_norm(ctx, x, b.norm_cross_w, b.norm_cross_b);
+         y = mha_decoder(ctx, y, encoder_hidden, /*mask=*/nullptr, b.cross_q_w, b.cross_q_b, b.cross_k_w, b.cross_v_w,
+-                        b.cross_v_b, b.cross_out_w, b.cross_out_b, n_heads, d_model, use_flash);
++                        b.cross_v_b, b.cross_out_w, b.cross_out_b, n_heads, d_model, use_flash, cross_kq_out);
+         x = ggml_add(ctx, x, y);
+     }
+     // FFN.
+@@ -440,7 +447,8 @@ DecoderBuild build_decoder_prefill_graph(ggml_context *         ctx,
+                                          const WhisperHParams & hp,
+                                          int                    seq_len,
+                                          int                    T_enc,
+-                                         bool                   use_flash) {
++                                         bool                   use_flash,
++                                         bool                   capture_cross_kq) {
+     DecoderBuild db{};
+ 
+     if (ctx == nullptr || seq_len <= 0 || T_enc <= 0) {
+@@ -509,7 +517,13 @@ DecoderBuild build_decoder_prefill_graph(ggml_context *         ctx,
+     const int n_blocks = static_cast<int>(w.dec_blocks.size());
+     db.dumps.block_outs.reserve(static_cast<size_t>(n_blocks));
+     for (int i = 0; i < n_blocks; ++i) {
+-        x = build_block(ctx, x, db.encoder_out_in, causal_mask, w.dec_blocks[i], n_heads, d_model, use_flash);
++        ggml_tensor * cross_kq = nullptr;
++        x = build_block(ctx, x, db.encoder_out_in, causal_mask, w.dec_blocks[i], n_heads, d_model, use_flash,
++                        capture_cross_kq ? &cross_kq : nullptr);
++        if (cross_kq != nullptr) {
++            ggml_set_output(cross_kq);
++            db.dumps.cross_kq.push_back(cross_kq);
++        }
+ 
+         char bname[64];
+         std::snprintf(bname, sizeof(bname), "dec.block.%d.out", i);
+@@ -546,6 +560,9 @@ DecoderBuild build_decoder_prefill_graph(ggml_context *         ctx,
+         return db;
+     }
+     ggml_build_forward_expand(db.graph, db.out);
++    for (ggml_tensor * kq : db.dumps.cross_kq) {
++        ggml_build_forward_expand(db.graph, kq);
++    }
+ 
+     (void) vocab;
+ 
+diff --git a/src/arch/whisper/decoder.h b/src/arch/whisper/decoder.h
+index 42b8332..bea8eb1 100644
+--- a/src/arch/whisper/decoder.h
++++ b/src/arch/whisper/decoder.h
+@@ -39,6 +39,10 @@ struct DecoderDumps {
+     ggml_tensor *              out_before_head = nullptr;  // post final LN
+     ggml_tensor *              logits_raw      = nullptr;  // pre log-softmax logits
+     ggml_tensor *              logits          = nullptr;  // log-softmax(logits_raw)
++    // Attune patch (Whisper word timings): each block's cross-attention
++    // scores [T_enc, seq_len, n_heads] before the softmax, when the prefill
++    // graph was asked to capture them.
++    std::vector<ggml_tensor *> cross_kq;
+ };
+ 
+ struct DecoderBuild {
+@@ -64,12 +68,17 @@ struct DecoderBuild {
+ // Build a decoder prefill graph in compute_ctx (no KV cache). Used
+ // only by the language-detection forward pass on the first chunk;
+ // every other decoder forward goes through build_decoder_graph_kv.
++//
++// capture_cross_kq (Attune patch, Whisper word timings): also output every
++// block's cross-attention scores (dumps.cross_kq), which takes the manual
++// attention path in place of flash attention.
+ DecoderBuild build_decoder_prefill_graph(ggml_context *         compute_ctx,
+                                          const WhisperWeights & weights,
+                                          const WhisperHParams & hp,
+                                          int                    seq_len,
+                                          int                    T_enc,
+-                                         bool                   use_flash = true);
++                                         bool                   use_flash        = true,
++                                         bool                   capture_cross_kq = false);
+ 
+ // Build a graph that computes cross-attention K/V for every decoder
+ // layer from the encoder output and writes them into the cross-attn
+diff --git a/src/arch/whisper/model.cpp b/src/arch/whisper/model.cpp
+index 2cab572..0cdebce 100644
+--- a/src/arch/whisper/model.cpp
++++ b/src/arch/whisper/model.cpp
+@@ -1324,6 +1324,292 @@ transcribe::allowed::Pick decide_language(const WhisperModel *          cm,
+     return p;
+ }
+ 
++// ---- Attune patch: word timings by cross-attention alignment ----
++//
++// After a window is decoded, one teacher-forced decoder pass over
++// [SOT, lang, task, <|notimestamps|>, text..., EOT] reads the cross-attention
++// of the alignment heads, and dynamic time warping lines the text tokens up
++// with the encoder's 20 ms frames: openai-whisper's `find_alignment`
++// (whisper/timing.py), which WhisperKit and whisper.cpp's DTW timestamps
++// also follow. The window is decoded without timestamp tokens, so the text
++// is what TIMESTAMPS_NONE gives; only times are added.
++
++struct AlignmentHead {
++    int layer;
++    int head;
++};
++
++// openai's alignment heads for large-v3-turbo (whisper/__init__.py
++// _ALIGNMENT_HEADS, as whisper.cpp's g_aheads_large_v3_turbo), told by its
++// decoder geometry since a fine-tune keeps it. Any other geometry takes every
++// head of the upper half of the decoder, openai's default.
++std::vector<AlignmentHead> alignment_heads(const WhisperHParams & hp, int n_layers) {
++    if (n_layers == 4 && hp.dec_n_heads == 20 && hp.dec_d_model == 1280) {
++        return { { 2, 4 }, { 2, 11 }, { 3, 3 }, { 3, 6 }, { 3, 11 }, { 3, 14 } };
++    }
++    std::vector<AlignmentHead> heads;
++    for (int layer = n_layers / 2; layer < n_layers; ++layer) {
++        for (int head = 0; head < hp.dec_n_heads; ++head) {
++            heads.push_back({ layer, head });
++        }
++    }
++    return heads;
++}
++
++// Dynamic time warping over cost[n_rows][n_cols] (row-major), openai's
++// dtw_cpu: for each row, the first column the cheapest monotonic path
++// reaches it at.
++std::vector<int> dtw_row_starts(const std::vector<float> & cost_in, int n_rows, int n_cols) {
++    const float        inf = std::numeric_limits<float>::infinity();
++    const size_t       W   = static_cast<size_t>(n_cols) + 1;
++    std::vector<float> cost((static_cast<size_t>(n_rows) + 1) * W, inf);
++    std::vector<int8_t> trace((static_cast<size_t>(n_rows) + 1) * W, -1);
++    cost[0] = 0.0f;
++    for (int j = 1; j <= n_cols; ++j) {
++        for (int i = 1; i <= n_rows; ++i) {
++            const float c0 = cost[(i - 1) * W + (j - 1)];
++            const float c1 = cost[(i - 1) * W + j];
++            const float c2 = cost[i * W + (j - 1)];
++            float       c;
++            int8_t      t;
++            if (c0 < c1 && c0 < c2) {
++                c = c0;
++                t = 0;
++            } else if (c1 < c0 && c1 < c2) {
++                c = c1;
++                t = 1;
++            } else {
++                c = c2;
++                t = 2;
++            }
++            cost[i * W + j]  = cost_in[static_cast<size_t>(i - 1) * n_cols + (j - 1)] + c;
++            trace[i * W + j] = t;
++        }
++    }
++    for (int j = 0; j <= n_cols; ++j) {
++        trace[j] = 2;
++    }
++    for (int i = 0; i <= n_rows; ++i) {
++        trace[i * W] = 1;
++    }
++    std::vector<int> starts(static_cast<size_t>(n_rows), 0);
++    int              i = n_rows, j = n_cols;
++    while (i > 0 || j > 0) {
++        if (i > 0) {
++            starts[static_cast<size_t>(i - 1)] = std::max(j - 1, 0);
++        }
++        const int8_t t = trace[i * W + j];
++        if (t == 0) {
++            --i;
++            --j;
++        } else if (t == 1) {
++            --i;
++        } else {
++            --j;
++        }
++    }
++    return starts;
++}
++
++// Times and probabilities for one window's text tokens. On success
++// `token_t0_ms`/`token_t1_ms` hold each token's span (absolute, from
++// time_offset_ms) and `token_p` its probability under the model.
++transcribe_status align_window(WhisperSession *             cc,
++                               const WhisperModel *         cm,
++                               const std::vector<int32_t> & sot_sequence,
++                               int32_t                      no_timestamps_id,
++                               int32_t                      eot_id,
++                               const std::vector<int32_t> & text_ids,
++                               int                          n_audio_frames,
++                               int64_t                      time_offset_ms,
++                               std::vector<int64_t> &       token_t0_ms,
++                               std::vector<int64_t> &       token_t1_ms,
++                               std::vector<float> &         token_p) {
++    const WhisperHParams & hp       = cm->hparams;
++    const int              n_text   = static_cast<int>(text_ids.size());
++    const int              n_layers = static_cast<int>(cm->weights.dec_blocks.size());
++    const int              n_heads  = hp.dec_n_heads;
++    const int              T_enc    = cc->enc_out.T_enc;
++    const int              d_model  = cc->enc_out.d_model;
++    n_audio_frames                  = std::clamp(n_audio_frames, 1, T_enc);
++
++    std::vector<int32_t> tokens(sot_sequence);
++    tokens.push_back(no_timestamps_id);
++    const int first_row = static_cast<int>(tokens.size()) - 1;  // the <|notimestamps|> row predicts text[0]
++    tokens.insert(tokens.end(), text_ids.begin(), text_ids.end());
++    tokens.push_back(eot_id);
++    const int seq_len = static_cast<int>(tokens.size());
++    const int n_rows  = n_text + 1;  // the rows predicting text[0..n) and EOT
++    if (n_text == 0 || seq_len > hp.dec_max_target_positions) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++
++    cc->enc_host.resize(static_cast<size_t>(d_model) * static_cast<size_t>(T_enc));
++    ggml_backend_tensor_get(cc->enc_out.tensor, cc->enc_host.data(), 0, cc->enc_host.size() * sizeof(float));
++    if (!ensure_compute_ctx(cc, 16 * 1024 * 1024)) {
++        return TRANSCRIBE_ERR_OOM;
++    }
++    DecoderBuild db = build_decoder_prefill_graph(cc->compute_ctx, cm->weights, hp, seq_len, T_enc,
++                                                  /*use_flash=*/false, /*capture_cross_kq=*/true);
++    if (db.out == nullptr || db.graph == nullptr || static_cast<int>(db.dumps.cross_kq.size()) != n_layers) {
++        return TRANSCRIBE_ERR_GGUF;
++    }
++    ggml_backend_sched_reset(cc->sched);
++    if (!TRANSCRIBE_ALLOC_SCHED_GRAPH(cc->sched, db.graph, "whisper-align")) {
++        return TRANSCRIBE_ERR_OOM;
++    }
++    ggml_backend_tensor_set(db.token_ids_in, tokens.data(), 0, tokens.size() * sizeof(int32_t));
++    ggml_backend_tensor_set(db.encoder_out_in, cc->enc_host.data(), 0, cc->enc_host.size() * sizeof(float));
++    if (db.causal_mask_in != nullptr) {
++        std::vector<float> mask(static_cast<size_t>(seq_len) * seq_len, 0.0f);
++        for (int q = 0; q < seq_len; ++q) {
++            for (int k = q + 1; k < seq_len; ++k) {
++                mask[static_cast<size_t>(q) * seq_len + k] = -INFINITY;
++            }
++        }
++        ggml_backend_tensor_set(db.causal_mask_in, mask.data(), 0, mask.size() * sizeof(float));
++    }
++    if (ggml_backend_sched_graph_compute(cc->sched, db.graph) != GGML_STATUS_SUCCESS) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++
++    // Each text token's probability: the log-softmax at the row before it.
++    const int64_t vocab = hp.dec_vocab_size;
++    token_p.assign(static_cast<size_t>(n_text), 0.0f);
++    for (int k = 0; k < n_text; ++k) {
++        float         logp   = 0.0f;
++        const int64_t offset = (static_cast<int64_t>(first_row + k) * vocab + text_ids[static_cast<size_t>(k)]);
++        ggml_backend_tensor_get(db.dumps.logits, &logp, static_cast<size_t>(offset) * sizeof(float), sizeof(float));
++        token_p[static_cast<size_t>(k)] = std::exp(logp);
++    }
++
++    // The alignment heads' weights over the real audio, normalized per head
++    // across rows, median-filtered along time (width 7), averaged.
++    const float               scale = 1.0f / std::sqrt(static_cast<float>(d_model / n_heads));
++    const int                 F     = n_audio_frames;
++    std::vector<float>        matrix(static_cast<size_t>(n_rows) * F, 0.0f);
++    std::vector<float>        scores(static_cast<size_t>(n_rows) * T_enc);
++    std::vector<float>        w(static_cast<size_t>(n_rows) * F);
++    std::vector<float>        window(7);
++    const std::vector<AlignmentHead> heads = alignment_heads(hp, n_layers);
++    for (const AlignmentHead & ah : heads) {
++        if (ah.layer < 0 || ah.layer >= n_layers || ah.head < 0 || ah.head >= n_heads) {
++            continue;
++        }
++        // [T_enc, seq_len, n_heads]: this head's rows are contiguous.
++        const size_t offset = (static_cast<size_t>(ah.head) * seq_len + first_row) * T_enc;
++        ggml_backend_tensor_get(db.dumps.cross_kq[static_cast<size_t>(ah.layer)], scores.data(), offset * sizeof(float),
++                                scores.size() * sizeof(float));
++        for (int r = 0; r < n_rows; ++r) {
++            const float * row = scores.data() + static_cast<size_t>(r) * T_enc;
++            float         top = -INFINITY;
++            for (int f = 0; f < F; ++f) {
++                top = std::max(top, row[f] * scale);
++            }
++            double sum = 0.0;
++            for (int f = 0; f < F; ++f) {
++                const float e                        = std::exp(row[f] * scale - top);
++                w[static_cast<size_t>(r) * F + f]    = e;
++                sum                                  += e;
++            }
++            for (int f = 0; f < F; ++f) {
++                w[static_cast<size_t>(r) * F + f] = static_cast<float>(w[static_cast<size_t>(r) * F + f] / sum);
++            }
++        }
++        for (int f = 0; f < F; ++f) {
++            double mean = 0.0, sq = 0.0;
++            for (int r = 0; r < n_rows; ++r) {
++                mean += w[static_cast<size_t>(r) * F + f];
++            }
++            mean /= n_rows;
++            for (int r = 0; r < n_rows; ++r) {
++                const double d = w[static_cast<size_t>(r) * F + f] - mean;
++                sq += d * d;
++            }
++            const double sd = std::sqrt(sq / n_rows);
++            for (int r = 0; r < n_rows; ++r) {
++                float & v = w[static_cast<size_t>(r) * F + f];
++                v         = sd > 0.0 ? static_cast<float>((v - mean) / sd) : 0.0f;
++            }
++        }
++        for (int r = 0; r < n_rows; ++r) {
++            const float * row = w.data() + static_cast<size_t>(r) * F;
++            for (int f = 0; f < F; ++f) {
++                // Reflect padding at the edges, as openai's median_filter.
++                for (int d = -3; d <= 3; ++d) {
++                    int g = f + d;
++                    if (g < 0) {
++                        g = -g;
++                    }
++                    if (g >= F) {
++                        g = 2 * (F - 1) - g;
++                    }
++                    window[static_cast<size_t>(d + 3)] = row[std::clamp(g, 0, F - 1)];
++                }
++                std::nth_element(window.begin(), window.begin() + 3, window.end());
++                matrix[static_cast<size_t>(r) * F + f] += window[3] / static_cast<float>(heads.size());
++            }
++        }
++    }
++    for (float & v : matrix) {
++        v = -v;
++    }
++    const std::vector<int> starts = dtw_row_starts(matrix, n_rows, F);
++    token_t0_ms.assign(static_cast<size_t>(n_text), 0);
++    token_t1_ms.assign(static_cast<size_t>(n_text), 0);
++    for (int k = 0; k < n_text; ++k) {
++        token_t0_ms[static_cast<size_t>(k)] = time_offset_ms + 20 * static_cast<int64_t>(starts[static_cast<size_t>(k)]);
++        token_t1_ms[static_cast<size_t>(k)] =
++            time_offset_ms + 20 * static_cast<int64_t>(starts[static_cast<size_t>(k + 1)]);
++    }
++    return TRANSCRIBE_OK;
++}
++
++// Appends one window's timed tokens, and the words they spell, to the
++// session's result rows. A token whose text starts with a space begins a
++// word; any other continues the word before (subwords, punctuation).
++void append_timed_tokens(WhisperSession *             cc,
++                         const transcribe::Tokenizer & tok,
++                         const std::vector<int32_t> & text_ids,
++                         const std::vector<int64_t> & t0_ms,
++                         const std::vector<int64_t> & t1_ms,
++                         const std::vector<float> &   p) {
++    std::vector<int> word_ids;
++    auto             close_word = [&]() {
++        if (word_ids.empty() || cc->words.empty()) {
++            return;
++        }
++        auto &      word = cc->words.back();
++        std::string text = tok.decode(word_ids.data(), static_cast<int>(word_ids.size()));
++        const size_t start = text.find_first_not_of(' ');
++        word.text          = start == std::string::npos ? std::string() : text.substr(start);
++        word_ids.clear();
++    };
++    for (size_t k = 0; k < text_ids.size(); ++k) {
++        const int                        id = text_ids[k];
++        transcribe_session::TokenEntry   entry;
++        entry.id    = id;
++        entry.text  = tok.decode(&id, 1);
++        entry.p     = p[k];
++        entry.t0_ms = t0_ms[k];
++        entry.t1_ms = std::max(t1_ms[k], t0_ms[k]);
++        if (k == 0 || (!entry.text.empty() && entry.text.front() == ' ')) {
++            close_word();
++            transcribe_session::WordEntry word;
++            word.t0_ms       = entry.t0_ms;
++            word.first_token = static_cast<int>(cc->tokens.size());
++            cc->words.push_back(word);
++        }
++        auto & word = cc->words.back();
++        word.t1_ms  = entry.t1_ms;
++        word.n_tokens += 1;
++        entry.word_index = static_cast<int>(cc->words.size()) - 1;
++        word_ids.push_back(id);
++        cc->tokens.push_back(std::move(entry));
++    }
++    close_word();
++}
++
+ }  // namespace
+ 
+ transcribe_status whisper_run(transcribe_session *          session,
+@@ -1449,9 +1735,11 @@ transcribe_status whisper_run(transcribe_session *          session,
+ 
+     const transcribe_timestamp_kind requested_timestamps =
+         params != nullptr ? params->timestamps : TRANSCRIBE_TIMESTAMPS_NONE;
+-    if (requested_timestamps == TRANSCRIBE_TIMESTAMPS_WORD) {
+-        return TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS;
+-    }
++    // Attune patch (word timings): WORD and TOKEN decode as NONE does, without
++    // timestamp tokens, then time the text by cross-attention alignment
++    // (align_window). The text is the same as TIMESTAMPS_NONE gives.
++    const bool want_aligned_timings =
++        requested_timestamps == TRANSCRIBE_TIMESTAMPS_WORD || requested_timestamps == TRANSCRIBE_TIMESTAMPS_TOKEN;
+     // AUTO resolves to NONE under a transcript prefix: the timestamp rules
+     // restart after the prefix and force an initial timestamp near 0 s while
+     // the prefix's speech is still playing, which derails the continuation.
+@@ -1569,11 +1857,19 @@ transcribe_status whisper_run(transcribe_session *          session,
+         if (!want_segment_timestamps) {
+             transcribe_session::SegmentEntry seg{};
+             seg.text = text;
++            if (want_aligned_timings && !cc->tokens.empty()) {
++                seg.t0_ms    = cc->tokens.front().t0_ms;
++                seg.t1_ms    = cc->tokens.back().t1_ms;
++                seg.n_words  = static_cast<int>(cc->words.size());
++                seg.n_tokens = static_cast<int>(cc->tokens.size());
++            }
+             cc->segments.push_back(std::move(seg));
+         }
+         cc->raw_text    = whisper_decode_raw(cm->tok, all_raw_ids, timestamp_begin);
+         cc->full_text   = std::move(text);
+-        cc->result_kind = want_segment_timestamps ? TRANSCRIBE_TIMESTAMPS_SEGMENT : TRANSCRIBE_TIMESTAMPS_NONE;
++        cc->result_kind = want_aligned_timings    ? requested_timestamps :
++                          want_segment_timestamps ? TRANSCRIBE_TIMESTAMPS_SEGMENT :
++                                                    TRANSCRIBE_TIMESTAMPS_NONE;
+         cc->has_result  = true;
+ 
+         if (whisper_perf_enabled()) {
+@@ -2594,6 +2890,31 @@ transcribe_status whisper_run(transcribe_session *          session,
+                                          prev_chunk_segments.end());
+         }
+ 
++        if (want_aligned_timings && !generated_text_ids.empty()) {
++            // The alignment reads only the real audio's frames, as
++            // openai-whisper's find_alignment takes the unpadded mel: a
++            // short-form run pads its audio to 30 s, and a token aligned
++            // into that padding would be timed after the audio ends.
++            const int hop         = cm->hparams.fe_hop_length > 0 ? cm->hparams.fe_hop_length : 160;
++            const int real_frames = static_cast<int>(
++                std::clamp<int64_t>((static_cast<int64_t>(n_samples) + hop - 1) / hop - seek, 1, seek_num_frames));
++            std::vector<int32_t> sot_sequence{ cm->hparams.decoder_start_token_id };
++            if (is_multilingual) {
++                sot_sequence.push_back(lang_token);
++                sot_sequence.push_back(task_token);
++            }
++            std::vector<int64_t> t0_ms, t1_ms;
++            std::vector<float>   token_p;
++            if (const transcribe_status st =
++                    align_window(cc, cm, sot_sequence, cm->hparams.no_timestamps_token_id, eos_id, generated_text_ids,
++                                 (real_frames + 1) / 2, time_offset_ms, t0_ms, t1_ms, token_p);
++                st != TRANSCRIBE_OK) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "whisper run: word alignment failed (%d)", static_cast<int>(st));
++                return st;
++            }
++            append_timed_tokens(cc, cm->tok, generated_text_ids, t0_ms, t1_ms, token_p);
++        }
++
+         all_text_ids.insert(all_text_ids.end(), generated_text_ids.begin(), generated_text_ids.end());
+         all_raw_ids.insert(all_raw_ids.end(), generated_ids.begin(), generated_ids.end());
+ 
+@@ -2703,7 +3024,7 @@ transcribe_status whisper_run_batch(transcribe_session *          session,
+     const transcribe_timestamp_kind req_ts = params != nullptr ? params->timestamps : TRANSCRIBE_TIMESTAMPS_NONE;
+     const bool want_ts = req_ts == TRANSCRIBE_TIMESTAMPS_AUTO || req_ts == TRANSCRIBE_TIMESTAMPS_SEGMENT;
+     if (n == 1 || !cc->decoder_use_flash || !primary_is_gpu || transcribe::debug::enabled() ||
+-        req_ts == TRANSCRIBE_TIMESTAMPS_WORD ||
++        req_ts == TRANSCRIBE_TIMESTAMPS_WORD || req_ts == TRANSCRIBE_TIMESTAMPS_TOKEN ||
+         (wp->prompt_condition == TRANSCRIBE_WHISPER_PROMPT_ALL_SEGMENTS && !wp->condition_on_prev_tokens)) {
+         return whisper_run_batch_serial(cc, pcm, n_samples, n, params);
+     }

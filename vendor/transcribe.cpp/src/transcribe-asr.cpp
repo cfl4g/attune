@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -118,6 +119,14 @@ transcribe_status validate_run_params_common(const transcribe_session * session,
         default:
             return TRANSCRIBE_ERR_INVALID_ARG;
     }
+    switch (enum_field_raw(&params->transcript_style)) {
+        case TRANSCRIBE_TRANSCRIPT_STYLE_DEFAULT:
+        case TRANSCRIBE_TRANSCRIPT_STYLE_VERBATIM:
+        case TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN:
+            break;
+        default:
+            return TRANSCRIBE_ERR_INVALID_ARG;
+    }
     if (params->timestamps != TRANSCRIBE_TIMESTAMPS_AUTO) {
         const int req_rank = timestamp_rank(params->timestamps);
         const int max_rank = timestamp_rank(session->model->caps.max_timestamp_kind);
@@ -125,19 +134,27 @@ transcribe_status validate_run_params_common(const transcribe_session * session,
             return TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS;
         }
     }
-    if (params->language != nullptr && session->model->caps.n_languages > 0 &&
-        session->model->caps.languages != nullptr) {
-        bool found = false;
-        for (int i = 0; i < session->model->caps.n_languages; ++i) {
-            const char * entry = session->model->caps.languages[i];
-            if (entry != nullptr && std::strcmp(entry, params->language) == 0) {
-                found = true;
-                break;
-            }
+    // Source-language gate: the advertised languages plus any aliases or
+    // mode keywords ("auto") the family declared at load. Inert when the
+    // model advertises no languages.
+    if (params->language != nullptr && !session->model->accepts_language(params->language)) {
+        return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
+    }
+    // Allowed-languages list shape. Unknown codes are not an error: callers
+    // pass the user's list to every model (transcribe_run_params docs).
+    if (params->n_allowed_languages < 0 || (params->n_allowed_languages > 0 && params->allowed_languages == nullptr)) {
+        transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                            "transcribe_run: allowed_languages is NULL or n_allowed_languages is negative");
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+    for (int32_t i = 0; i < params->n_allowed_languages; ++i) {
+        if (params->allowed_languages[i] == nullptr) {
+            transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "transcribe_run: allowed_languages has a NULL entry");
+            return TRANSCRIBE_ERR_INVALID_ARG;
         }
-        if (!found) {
-            return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
-        }
+    }
+    if (!std::isfinite(params->min_allowed_mass)) {
+        return TRANSCRIBE_ERR_INVALID_ARG;
     }
     // Translation-target gate: for a TRANSLATE request naming a target
     // language, reject up front when the model advertises a target set
@@ -467,6 +484,28 @@ static bool starts_with_bytes(const std::string & s, const std::string & prefix)
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
 }
 
+// Collapse runs of ASCII spaces to a single space. Parakeet's full_text is
+// whitespace-normalized (runs collapsed, trimmed) while the per-token
+// concatenation is not: a lone-space token followed by a space-prefixed
+// token yields a double space the normalized text never contains, freezing
+// the commit boundary (issue #215). Comparing the collapsed form lets the
+// boundary keep moving; the caller takes the longer of the raw and
+// collapsed matches.
+static std::string collapse_space_runs(const std::string & raw) {
+    std::string collapsed;
+    collapsed.reserve(raw.size());
+    bool prev_space = false;
+    for (char ch : raw) {
+        const bool is_space = (ch == ' ');
+        if (is_space && prev_space) {
+            continue;
+        }
+        collapsed.push_back(ch);
+        prev_space = is_space;
+    }
+    return collapsed;
+}
+
 static size_t token_prefix_raw_bytes(const transcribe_session * session, int n_tokens) {
     if (session == nullptr || n_tokens <= 0 || session->tokens.empty()) {
         return 0;
@@ -477,17 +516,44 @@ static size_t token_prefix_raw_bytes(const transcribe_session * session, int n_t
     for (int i = 0; i < capped; ++i) {
         prefix += session->tokens[static_cast<size_t>(i)].text;
     }
+    size_t best = 0;
     if (starts_with_bytes(session->full_text, prefix)) {
-        return prefix.size();
-    }
-    if (!prefix.empty() && prefix.front() == ' ' && (session->full_text.empty() || session->full_text.front() != ' ')) {
+        best = prefix.size();
+    } else if (!prefix.empty() && prefix.front() == ' ' &&
+               (session->full_text.empty() || session->full_text.front() != ' ')) {
         const std::string normalized_prefix = prefix.substr(1);
         if (starts_with_bytes(session->full_text, normalized_prefix)) {
-            return normalized_prefix.size();
+            best = normalized_prefix.size();
+        } else {
+            best = common_prefix_bytes(session->full_text, normalized_prefix);
         }
-        return common_prefix_bytes(session->full_text, normalized_prefix);
+    } else {
+        best = common_prefix_bytes(session->full_text, prefix);
     }
-    return common_prefix_bytes(session->full_text, prefix);
+    // Collapsed-space match: handles lone-space tokens whose raw
+    // concatenation contains double spaces absent from normalized
+    // full_text. The match length is already in normalized bytes (the
+    // same space as full_text), so it can be compared directly; keep the
+    // longer of the raw and collapsed matches.
+    const std::string collapsed      = collapse_space_runs(prefix);
+    // full_text is already normalized (leading/trailing trimmed), so skip
+    // leading spaces in the collapsed prefix before comparing.
+    size_t            skip_collapsed = 0;
+    while (skip_collapsed < collapsed.size() && collapsed[skip_collapsed] == ' ' &&
+           (session->full_text.empty() || session->full_text.front() != ' ')) {
+        ++skip_collapsed;
+    }
+    const std::string collapsed_tail  = collapsed.substr(skip_collapsed);
+    const size_t      collapsed_match = starts_with_bytes(session->full_text, collapsed_tail) ?
+                                            collapsed_tail.size() :
+                                            common_prefix_bytes(session->full_text, collapsed_tail);
+    // collapsed_match is already an offset into full_text: the leading
+    // spaces skipped above are not part of full_text, so they must not be
+    // added back (that would commit one byte of the next word).
+    if (collapsed_match > best) {
+        best = utf8_floor_boundary(session->full_text, collapsed_match);
+    }
+    return best;
 }
 
 static size_t family_candidate_raw_prefix_bytes(const transcribe_session * session) {
@@ -684,7 +750,7 @@ static void publish_observable_delta(transcribe_session *       session,
     }
 }
 
-// Advisory pnc/itn warning. Emits a WARN when a non-DEFAULT request hits a
+// Advisory pnc/itn/diarize/transcript_style warning. Emits a WARN when a non-DEFAULT request hits a
 // model that does not support runtime control of that axis, then returns so
 // the dispatcher proceeds with best-effort semantics. The reserved
 // TRANSCRIBE_ERR_UNSUPPORTED_PNC / _ITN codes are NOT returned today
@@ -706,6 +772,7 @@ void warn_unsupported_advisory(const struct transcribe_model * model, const stru
     const int pnc_raw     = enum_field_raw(&rp->pnc);
     const int itn_raw     = enum_field_raw(&rp->itn);
     const int diarize_raw = enum_field_raw(&rp->diarize);
+    const int style_raw   = enum_field_raw(&rp->transcript_style);
 
     char buf[512];
     if (pnc_raw != TRANSCRIBE_PNC_MODE_DEFAULT && !transcribe::has_feature(model, TRANSCRIBE_FEATURE_PNC)) {
@@ -742,6 +809,18 @@ void warn_unsupported_advisory(const struct transcribe_model * model, const stru
                       req, arch_name, variant);
         transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s", buf);
     }
+    if (style_raw != TRANSCRIBE_TRANSCRIPT_STYLE_DEFAULT &&
+        !transcribe::has_feature(model, TRANSCRIBE_FEATURE_TRANSCRIPT_STYLE)) {
+        const char * req = (style_raw == TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN) ? "CLEAN" : "VERBATIM";
+        std::snprintf(buf, sizeof(buf),
+                      "transcribe_run: caller requested transcript_style=%s but model '%s' "
+                      "(variant '%s') does not support transcript style control; output "
+                      "will use the model's default behavior. Use "
+                      "transcribe_model_supports(model, TRANSCRIBE_FEATURE_TRANSCRIPT_STYLE) "
+                      "to pre-check.",
+                      req, arch_name, variant);
+        transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s", buf);
+    }
 }
 
 }  // namespace
@@ -760,6 +839,9 @@ static transcribe_status transcribe_session_init_impl(struct transcribe_model * 
     }
     if ((model->roles & TRANSCRIBE_ROLE_ASR) == 0) {
         return TRANSCRIBE_ERR_UNSUPPORTED_ROLE;
+    }
+    if (const auto st = transcribe::reject_metadata_only(model, "transcribe_session_init"); st != TRANSCRIBE_OK) {
+        return st;
     }
     // NULL params means "all defaults" (see transcribe_model_load_file).
     struct transcribe_session_params params_defaults;
@@ -1026,6 +1108,7 @@ static transcribe_status transcribe_stream_begin_impl(struct transcribe_session 
             return TRANSCRIBE_ERR_INVALID_ARG;
         }
     }
+
     if (run_params->family != nullptr) {
         if (run_params->family->size < sizeof(struct transcribe_ext)) {
             return TRANSCRIBE_ERR_BAD_STRUCT_SIZE;
@@ -1099,6 +1182,22 @@ static transcribe_status transcribe_stream_begin_impl(struct transcribe_session 
     run_params_owned.n_vocabulary = static_cast<int32_t>(session->stream_vocabulary_ptrs.size());
     run_params_owned.prompt       = run_params->prompt != nullptr ? session->stream_prompt_owned.c_str() : nullptr;
     run_params_owned.prefix       = nullptr;
+    // Allowed languages, same ownership rule.
+    session->stream_allowed_languages_owned.clear();
+    session->stream_allowed_languages_ptrs.clear();
+    for (int32_t i = 0; i < run_params->n_allowed_languages; ++i) {
+        session->stream_allowed_languages_owned.emplace_back(run_params->allowed_languages[i]);
+    }
+    for (const std::string & code : session->stream_allowed_languages_owned) {
+        session->stream_allowed_languages_ptrs.push_back(code.c_str());
+    }
+    session->stream_fallback_language_owned =
+        run_params->fallback_language != nullptr ? run_params->fallback_language : "";
+    run_params_owned.allowed_languages =
+        session->stream_allowed_languages_ptrs.empty() ? nullptr : session->stream_allowed_languages_ptrs.data();
+    run_params_owned.n_allowed_languages = static_cast<int32_t>(session->stream_allowed_languages_ptrs.size());
+    run_params_owned.fallback_language =
+        run_params->fallback_language != nullptr ? session->stream_fallback_language_owned.c_str() : nullptr;
 
     const transcribe_status st = call_stream_hook(
         session, [&] { return session->model->arch->stream_begin(session, &run_params_owned, stream_params); });
@@ -1535,15 +1634,17 @@ void pad_batch_results_aborted(transcribe_session * s, int n) {
 // accumulators — keep the result fields in sync with that method when adding
 // one (raw_text was once missed here).
 void restore_scratch_from_result(transcribe_session * s, const transcribe_session::ResultSet & rs) {
-    s->tokens            = rs.tokens;
-    s->words             = rs.words;
-    s->segments          = rs.segments;
-    s->speaker_segments  = rs.speaker_segments;
-    s->full_text         = rs.full_text;
-    s->raw_text          = rs.raw_text;
-    s->detected_language = rs.detected_language;
-    s->result_kind       = rs.result_kind;
-    s->has_result        = rs.has_result;
+    s->tokens                = rs.tokens;
+    s->words                 = rs.words;
+    s->segments              = rs.segments;
+    s->speaker_segments      = rs.speaker_segments;
+    s->full_text             = rs.full_text;
+    s->raw_text              = rs.raw_text;
+    s->detected_language     = rs.detected_language;
+    s->language_allowed_mass = rs.language_allowed_mass;
+    s->language_fell_back    = rs.language_fell_back;
+    s->result_kind           = rs.result_kind;
+    s->has_result            = rs.has_result;
 }
 
 }  // namespace
@@ -1895,6 +1996,17 @@ extern "C" const char * transcribe_detected_language(const struct transcribe_ses
     return session->detected_language.c_str();
 }
 
+extern "C" float transcribe_language_allowed_mass(const struct transcribe_session * session) {
+    if (session == nullptr || !session->has_result) {
+        return NAN;
+    }
+    return session->language_allowed_mass;
+}
+
+extern "C" bool transcribe_language_fell_back(const struct transcribe_session * session) {
+    return session != nullptr && session->has_result && session->language_fell_back;
+}
+
 extern "C" transcribe_timestamp_kind transcribe_returned_timestamp_kind(const struct transcribe_session * session) {
     if (session == nullptr || !session->has_result) {
         return TRANSCRIBE_TIMESTAMPS_NONE;
@@ -2061,6 +2173,8 @@ struct BatchResultView {
     const std::string *                                          full_text         = nullptr;
     const std::string *                                          raw_text          = nullptr;
     const std::string *                                          detected_language = nullptr;
+    float                                                        allowed_mass      = NAN;
+    bool                                                         fell_back         = false;
     transcribe_timestamp_kind                                    result_kind       = TRANSCRIBE_TIMESTAMPS_NONE;
     bool                                                         valid             = false;
 };
@@ -2095,6 +2209,8 @@ BatchResultView batch_result_view(const transcribe_session * s, int i) {
         v.full_text         = &rs.full_text;
         v.raw_text          = &rs.raw_text;
         v.detected_language = &rs.detected_language;
+        v.allowed_mass      = rs.language_allowed_mass;
+        v.fell_back         = rs.language_fell_back;
         v.result_kind       = rs.result_kind;
         v.valid             = true;
         return v;
@@ -2107,6 +2223,8 @@ BatchResultView batch_result_view(const transcribe_session * s, int i) {
         v.full_text         = &s->full_text;
         v.raw_text          = &s->raw_text;
         v.detected_language = &s->detected_language;
+        v.allowed_mass      = s->language_allowed_mass;
+        v.fell_back         = s->language_fell_back;
         v.result_kind       = s->result_kind;
         v.valid             = true;
     }
@@ -2148,6 +2266,16 @@ extern "C" const char * transcribe_batch_raw_text(const struct transcribe_sessio
 extern "C" const char * transcribe_batch_detected_language(const struct transcribe_session * session, int i) {
     const BatchResultView v = batch_result_view(session, i);
     return v.valid ? v.detected_language->c_str() : "";
+}
+
+extern "C" float transcribe_batch_language_allowed_mass(const struct transcribe_session * session, int i) {
+    const BatchResultView v = batch_result_view(session, i);
+    return v.valid ? v.allowed_mass : NAN;
+}
+
+extern "C" bool transcribe_batch_language_fell_back(const struct transcribe_session * session, int i) {
+    const BatchResultView v = batch_result_view(session, i);
+    return v.valid && v.fell_back;
 }
 
 extern "C" transcribe_timestamp_kind transcribe_batch_returned_timestamp_kind(const struct transcribe_session * session,

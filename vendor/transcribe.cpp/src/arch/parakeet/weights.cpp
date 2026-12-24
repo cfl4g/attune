@@ -86,6 +86,49 @@ transcribe_status read_parakeet_hparams(const gguf_context * gguf, ParakeetHPara
         return st;
     }
 
+    // Fluid Speech Pro's extra pre-Conformer block. pre_block_kernel
+    // announces it (absent = no block); pre_block_dim is required with the
+    // kernel and must not appear alone, which would mean a converter bug
+    // that silently dropped the block from the graph.
+    {
+        int32_t kernel = 0;
+        switch (read_int32_kv(gguf, "stt.parakeet.encoder.pre_block_kernel", kernel)) {
+            case KvResult::Ok:
+                if (kernel <= 0 || (kernel % 2) == 0) {
+                    log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                            "parakeet: stt.parakeet.encoder.pre_block_kernel=%d "
+                            "must be a positive odd kernel (Fluid Speech Pro uses 15)",
+                            kernel);
+                    return TRANSCRIBE_ERR_GGUF;
+                }
+                hp.enc_pre_block_kernel = kernel;
+                break;
+            case KvResult::Absent:
+                break;
+            case KvResult::BadType:
+                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet: stt.parakeet.encoder.pre_block_kernel must be int32");
+                return TRANSCRIBE_ERR_GGUF;
+        }
+
+        int32_t        dim    = 0;
+        const KvResult dim_kv = read_int32_kv(gguf, "stt.parakeet.encoder.pre_block_dim", dim);
+        if (hp.enc_pre_block_kernel > 0) {
+            if (dim_kv != KvResult::Ok || dim <= 0) {
+                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                        "parakeet: pre_block_kernel=%d requires a positive "
+                        "stt.parakeet.encoder.pre_block_dim",
+                        hp.enc_pre_block_kernel);
+                return TRANSCRIBE_ERR_GGUF;
+            }
+            hp.enc_pre_block_dim = dim;
+        } else if (dim_kv != KvResult::Absent) {
+            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                    "parakeet: stt.parakeet.encoder.pre_block_dim is set without "
+                    "stt.parakeet.encoder.pre_block_kernel");
+            return TRANSCRIBE_ERR_GGUF;
+        }
+    }
+
     // Local attention window. Default -1/-1 = full attention.
     if (auto st = read_optional_int32_kv(gguf, "stt.parakeet.encoder.att_context_left", kFamilyTag, -1,
                                          hp.enc_att_context_left);
@@ -539,7 +582,6 @@ transcribe_status read_parakeet_hparams(const gguf_context * gguf, ParakeetHPara
     // ships with. kestrel-masked checkpoints (parakeet-ultra) keep full
     // attention: they cut long audio at pauses and their contract is
     // kestrel's output. The streaming styles keep their trained menus.
-    constexpr int kLongformAttContext = 256;
     if (hp.enc_att_context_style == ParakeetHParams::AttContextStyle::Regular && hp.enc_att_context_left < 0 &&
         hp.enc_att_context_right < 0 && !hp.kestrel_length_masking) {
         hp.enc_att_context_left  = kLongformAttContext;
@@ -830,6 +872,9 @@ using transcribe::weights::lname;
 //   GET_LIN  - mul_mat linear weights (TRANSCRIBE_QUANT_LINEAR_TYPES;
 //              every family accepts the same set so a quantize preset
 //              never produces a tensor the loader refuses).
+// GET_PW picks GET_LIN or GET_CONV for the 1x1 pointwise convs: a 2-D
+// [in, out] kernel is a linear weight (the quantizer classifies it as
+// Linear), the [1, in, out] Conv1d layout stays a conv kernel.
 constexpr const char * kTag = kFamilyTag;
 
 #define GET_F32(slot, name, ...)                                                                          \
@@ -857,6 +902,16 @@ constexpr const char * kTag = kFamilyTag;
         if (_t == nullptr)                                                                                       \
             return TRANSCRIBE_ERR_GGUF;                                                                          \
         (slot) = _t;                                                                                             \
+    } while (0)
+
+#define GET_PW(slot, name, n_in, n_out)                             \
+    do {                                                            \
+        const ggml_tensor * _p = ggml_get_tensor(ctx_meta, (name)); \
+        if (_p != nullptr && ggml_n_dims(_p) == 2) {                \
+            GET_LIN(slot, (name), n_in, n_out);                     \
+        } else {                                                    \
+            GET_CONV(slot, (name), 1, n_in, n_out);                 \
+        }                                                           \
     } while (0)
 
 }  // namespace
@@ -918,6 +973,23 @@ transcribe_status build_parakeet_weights(ggml_context *          ctx_meta,
     GET_LIN(weights.pre_encode.out_w, "enc.pre_encode.out.weight", pre_encode_in, d_model);
     GET_F32(weights.pre_encode.out_b, "enc.pre_encode.out.bias", d_model);
 
+    // ----- Fluid Speech Pro pre-Conformer block -----
+    // Present only when the GGUF announced it. A missing or mis-shaped
+    // tensor here is a load error: running without the block silently
+    // changes the model.
+    if (hp.enc_pre_block_kernel > 0) {
+        auto &        pb            = weights.pre_block;
+        const int64_t pre_block_dim = hp.enc_pre_block_dim;
+        GET_F32(pb.norm_w, "enc.pre_block.norm.weight", d_model);
+        GET_F32(pb.norm_b, "enc.pre_block.norm.bias", d_model);
+        GET_LIN(pb.down_w, "enc.pre_block.down.weight", d_model, pre_block_dim);
+        GET_F32(pb.down_b, "enc.pre_block.down.bias", pre_block_dim);
+        GET_CONV(pb.mix_w, "enc.pre_block.mix.weight", hp.enc_pre_block_kernel, 1, pre_block_dim);
+        GET_F32(pb.mix_b, "enc.pre_block.mix.bias", pre_block_dim);
+        GET_LIN(pb.up_w, "enc.pre_block.up.weight", pre_block_dim, d_model);
+        GET_F32(pb.up_b, "enc.pre_block.up.bias", d_model);
+    }
+
     // ----- encoder blocks -----
     weights.blocks.assign(hp.enc_n_layers, ParakeetBlock{});
     for (int i = 0; i < hp.enc_n_layers; ++i) {
@@ -949,9 +1021,9 @@ transcribe_status build_parakeet_weights(ggml_context *          ctx_meta,
         // back to d_model.
         GET_F32(b.norm_conv_w, lname("enc.blocks.%d.norm_conv.weight", i), d_model);
         GET_F32(b.norm_conv_b, lname("enc.blocks.%d.norm_conv.bias", i), d_model);
-        GET_CONV(b.conv_pw1_w, lname("enc.blocks.%d.conv.pointwise1.weight", i), 1, d_model, 2 * d_model);
+        GET_PW(b.conv_pw1_w, lname("enc.blocks.%d.conv.pointwise1.weight", i), d_model, 2 * d_model);
         GET_CONV(b.conv_dw_w, lname("enc.blocks.%d.conv.depthwise.weight", i), k, 1, d_model);
-        GET_CONV(b.conv_pw2_w, lname("enc.blocks.%d.conv.pointwise2.weight", i), 1, d_model, d_model);
+        GET_PW(b.conv_pw2_w, lname("enc.blocks.%d.conv.pointwise2.weight", i), d_model, d_model);
         GET_F32(b.conv_bn_w, lname("enc.blocks.%d.conv.bn.weight", i), d_model);
         GET_F32(b.conv_bn_b, lname("enc.blocks.%d.conv.bn.bias", i), d_model);
         if (hp.enc_conv_norm_type == ParakeetHParams::ConvNormType::BatchNorm) {
@@ -1083,5 +1155,6 @@ transcribe_status build_parakeet_weights(ggml_context *          ctx_meta,
 #undef GET_F32
 #undef GET_CONV
 #undef GET_LIN
+#undef GET_PW
 
 }  // namespace transcribe::parakeet

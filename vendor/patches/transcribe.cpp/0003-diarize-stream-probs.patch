@@ -1,0 +1,353 @@
+Subject: Expose raw streaming diarization delta probabilities and owned stream handle
+
+Upstream transcribe.cpp 0.6.0 provides native streaming diarization
+(transcribe_diarize_stream_begin/feed/flush/reset) that thresholds frame
+probabilities at 0.5 into SpeakerSegments and returns a borrowed
+DiarizeStream<'_>.
+
+Attune applies Schmitt-trigger hysteresis (ONSET=0.58, OFFSET=0.40,
+MIN_ON_MS=160ms) to live speaker probabilities and holds the active stream
+inside SpeakerModel across begin/feed/finish calls without unsafe code.
+This patch exposes the per-call delta probabilities already computed in
+feed and flush (transcribe_diarize_stream_delta_probs) and adds an owned
+OwnedDiarizeStream wrapper via DiarizeSession::into_stream.
+
+diff --git a/bindings/rust/sys/src/transcribe_sys.rs b/bindings/rust/sys/src/transcribe_sys.rs
+index 862cbdc..61d424a 100644
+--- a/bindings/rust/sys/src/transcribe_sys.rs
++++ b/bindings/rust/sys/src/transcribe_sys.rs
+@@ -1416,6 +1416,14 @@ unsafe extern "C" {
+         out: *mut transcribe_speaker_segment,
+     ) -> transcribe_status;
+ }
++unsafe extern "C" {
++    pub fn transcribe_diarize_stream_delta_probs(
++        session: *const transcribe_diarize_session,
++        out_n_frames: *mut ::std::os::raw::c_int,
++        out_n_speakers: *mut ::std::os::raw::c_int,
++        out_frame_ms: *mut f64,
++    ) -> *const f32;
++}
+ unsafe extern "C" {
+     pub fn transcribe_diarize_get_timings(
+         session: *const transcribe_diarize_session,
+diff --git a/bindings/rust/transcribe-cpp/src/diarize.rs b/bindings/rust/transcribe-cpp/src/diarize.rs
+index a14cfa6..b50d20a 100644
+--- a/bindings/rust/transcribe-cpp/src/diarize.rs
++++ b/bindings/rust/transcribe-cpp/src/diarize.rs
+@@ -138,6 +138,30 @@ impl DiarizeSession {
+         })
+     }
+ 
++    /// Start a stream that owns this session until [`OwnedDiarizeStream::into_session`]
++    /// or drop. Same semantics as [`stream`](Self::stream).
++    pub fn into_stream(self, options: &DiarizeOptions) -> Result<OwnedDiarizeStream> {
++        let family = options
++            .family
++            .as_ref()
++            .map(Materialize::materialize)
++            .transpose()?;
++        let mut params: sys::transcribe_diarize_params = unsafe { std::mem::zeroed() };
++        unsafe { sys::transcribe_diarize_params_init(&mut params) };
++        params.family = family.as_ref().map_or(std::ptr::null(), |f| f.ext_ptr());
++        let ptr = self.ptr;
++        self.model.with_compute(Some(BUSY_BEGIN), |_| {
++            check(
++                unsafe { sys::transcribe_diarize_stream_begin(ptr, &params) },
++                "diarize stream begin",
++            )
++        })??;
++        Ok(OwnedDiarizeStream {
++            session: Some(self),
++            live: true,
++        })
++    }
++
+     /// Load time plus the last run, begin, feed or flush (`decode_ms` is 0).
+     pub fn timings(&self) -> Timings {
+         let mut raw: sys::transcribe_timings = unsafe { std::mem::zeroed() };
+@@ -173,6 +197,58 @@ fn copy_update(ptr: *mut sys::transcribe_diarize_session) -> Result<DiarizeUpdat
+     Ok(update)
+ }
+ 
++fn copy_delta_probs(ptr: *mut sys::transcribe_diarize_session) -> DiarizeFrames {
++    let mut n_frames: i32 = 0;
++    let mut n_speakers: i32 = 0;
++    let mut frame_ms: f64 = 0.0;
++    let raw = unsafe {
++        sys::transcribe_diarize_stream_delta_probs(
++            ptr,
++            &mut n_frames,
++            &mut n_speakers,
++            &mut frame_ms,
++        )
++    };
++    let n_frames = n_frames.max(0) as usize;
++    let n_speakers = n_speakers.max(0) as usize;
++    let probs = if raw.is_null() || n_frames == 0 || n_speakers == 0 {
++        Vec::new()
++    } else {
++        unsafe { std::slice::from_raw_parts(raw, n_frames * n_speakers) }.to_vec()
++    };
++    DiarizeFrames {
++        probs,
++        n_frames,
++        n_speakers,
++        frame_ms,
++    }
++}
++
++/// Raw per-frame speaker probabilities emitted by one streaming `feed_probs` or
++/// `flush_probs` call, in row-major `[n_frames, n_speakers]` order.
++#[derive(Clone, Debug, Default)]
++pub struct DiarizeFrames {
++    pub probs: Vec<f32>,
++    pub n_frames: usize,
++    pub n_speakers: usize,
++    pub frame_ms: f64,
++}
++
++impl DiarizeFrames {
++    pub fn len(&self) -> usize {
++        self.n_frames
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.n_frames == 0
++    }
++
++    pub fn frame(&self, index: usize) -> &[f32] {
++        let start = index * self.n_speakers;
++        &self.probs[start..start + self.n_speakers]
++    }
++}
++
+ /// A live diarization stream: feed 16 kHz mono f32 pieces of any size; each
+ /// call returns the whole [`DiarizeUpdate`]. [`flush`](Self::flush) equals
+ /// [`DiarizeSession::run`] on all fed audio. Drop / reset end it; afterwards
+@@ -280,6 +356,104 @@ impl Drop for DiarizeStream<'_> {
+     }
+ }
+ 
++/// An owned [`DiarizeStream`] returned by [`DiarizeSession::into_stream`].
++pub struct OwnedDiarizeStream {
++    session: Option<DiarizeSession>,
++    live: bool,
++}
++
++impl std::fmt::Debug for OwnedDiarizeStream {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("OwnedDiarizeStream").finish_non_exhaustive()
++    }
++}
++
++impl OwnedDiarizeStream {
++    /// Append audio and return the newly finalized per-frame speaker probabilities.
++    pub fn feed_probs(&mut self, pcm: &[f32]) -> Result<DiarizeFrames> {
++        if !self.live {
++            return Err(ended());
++        }
++        let n = clamp_len(pcm.len())?;
++        let Some(session) = self.session.as_ref() else {
++            return Err(ended());
++        };
++        let ptr = session.ptr;
++        let result = session
++            .model
++            .with_compute(Some(BUSY_FEED), |_| -> Result<DiarizeFrames> {
++                check(
++                    unsafe { sys::transcribe_diarize_stream_feed(ptr, pcm.as_ptr(), n) },
++                    "diarize stream feed",
++                )?;
++                Ok(copy_delta_probs(ptr))
++            })
++            .and_then(|r| r);
++        if let Err(e) = &result {
++            if !matches!(e, crate::Error::InvalidArgument(_) | crate::Error::Busy(_)) {
++                self.live = false;
++            }
++        }
++        result
++    }
++
++    /// Flush remaining audio, end the stream, and return the final per-frame probabilities.
++    pub fn flush_probs(&mut self) -> Result<DiarizeFrames> {
++        if !self.live {
++            return Err(ended());
++        }
++        let Some(session) = self.session.as_ref() else {
++            return Err(ended());
++        };
++        let ptr = session.ptr;
++        let result = session
++            .model
++            .with_compute(Some(BUSY_FLUSH), |_| -> Result<DiarizeFrames> {
++                check(
++                    unsafe { sys::transcribe_diarize_stream_flush(ptr) },
++                    "diarize stream flush",
++                )?;
++                Ok(copy_delta_probs(ptr))
++            })
++            .and_then(|r| r);
++        if result.is_ok() {
++            self.live = false;
++        } else if let Err(e) = &result {
++            if !matches!(e, crate::Error::InvalidArgument(_) | crate::Error::Busy(_)) {
++                self.live = false;
++            }
++        }
++        result
++    }
++
++    /// End the stream and recover the underlying [`DiarizeSession`].
++    pub fn into_session(mut self) -> DiarizeSession {
++        self.reset();
++        self.session
++            .take()
++            .expect("OwnedDiarizeStream holds a session until into_session")
++    }
++
++    fn reset(&mut self) {
++        if !self.live {
++            return;
++        }
++        self.live = false;
++        if let Some(session) = self.session.as_ref() {
++            let ptr = session.ptr;
++            let _ = session.model.with_compute(None, |_| unsafe {
++                sys::transcribe_diarize_stream_reset(ptr)
++            });
++        }
++    }
++}
++
++impl Drop for OwnedDiarizeStream {
++    fn drop(&mut self) {
++        self.reset();
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/bindings/rust/transcribe-cpp/src/lib.rs b/bindings/rust/transcribe-cpp/src/lib.rs
+index f44c462..0ea032e 100644
+--- a/bindings/rust/transcribe-cpp/src/lib.rs
++++ b/bindings/rust/transcribe-cpp/src/lib.rs
+@@ -94,7 +94,7 @@ pub use backend::{
+     init_backends_default, init_backends_with, Device,
+ };
+ pub use cancel::CancelToken;
+-pub use diarize::{DiarizeSession, DiarizeStream};
++pub use diarize::{DiarizeFrames, DiarizeSession, DiarizeStream, OwnedDiarizeStream};
+ pub use error::{Error, Result};
+ pub use langid::LangIdSession;
+ pub use logging::{disable_logging, init_logging};
+diff --git a/include/transcribe/diarize.h b/include/transcribe/diarize.h
+index 8d38be8..3b723ca 100644
+--- a/include/transcribe/diarize.h
++++ b/include/transcribe/diarize.h
+@@ -129,6 +129,16 @@ TRANSCRIBE_API transcribe_status transcribe_diarize_get_segment(const struct tra
+                                                                 int                                       i,
+                                                                 struct transcribe_speaker_segment *       out);
+ 
++/*
++ * Raw per-frame speaker probabilities from the last stream_feed or stream_flush
++ * (row-major [n_frames, n_speakers]). Returned pointer is valid until the next
++ * mutating call on the session, or NULL when no frames were produced.
++ */
++TRANSCRIBE_API const float * transcribe_diarize_stream_delta_probs(const struct transcribe_diarize_session * session,
++                                                                   int *                                     out_n_frames,
++                                                                   int *                                     out_n_speakers,
++                                                                   double *                                  out_frame_ms);
++
+ /* load_ms plus the stage times of the last run, begin, feed or flush. */
+ TRANSCRIBE_API transcribe_status transcribe_diarize_get_timings(const struct transcribe_diarize_session * session,
+                                                                 struct transcribe_timings *               out);
+diff --git a/src/transcribe-diarize.cpp b/src/transcribe-diarize.cpp
+index bce45f6..e2f5340 100644
+--- a/src/transcribe-diarize.cpp
++++ b/src/transcribe-diarize.cpp
+@@ -69,6 +69,10 @@ transcribe_status validate_params(const transcribe_diarize_session * session,
+ void clear_result(transcribe_diarize_session * s) {
+     s->segments.clear();
+     s->processed_ms = 0;
++    s->stream_probs.clear();
++    s->stream_delta_frames = 0;
++    s->stream_n_speakers   = 0;
++    s->stream_frame_ms     = 0.0;
+     s->t_mel_us     = 0;
+     s->t_encode_us  = 0;
+     s->t_decode_us  = 0;
+@@ -100,6 +104,10 @@ struct StreamFailureGuard {
+ 
+ void publish_delta(transcribe_diarize_session * s, const transcribe::DiarizeProbs & delta) {
+     s->stream_segments.push(delta.probs.data(), delta.n_frames, delta.n_speakers, delta.frame_ms);
++    s->stream_probs        = delta.probs;
++    s->stream_delta_frames = delta.n_frames;
++    s->stream_n_speakers   = delta.n_speakers;
++    s->stream_frame_ms     = delta.frame_ms;
+     std::vector<transcribe::SpeakerSegmentEntry> rows;
+     s->stream_segments.snapshot(rows);
+     s->segments.swap(rows);
+@@ -370,6 +378,10 @@ static transcribe_status diarize_stream_flush_impl(transcribe_diarize_session *
+         return st;
+     }
+     session->stream_segments.push(delta.probs.data(), delta.n_frames, delta.n_speakers, delta.frame_ms);
++    session->stream_probs        = delta.probs;
++    session->stream_delta_frames = delta.n_frames;
++    session->stream_n_speakers   = delta.n_speakers;
++    session->stream_frame_ms     = delta.frame_ms;
+     session->stream_segments.close();
+     std::vector<transcribe::SpeakerSegmentEntry> rows;
+     session->stream_segments.snapshot(rows);
+@@ -480,3 +492,34 @@ extern "C" void transcribe_diarize_stream_reset(struct transcribe_diarize_sessio
+         }
+     });
+ }
++
++extern "C" const float * transcribe_diarize_stream_delta_probs(const struct transcribe_diarize_session * session,
++                                                               int *                                     out_n_frames,
++                                                               int *                                     out_n_speakers,
++                                                               double *                                  out_frame_ms) {
++    if (out_n_frames != nullptr) {
++        *out_n_frames = 0;
++    }
++    if (out_n_speakers != nullptr) {
++        *out_n_speakers = 0;
++    }
++    if (out_frame_ms != nullptr) {
++        *out_frame_ms = 0.0;
++    }
++    if (session == nullptr) {
++        return nullptr;
++    }
++    if (out_n_frames != nullptr) {
++        *out_n_frames = session->stream_delta_frames;
++    }
++    if (out_n_speakers != nullptr) {
++        *out_n_speakers = session->stream_n_speakers;
++    }
++    if (out_frame_ms != nullptr) {
++        *out_frame_ms = session->stream_frame_ms;
++    }
++    if (session->stream_delta_frames <= 0 || session->stream_probs.empty()) {
++        return nullptr;
++    }
++    return session->stream_probs.data();
++}
+diff --git a/src/transcribe-diarize.h b/src/transcribe-diarize.h
+index 05879ad..7625df7 100644
+--- a/src/transcribe-diarize.h
++++ b/src/transcribe-diarize.h
+@@ -41,6 +41,10 @@ struct transcribe_diarize_session : transcribe::SessionCore {
+     bool                              stream_live    = false;
+     int64_t                           stream_samples = 0;  // samples fed since begin
+     transcribe::DiarizeSegmentBuilder stream_segments;
++    std::vector<float>                stream_probs;  // last feed/flush delta probs
++    int                               stream_delta_frames = 0;
++    int                               stream_n_speakers   = 0;
++    double                            stream_frame_ms     = 0.0;
+ };
+ 
+ namespace transcribe {

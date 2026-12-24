@@ -69,6 +69,7 @@ impl Slot {
                     transcribe_cpp::ParakeetVocabularyOptions {
                         boost: Some(BOOST),
                         sounds_like: Vec::new(),
+                        ..Default::default()
                     },
                 )),
                 ..options
