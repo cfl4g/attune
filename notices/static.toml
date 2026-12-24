@@ -1,4 +1,5 @@
-# Non-crate third-party components and assets shipped in Attune packages.
+# Non-crate third-party components, crate licence overrides, and nested crate
+# licence classifications for shipped Attune packages.
 #
 # Licence texts that live in this repository (vendor/transcribe.cpp/...) or in
 # Cargo's git checkout (Rune and its embedded fonts) are read directly from
@@ -140,3 +141,181 @@ project = "https://github.com/KhronosGroup/Vulkan-Headers"
 licence = "Apache-2.0 OR MIT"
 license_file = "notices/llama.cpp/LICENSE-vulkan-headers.txt"
 note = "Khronos Vulkan C/C++ headers v1.3.275 used when compiling `ggml-vulkan` for the Linux x86_64 package."
+
+# ---------------------------------------------------------------------------
+# Crate licence text overrides for crates where cargo-about fell back to a
+# generic SPDX template (either because the crate's licence file was not
+# matched by askalono or because the published crate tarball omitted it).
+# ---------------------------------------------------------------------------
+
+[[crate_license_overrides]]
+crate = "dpi"
+version = "0.1.2"
+spdx = "MIT"
+crate_relative_file = "LICENSE-LIBM-MIT"
+
+[[crate_license_overrides]]
+crate = "libm"
+version = "0.2.16"
+spdx = "MIT"
+crate_relative_file = "LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+spdx = "MIT"
+crate_relative_file = "LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "block2"
+version = "0.5.1"
+spdx = "MIT"
+file = "notices/crates/LICENSE-objc2-legacy-MIT.txt"
+sha256 = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+upstream_url = "https://github.com/madsmtm/objc2/blob/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "objc-sys"
+version = "0.3.5"
+spdx = "MIT"
+file = "notices/crates/LICENSE-objc2-legacy-MIT.txt"
+sha256 = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+upstream_url = "https://github.com/madsmtm/objc2/blob/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "objc2"
+version = "0.5.3"
+spdx = "MIT"
+file = "notices/crates/LICENSE-objc2-legacy-MIT.txt"
+sha256 = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+upstream_url = "https://github.com/madsmtm/objc2/blob/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "objc2-app-kit"
+version = "0.2.2"
+spdx = "MIT"
+file = "notices/crates/LICENSE-objc2-legacy-MIT.txt"
+sha256 = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+upstream_url = "https://github.com/madsmtm/objc2/blob/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "objc2-foundation"
+version = "0.2.2"
+spdx = "MIT"
+file = "notices/crates/LICENSE-objc2-legacy-MIT.txt"
+sha256 = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+upstream_url = "https://github.com/madsmtm/objc2/blob/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt"
+
+[[crate_license_overrides]]
+crate = "taffy"
+version = "0.15.1"
+spdx = "MIT"
+file = "notices/crates/LICENSE-taffy-0.15.1.txt"
+sha256 = "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
+upstream_url = "https://github.com/DioxusLabs/taffy/blob/0064bd54cbe38bf1d8bcd6ec6ab0704d45fb048a/LICENSE"
+
+[[crate_license_overrides]]
+crate = "dispatch"
+version = "0.2.0"
+spdx = "MIT"
+no_upstream_copyright = true
+upstream_url = "https://github.com/SSheldon/rust-dispatch/tree/82d6c7a5b75dc0c71c3f46f87bb6c16a476f7748"
+note = "Upstream repository at commit 82d6c7a5b75d ships no LICENSE file or copyright line; Cargo.toml declares license = \"MIT\"."
+
+[[crate_license_overrides]]
+crate = "block2"
+version = "0.6.2"
+spdx = "MIT"
+no_upstream_copyright = true
+upstream_url = "https://github.com/madsmtm/objc2/blob/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md"
+note = "Upstream repository at commit b4167b582b2f ships LICENSE.md linking to MIT without a copyright line; Cargo.toml declares license = \"MIT\"."
+
+[[crate_license_overrides]]
+crate = "objc2"
+version = "0.6.5"
+spdx = "MIT"
+no_upstream_copyright = true
+upstream_url = "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
+note = "Upstream repository at commit d7d2fa23ceaa ships LICENSE.md linking to MIT without a copyright line; Cargo.toml declares license = \"MIT\"."
+
+[[crate_license_overrides]]
+crate = "objc2-encode"
+version = "4.1.0"
+spdx = "MIT"
+no_upstream_copyright = true
+upstream_url = "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
+note = "Upstream repository at commit 8d214f547736 ships LICENSE.md linking to MIT without a copyright line; Cargo.toml declares license = \"MIT\"."
+
+[[crate_license_overrides]]
+crate = "objc2-foundation"
+version = "0.3.2"
+spdx = "MIT"
+no_upstream_copyright = true
+upstream_url = "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+note = "Upstream repository at commit 7b1abfd750a2 ships LICENSE.md linking to MIT without a copyright line; Cargo.toml declares license = \"MIT\" (authors field is empty in Cargo.toml; maintained in madsmtm/objc2)."
+
+# ---------------------------------------------------------------------------
+# Nested licence/copying/notice files discovered below crate roots.
+# Every nested hit in a shipped crate must be explicitly listed below under
+# either include or exclude; any unlisted hit fails generation.
+# ---------------------------------------------------------------------------
+
+[[nested_crate_licenses.include]]
+crate = "rfd"
+version = "0.17.2"
+path = "src/backend/xdg_desktop_portal/window_identifier/LICENSE"
+note = "Embedded window_identifier helper used by rfd's XDG desktop portal backend on Linux."
+
+[[nested_crate_licenses.include]]
+crate = "tracing-core"
+version = "0.1.36"
+path = "src/spin/LICENSE"
+note = "Vendored spin-lock implementation inside tracing-core."
+
+[[nested_crate_licenses.include]]
+crate = "wayland-protocols"
+version = "0.32.13"
+path = "protocols/COPYING"
+note = "Copyright and MIT/Expat licence notice for bundled Wayland protocol XMLs used on Linux."
+
+[[nested_crate_licenses.include]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+path = "plasma-wayland-protocols/COPYING.LIB"
+note = "LGPL-2.1 licence text for plasma-wayland-protocols/src/protocols/blur.xml (SPDX-FileCopyrightText: 2015 Martin Gräßlin; SPDX-FileCopyrightText: 2015 Marco Martin; SPDX-License-Identifier: LGPL-2.1-or-later), which winit uses on Linux."
+
+[[nested_crate_licenses.exclude]]
+crate = "petgraph"
+version = "0.8.3"
+path = "assets/images/LICENSE.md"
+reason = "CC-BY-SA-4.0 licence for documentation logo image (Graphosaurus); not compiled or shipped in Attune binaries."
+
+[[nested_crate_licenses.exclude]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+path = "plasma-wayland-protocols/LICENSES/LGPL-2.1-or-later.txt"
+reason = "Duplicate of plasma-wayland-protocols/COPYING.LIB, which is already included."
+
+[[nested_crate_licenses.exclude]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+path = "plasma-wayland-protocols/LICENSES/BSD-3-Clause.txt"
+reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."
+
+[[nested_crate_licenses.exclude]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+path = "plasma-wayland-protocols/LICENSES/CC0-1.0.txt"
+reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."
+
+[[nested_crate_licenses.exclude]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+path = "plasma-wayland-protocols/LICENSES/MIT-CMU.txt"
+reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."
+
+[[nested_crate_licenses.exclude]]
+crate = "wayland-protocols-plasma"
+version = "0.3.12"
+path = "plasma-wayland-protocols/LICENSES/MIT.txt"
+reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."

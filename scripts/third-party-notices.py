@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,34 @@ SHIPPED_TARGETS: list[tuple[str, str]] = [
 
 RUNE_GIT_PREFIX = "git+https://github.com/anomalyco/rune.git"
 
+MIT_BODY_NO_COPYRIGHT = """Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
+
+PLACEHOLDER_PATTERNS: list[re.Pattern[str]] = [
+    re.compile(r"<year>", re.IGNORECASE),
+    re.compile(r"<copyright\s+holders?>", re.IGNORECASE),
+    re.compile(r"<owner>", re.IGNORECASE),
+    re.compile(r"<name\s+of\b", re.IGNORECASE),
+    re.compile(r"\[year\]", re.IGNORECASE),
+    re.compile(r"\[fullname\]", re.IGNORECASE),
+    re.compile(r"\[name\s+of\s+copyright\s+owner\]", re.IGNORECASE),
+]
+
 
 def normalize_text(text: str) -> str:
     lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
@@ -37,6 +66,10 @@ def read_text_file(path: Path) -> str:
     if not path.is_file():
         raise RuntimeError(f"Required licence file is missing: {path}")
     return normalize_text(path.read_text(encoding="utf-8"))
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def fenced_block(text: str) -> str:
@@ -74,7 +107,11 @@ def verify_llama_cpp_pins(root: Path, pin: dict[str, str]) -> None:
         ("llama.cpp build (bundle-llama-server.ps1)", parse_single_var(ps_text, r'^\$build\s*=\s*"([^"]+)"', "$build", ps_path), pin["build"]),
         ("llama.cpp commit (bundle-llama-server.ps1)", parse_single_var(ps_text, r'^\$commit\s*=\s*"([^"]+)"', "$commit", ps_path), pin["commit"]),
     ]
-    mismatches = [f"  - {label}: script has {actual!r}, notices/static.toml has {expected!r}" for label, actual, expected in checks if actual != expected]
+    mismatches = [
+        f"  - {label}: script has {actual!r}, notices/static.toml has {expected!r}"
+        for label, actual, expected in checks
+        if actual != expected
+    ]
     if mismatches:
         raise RuntimeError(
             "llama.cpp / Vulkan-Headers pin mismatch between bundle scripts and notices/static.toml:\n"
@@ -203,25 +240,93 @@ def scan_rune_extra_licenses(rune_root: Path, rune_pkg_manifests: list[Path]) ->
     return extras
 
 
-def scan_crate_notices(crate_dir: Path) -> list[tuple[str, str]]:
-    """Find NOTICE* and COPYRIGHT* files in a shipped crate's source directory."""
+def scan_root_crate_notices(crate_dir: Path) -> list[tuple[str, str]]:
+    """Find NOTICE* and COPYRIGHT* files at a shipped crate's root directory."""
     found: list[tuple[str, str]] = []
     if not crate_dir.is_dir():
         return found
+    for entry in sorted(crate_dir.iterdir()):
+        if not entry.is_file():
+            continue
+        low = entry.name.lower()
+        if low.endswith((".rs", ".c", ".h", ".cpp", ".hpp", ".py", ".sh", ".json", ".toml", ".yml", ".yaml", ".xml")):
+            continue
+        is_notice = low == "notice" or low.startswith("notice.") or low.startswith("notice-") or "thirdpartynotices" in low
+        is_copyright = low in ("copyright", "copyright.txt", "copyright.md")
+        if is_notice or is_copyright:
+            found.append((entry.name, read_text_file(entry)))
+    return found
+
+
+def scan_nested_crate_licenses(crate_dir: Path) -> list[tuple[str, Path]]:
+    """Find all LICENSE/LICENCE/COPYING/NOTICE/COPYRIGHT/LICENSES/* files below a crate's root."""
+    found: list[tuple[str, Path]] = []
+    if not crate_dir.is_dir():
+        return found
     for dirpath, dirnames, filenames in os.walk(crate_dir):
-        dirnames[:] = sorted(d for d in dirnames if d not in ("target", ".git", "tests", "benches", "examples"))
+        dirnames[:] = sorted(d for d in dirnames if d not in ("target", ".git"))
         rel_dir = Path(dirpath).relative_to(crate_dir)
+        if str(rel_dir) == ".":
+            continue
+        in_licenses_dir = any(part.lower() in ("licenses", "licences") for part in rel_dir.parts)
         for fn in sorted(filenames):
             low = fn.lower()
-            if low.endswith((".rs", ".c", ".h", ".cpp", ".hpp", ".py", ".sh", ".json", ".toml", ".yml", ".yaml")):
+            if low.endswith((".rs", ".c", ".h", ".cpp", ".hpp", ".py", ".sh", ".json", ".toml", ".yml", ".yaml", ".xml")):
                 continue
-            is_notice = low == "notice" or low.startswith("notice.") or low.startswith("notice-") or "thirdpartynotices" in low
-            is_copyright = low in ("copyright", "copyright.txt", "copyright.md")
-            if is_notice or is_copyright:
+            is_lic = (
+                in_licenses_dir
+                or low.startswith(("license", "licence", "copying", "notice"))
+                or low in ("copyright", "copyright.txt", "copyright.md")
+                or "thirdpartynotices" in low
+                or "third_party_notices" in low
+            )
+            if is_lic:
                 full = Path(dirpath) / fn
-                rel = (rel_dir / fn).as_posix() if str(rel_dir) != "." else fn
-                found.append((rel, read_text_file(full)))
+                rel = (rel_dir / fn).as_posix()
+                found.append((rel, full))
     return found
+
+
+def resolve_override_text(root: Path, override: dict, crate_obj: dict) -> str:
+    if "crate_relative_file" in override:
+        crate_dir = Path(crate_obj["manifest_path"]).parent
+        return read_text_file(crate_dir / override["crate_relative_file"])
+    if "file" in override:
+        path = root / override["file"]
+        expected_sha = override["sha256"]
+        actual_sha = sha256_file(path)
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"SHA-256 mismatch for {override['file']}: expected {expected_sha}, got {actual_sha}"
+            )
+        return read_text_file(path)
+    if override.get("no_upstream_copyright"):
+        authors = crate_obj.get("authors") or []
+        author_line = ", ".join(authors) if authors else "(none listed in Cargo.toml)"
+        header = [
+            f"MIT License ({override['crate']} {override['version']})",
+            f"Authors (from Cargo.toml): {author_line}",
+            f"Upstream: {override['upstream_url']}",
+            f"Note: {override['note']}",
+            "",
+            MIT_BODY_NO_COPYRIGHT,
+        ]
+        return normalize_text("\n".join(header))
+    raise RuntimeError(f"Invalid crate_license_overrides entry for {override.get('crate')}: {override}")
+
+
+def check_no_placeholders(lid: str, ltext: str, members: set[tuple[str, str]]) -> None:
+    # Apache-2.0's standard Appendix legitimately contains "[yyyy] [name of copyright owner]".
+    if lid.startswith("Apache-2.0"):
+        return
+    for pat in PLACEHOLDER_PATTERNS:
+        m = pat.search(ltext)
+        if m:
+            names = ", ".join(f"{n} {v}" for n, v in sorted(members))
+            raise RuntimeError(
+                f"Placeholder copyright text {m.group(0)!r} found in {lid} licence for: {names}. "
+                "Provide the real licence file or add a pinned override in notices/static.toml."
+            )
 
 
 def format_targets(targets: set[str]) -> str:
@@ -237,6 +342,23 @@ def generate(root: Path, cargo_about: str) -> str:
     verify_llama_cpp_pins(root, static_cfg["llama_cpp_pin"])
     verify_transcribe_third_party(root, static_cfg["transcribe_cpp_components"])
     transcribe_rev = read_transcribe_cpp_rev(root)
+
+    overrides_by_key: dict[tuple[str, str, str], dict] = {}
+    for ov in static_cfg.get("crate_license_overrides", []):
+        overrides_by_key[(ov["crate"], ov["version"], ov["spdx"])] = ov
+
+    nested_cfg = static_cfg.get("nested_crate_licenses", {})
+    nested_includes: dict[tuple[str, str, str], dict] = {
+        (e["crate"], e["version"], e["path"]): e
+        for e in nested_cfg.get("include", [])
+    }
+    nested_excludes: dict[tuple[str, str, str], dict] = {
+        (e["crate"], e["version"], e["path"]): e
+        for e in nested_cfg.get("exclude", [])
+    }
+    overlap = set(nested_includes) & set(nested_excludes)
+    if overlap:
+        raise RuntimeError(f"Nested licence entries appear in both include and exclude: {sorted(overlap)}")
 
     metadata = cargo_metadata(root)
     workspace_ids = set(metadata["workspace_members"])
@@ -292,7 +414,7 @@ def generate(root: Path, cargo_about: str) -> str:
         for lic in about_data["licenses"]:
             lid = lic["id"]
             lname = lic["name"]
-            ltext = normalize_text(lic["text"])
+            default_text = normalize_text(lic["text"])
             for used in lic["used_by"]:
                 c = used["crate"]
                 key = (c["name"], c["version"])
@@ -301,12 +423,12 @@ def generate(root: Path, cargo_about: str) -> str:
                     continue
                 crate_info[key] = c
                 crate_targets.setdefault(key, set()).add(label)
+                ov = overrides_by_key.get((c["name"], c["version"], lid))
+                ltext = resolve_override_text(root, ov, c) if ov else default_text
                 license_groups.setdefault((lid, lname, ltext), set()).add(key)
                 if "MPL-2.0" in lid:
                     mpl_crates[key] = c
 
-        # Every non-workspace, non-Rune, non-transcribe.cpp crate in cargo tree
-        # must appear in cargo-about for this target, and vice versa.
         expected_external = tree_pkgs - workspace_keys - rune_keys - transcribe_keys
         actual_external = about_pkgs - rune_keys - transcribe_keys
         missing = sorted(expected_external - actual_external)
@@ -322,15 +444,50 @@ def generate(root: Path, cargo_about: str) -> str:
         for key in tree_pkgs & rune_keys:
             shipped_rune_crates.setdefault(key, set()).add(label)
 
-    # Scan crate directories for NOTICE and COPYRIGHT files.
-    crate_notice_entries: list[tuple[str, str, str, str]] = []
+    # Reject any placeholder copyright lines in resolved crate licences.
+    for (lid, _lname, ltext), members in license_groups.items():
+        check_no_placeholders(lid, ltext, members)
+
+    # Scan crate roots for NOTICE/COPYRIGHT files and subdirectories for nested
+    # licence/copying/notice files; fail on any unlisted nested file.
+    crate_notice_entries: list[tuple[str, str, str, str | None, str]] = []
+    discovered_nested: set[tuple[str, str, str]] = set()
+    unlisted_nested: list[tuple[str, str, str]] = []
+
     for (name, version), c in sorted(crate_info.items()):
         manifest_path = c.get("manifest_path")
         if not manifest_path:
             continue
         crate_dir = Path(manifest_path).parent
-        for rel_file, text in scan_crate_notices(crate_dir):
-            crate_notice_entries.append((name, version, rel_file, text))
+        for rel_file, text in scan_root_crate_notices(crate_dir):
+            crate_notice_entries.append((name, version, rel_file, None, text))
+        for rel_file, full_path in scan_nested_crate_licenses(crate_dir):
+            nkey = (name, version, rel_file)
+            discovered_nested.add(nkey)
+            if nkey in nested_includes:
+                inc = nested_includes[nkey]
+                crate_notice_entries.append((name, version, rel_file, inc.get("note"), read_text_file(full_path)))
+            elif nkey in nested_excludes:
+                continue
+            else:
+                unlisted_nested.append(nkey)
+
+    if unlisted_nested:
+        lines = [f"  - {n} {v}: {p}" for n, v, p in sorted(unlisted_nested)]
+        raise RuntimeError(
+            "Unlisted nested licence/copying/notice files found in shipped crates:\n"
+            + "\n".join(lines)
+            + "\nAdd each entry to [[nested_crate_licenses.include]] or "
+            "[[nested_crate_licenses.exclude]] (with a reason) in notices/static.toml."
+        )
+
+    stale_nested = sorted((set(nested_includes) | set(nested_excludes)) - discovered_nested)
+    if stale_nested:
+        lines = [f"  - {n} {v}: {p}" for n, v, p in stale_nested]
+        raise RuntimeError(
+            "Stale nested_crate_licenses entries in notices/static.toml no longer match any shipped crate:\n"
+            + "\n".join(lines)
+        )
 
     # Build THIRD_PARTY_NOTICES.md.
     out: list[str] = []
@@ -439,11 +596,13 @@ def generate(root: Path, cargo_about: str) -> str:
     out.append("## Rust Crates")
     out.append("")
     out.append(
-        f"The following {len(crate_info)} third-party Rust crates are linked into "
+        f"The following {len(crate_info)} third-party crates.io Rust crates are linked into "
         "shipped `attune-app` binaries across macOS (`aarch64-apple-darwin`), Linux "
         "(`x86_64-unknown-linux-gnu`), and Windows (`x86_64-pc-windows-msvc`). "
         "Crates without a platform tag ship on all three targets. "
-        "`rune*` and `transcribe-cpp*` crates are listed above under Vendored and Bundled Components."
+        f"The {len(shipped_rune_crates)} `rune*` git crates and {len(transcribe_keys)} vendored "
+        "`transcribe-cpp*` crates are listed above under Vendored and Bundled Components "
+        f"({len(crate_info) + len(shipped_rune_crates) + len(transcribe_keys)} third-party crates in total)."
     )
     out.append("")
 
@@ -466,17 +625,21 @@ def generate(root: Path, cargo_about: str) -> str:
                 out.append(f"- `{name} {version}`: <{crates_io}>")
         out.append("")
 
-    # 3b. Crate NOTICE and COPYRIGHT files.
+    # 3b. Crate NOTICE, COPYRIGHT, and nested third-party licence files.
     if crate_notice_entries:
-        out.append("### Crate NOTICE and COPYRIGHT Files")
+        out.append("### Crate NOTICE, COPYRIGHT, and Nested Licence Files")
         out.append("")
         out.append(
-            "Additional `NOTICE` and `COPYRIGHT` files shipped inside the Rust crates above:"
+            "Additional `NOTICE`, `COPYRIGHT`, and nested third-party licence files "
+            "shipped inside the Rust crates above:"
         )
         out.append("")
-        for name, version, rel_file, text in crate_notice_entries:
+        for name, version, rel_file, note, text in crate_notice_entries:
             out.append(f"#### `{name} {version}` (`{rel_file}`)")
             out.append("")
+            if note:
+                out.append(f"- **Usage:** {note}")
+                out.append("")
             out.append(fenced_block(text))
             out.append("")
 
