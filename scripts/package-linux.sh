@@ -118,7 +118,8 @@ checksum_file="$archive.sha256"
 
 rm -f "$archive" "$checksum_file"
 tar -C "$work" -czf "$archive" attune
-if ! tar -tzf "$archive" | grep -qx "attune/THIRD_PARTY_NOTICES.md"; then
+listing=$(tar -tzf "$archive")
+if ! grep -qx "attune/THIRD_PARTY_NOTICES.md" <<<"$listing"; then
     echo "THIRD_PARTY_NOTICES.md is missing from $archive" >&2
     exit 1
 fi
