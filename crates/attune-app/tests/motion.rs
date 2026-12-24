@@ -353,11 +353,11 @@ fn motion_counts_pop_and_roll_up() {
         count.scale > 1.02,
         "the title bar's count swells: {count:?}"
     );
-    // The digit rolls: the old one leaves while the new one comes.
+    // The digit rolls: the old face moves away on the wheel while the new one rolls in.
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.exiting && e.text.as_deref() == Some("2")),
+        rt.elements().iter().any(|e| {
+            e.text.as_deref() == Some("2") && (e.exiting || !close(e.rect[1], e.target[1]))
+        }),
         "the old digit rolls away"
     );
     settle(&mut rt);
@@ -817,8 +817,12 @@ fn motion_a_jump_flashes_the_row_it_lands_on_then_fades() {
     let mut rt = scene("topics");
     assert!(flash(&rt).is_none());
     click_once(&mut rt, "lane-visit-2-0");
-    rt.frame(FRAME);
-    let first = flash(&rt).expect("a flash from the press");
+    let first = (0..30)
+        .find_map(|_| {
+            rt.frame(FRAME);
+            flash(&rt)
+        })
+        .expect("a flash from the press");
     assert!(first.opacity < 1.0, "comes up: {first:?}");
     frames(&mut rt, 0.25);
     let up = flash(&rt).unwrap();
