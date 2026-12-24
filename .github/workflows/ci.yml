@@ -66,6 +66,8 @@ jobs:
           done
       - name: Dependency audit (cargo-deny)
         run: cargo deny --locked check
+      - name: Third-party notices
+        run: scripts/third-party-notices --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Unit and integration tests (Linux shard)

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Generates THIRD_PARTY_NOTICES.md for all shipped Attune packages, or checks
+# that the committed file is up to date.
+#
+#   scripts/third-party-notices --check   exit 1 if THIRD_PARTY_NOTICES.md is out of date
+#   scripts/third-party-notices --write   regenerate THIRD_PARTY_NOTICES.md
+#
+# Uses a pinned prebuilt cargo-about binary (verified by SHA-256) so CI does
+# not compile cargo-about on every run.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+
+mode="${1:-}"
+if [[ "$mode" != "--check" && "$mode" != "--write" ]]; then
+    echo "usage: $0 --check | --write" >&2
+    exit 2
+fi
+
+CARGO_ABOUT_VERSION="0.9.3"
+
+checksum_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+find_or_install_cargo_about() {
+    if command -v cargo-about >/dev/null 2>&1; then
+        if [[ "$(cargo-about --version 2>/dev/null || true)" == "cargo-about $CARGO_ABOUT_VERSION" ]]; then
+            command -v cargo-about
+            return 0
+        fi
+    fi
+
+    local cache_dir="${CARGO_TARGET_DIR:-$root/target}/tools/cargo-about-$CARGO_ABOUT_VERSION"
+    local bin="$cache_dir/cargo-about"
+    if [[ -x "$bin" && "$("$bin" --version 2>/dev/null || true)" == "cargo-about $CARGO_ABOUT_VERSION" ]]; then
+        printf '%s\n' "$bin"
+        return 0
+    fi
+
+    local platform asset expected_sha
+    platform="$(uname -s)-$(uname -m)"
+    case "$platform" in
+        Darwin-arm64)
+            asset="cargo-about-$CARGO_ABOUT_VERSION-aarch64-apple-darwin.tar.gz"
+            expected_sha="45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349"
+            ;;
+        Linux-x86_64)
+            asset="cargo-about-$CARGO_ABOUT_VERSION-x86_64-unknown-linux-musl.tar.gz"
+            expected_sha="3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4"
+            ;;
+        Linux-aarch64)
+            asset="cargo-about-$CARGO_ABOUT_VERSION-aarch64-unknown-linux-musl.tar.gz"
+            expected_sha="eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e"
+            ;;
+        *)
+            echo "No pinned prebuilt cargo-about $CARGO_ABOUT_VERSION binary for $platform." >&2
+            echo "Install cargo-about $CARGO_ABOUT_VERSION on PATH and re-run." >&2
+            exit 1
+            ;;
+    esac
+
+    local url="https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/$asset"
+    mkdir -p "$cache_dir"
+    local tmp_tar="$cache_dir/$asset.download"
+    echo "Downloading cargo-about $CARGO_ABOUT_VERSION ($platform)..." >&2
+    curl -fsSL -o "$tmp_tar" "$url"
+    local actual_sha
+    actual_sha="$(checksum_file "$tmp_tar")"
+    if [[ "$actual_sha" != "$expected_sha" ]]; then
+        rm -f "$tmp_tar"
+        echo "SHA-256 mismatch for $asset: expected $expected_sha, got $actual_sha" >&2
+        exit 1
+    fi
+    tar -xzf "$tmp_tar" -C "$cache_dir" --strip-components=1
+    rm -f "$tmp_tar"
+    chmod +x "$bin"
+    printf '%s\n' "$bin"
+}
+
+cargo_about="$(find_or_install_cargo_about)"
+
+# Ensure Cargo's local cache holds every locked crate and git checkout so
+# cargo-about can run deterministically with --offline.
+cargo fetch --locked --manifest-path "$root/Cargo.toml"
+
+exec python3 "$root/scripts/third-party-notices.py" "$mode" --cargo-about "$cargo_about"

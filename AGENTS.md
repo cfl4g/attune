@@ -174,7 +174,8 @@ NEXTEST_PROFILE=ci scripts/check   # CI's longer timeouts
 ```
 
 Exit codes: 10 fmt, 11 clippy, 12 tests, 13 cargo-deny, 14 crate boundaries, 15 app
-bundle (macOS only: `scripts/test-app-identity.sh`). Tests run
+bundle (macOS only: `scripts/test-app-identity.sh`), 16 third-party notices
+(`scripts/third-party-notices --check`). Tests run
 under cargo-nextest (`.config/nextest.toml`); a hung test is killed and named. Without
 nextest the script falls back to `cargo test` and says so. Install the tools with
 `brew install cargo-nextest cargo-deny`.
@@ -362,6 +363,9 @@ model below included.
 transcribe.cpp is vendored with Attune's patches in `vendor/` (`vendor/README.md`): never
 edit `vendor/transcribe.cpp` by hand; change a patch in `vendor/patches/transcribe.cpp`
 and run `scripts/vendor-transcribe-cpp --write` (`--check` says whether the copy matches).
+When dependencies, Rune, transcribe.cpp, or llama.cpp change, regenerate
+`THIRD_PARTY_NOTICES.md` with `scripts/third-party-notices --write` (`--check` verifies it
+is up to date and runs in CI).
 
 ```sh
 ATTUNE_REQUIRE_MODEL=1 cargo test --locked -p attune-asr --test model --test danish

@@ -31,7 +31,8 @@ Never edit `transcribe.cpp/` by hand. To change it:
    and the patches and says whether it matches; `--write` replaces the tree.
 
 To move to another revision, change `REV` in `scripts/vendor-transcribe-cpp`, run
-`--write`, and rebase the patches onto it. When an upstream release carries the
+`--write`, rebase the patches onto it, and regenerate `THIRD_PARTY_NOTICES.md` with
+`scripts/third-party-notices --write`. When an upstream release carries the
 patches, depend on it and delete this copy.
 
 ## llama.cpp patches

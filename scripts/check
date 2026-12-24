@@ -11,7 +11,7 @@
 # selects CI's profile (longer timeouts).
 #
 # Exit codes: 10 fmt, 11 clippy, 12 tests, 13 cargo-deny, 14 crate boundaries,
-# 15 app bundle.
+# 15 app bundle, 16 third-party notices.
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -69,6 +69,9 @@ if [[ $# -eq 0 ]]; then
         echo "cargo-deny is not installed; CI runs it. Install it with:" >&2
         echo "  brew install cargo-deny" >&2
     fi
+
+    stage "third-party notices"
+    scripts/third-party-notices --check || exit 16
 fi
 
 # The app bundle: built ad-hoc from the tests' debug build, then its
