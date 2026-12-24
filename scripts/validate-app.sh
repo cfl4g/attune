@@ -67,6 +67,9 @@ if ! iconutil --convert iconset --output "$icon_set/icon.iconset" "$icon" 2>/dev
 fi
 rm -rf "$icon_set"
 
+[[ -s "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ]] \
+    || fail "THIRD_PARTY_NOTICES.md is missing from Resources"
+
 [[ -x "$executable" ]] || fail "the executable is missing"
 
 # Every Mach-O in the bundle loads libraries from the system (/usr/lib,

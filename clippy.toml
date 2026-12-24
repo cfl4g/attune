@@ -1,4 +1,5 @@
 # Copied from Hex's clippy.toml (anomalyco/hex@e8cbeb9), adapted:
+# See THIRD_PARTY_NOTICES.md for Hex's MIT licence notice.
 # tests may unwrap, expect, panic and dbg; production code may not (see the
 # workspace lints in Cargo.toml).
 allow-unwrap-in-tests = true

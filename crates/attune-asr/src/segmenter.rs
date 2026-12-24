@@ -1,7 +1,8 @@
 //! Pause detection over 16 kHz audio, so the live stream is cut into windows
 //! at natural pauses. Copied from Hex's `src/transcription/pause_segmenter.rs`
-//! (anomalyco/hex@e8cbeb9), which cuts meeting audio the same way, without
-//! the quiet-frame classification only Hex's dictation uses.
+//! (anomalyco/hex@e8cbeb9; see `THIRD_PARTY_NOTICES.md`), which cuts meeting
+//! audio the same way, without the quiet-frame classification only Hex's
+//! dictation uses.
 //!
 //! Speech is any 20 ms frame at least 12 dB above an adaptive noise floor and
 //! never quieter than -55 dBFS. The floor starts at the first frame, falls

@@ -1,6 +1,7 @@
 //! Echo suppression for a call recorded as two tracks, copied from Hex
-//! (anomalyco/hex@e8cbeb9, MIT): the signal test of `src/meeting/echo.rs`
-//! and `suppress_echo` of `src/meeting/transcript.rs`, with Hex's constants.
+//! (anomalyco/hex@e8cbeb9, MIT; see `THIRD_PARTY_NOTICES.md`): the signal test
+//! of `src/meeting/echo.rs` and `suppress_echo` of `src/meeting/transcript.rs`,
+//! with Hex's constants.
 //! Capture's two tracks feed it ([`EchoEnvelope::hear`] takes each packet);
 //! the session hides what it judges echo once it transcribes each track on
 //! its own, and the quality check (`attune-quality`) judges with it today.

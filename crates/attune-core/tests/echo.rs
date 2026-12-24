@@ -1,5 +1,6 @@
 //! Echo suppression, with the cases Hex tests it on (anomalyco/hex@e8cbeb9,
-//! `src/meeting/transcript.rs` and `src/meeting/echo.rs` tests).
+//! `src/meeting/transcript.rs` and `src/meeting/echo.rs` tests; see
+//! `THIRD_PARTY_NOTICES.md`).
 
 use attune_core::echo::{EchoEnvelope, Signal, TranscriptEntry, suppress_echo};
 use attune_core::engine::AudioKind;

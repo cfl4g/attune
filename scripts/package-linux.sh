@@ -48,6 +48,11 @@ chmod 0755 "$stage/bin/attune-app"
     "$stage/llama.cpp-LICENSE" >/dev/null
 
 cp "$root/app/Attune.png" "$stage/attune.png"
+if [[ ! -s "$root/THIRD_PARTY_NOTICES.md" ]]; then
+    echo "THIRD_PARTY_NOTICES.md is missing or empty" >&2
+    exit 1
+fi
+cp "$root/THIRD_PARTY_NOTICES.md" "$stage/THIRD_PARTY_NOTICES.md"
 
 cat > "$stage/attune.desktop" <<'EOF'
 [Desktop Entry]
@@ -113,6 +118,10 @@ checksum_file="$archive.sha256"
 
 rm -f "$archive" "$checksum_file"
 tar -C "$work" -czf "$archive" attune
+if ! tar -tzf "$archive" | grep -qx "attune/THIRD_PARTY_NOTICES.md"; then
+    echo "THIRD_PARTY_NOTICES.md is missing from $archive" >&2
+    exit 1
+fi
 (cd "$dist" && sha256sum "$archive_name" > "$archive_name.sha256")
 
 echo "$archive"

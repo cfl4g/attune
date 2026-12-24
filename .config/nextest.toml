@@ -1,4 +1,5 @@
 # Copied from Hex's .config/nextest.toml (anomalyco/hex@e8cbeb9), adapted.
+# See THIRD_PARTY_NOTICES.md for Hex's MIT licence notice.
 # Each test runs in its own process. A test still running after
 # `period * terminate-after` is killed and reported by name as TIMEOUT.
 [profile.default]

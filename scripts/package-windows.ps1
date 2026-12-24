@@ -52,6 +52,12 @@ try {
         -Destination (Join-Path $stage "Helpers\llama") `
         -Licence (Join-Path $stage "llama.cpp-LICENSE") | Out-Host
 
+    $noticesSrc = Join-Path $root "THIRD_PARTY_NOTICES.md"
+    if (-not (Test-Path -Path $noticesSrc -PathType Leaf) -or (Get-Item $noticesSrc).Length -eq 0) {
+        throw "THIRD_PARTY_NOTICES.md is missing or empty: $noticesSrc"
+    }
+    Copy-Item -Force $noticesSrc (Join-Path $stage "THIRD_PARTY_NOTICES.md")
+
     $dist = Join-Path $root "dist"
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
     $msiName = "attune-$version-windows-x86_64.msi"

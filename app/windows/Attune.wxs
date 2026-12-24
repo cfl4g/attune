@@ -33,6 +33,9 @@
       <Component Id="LlamaLicence" Directory="INSTALLFOLDER" Guid="*">
         <File Id="LlamaLicenceFile" Source="$(var.StageDir)\llama.cpp-LICENSE" KeyPath="yes" />
       </Component>
+      <Component Id="ThirdPartyNotices" Directory="INSTALLFOLDER" Guid="*">
+        <File Id="ThirdPartyNoticesFile" Source="$(var.StageDir)\THIRD_PARTY_NOTICES.md" KeyPath="yes" />
+      </Component>
       <Files Directory="LlamaFolder" Include="$(var.StageDir)\Helpers\llama\**" />
     </ComponentGroup>
 

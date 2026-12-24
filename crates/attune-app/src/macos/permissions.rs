@@ -1,6 +1,6 @@
 //! Reads and asks for the microphone and system-audio permissions.
 //!
-//! Copied from Hex (anomalyco/hex@e8cbeb9):
+//! Copied from Hex (anomalyco/hex@e8cbeb9; see `THIRD_PARTY_NOTICES.md`):
 //! - the microphone through `AVCaptureDevice`, found at run time so
 //!   AVFoundation needs no bindings crate (`microphone_state` and
 //!   `request_microphone` in `src/desktop/onboarding.rs`);

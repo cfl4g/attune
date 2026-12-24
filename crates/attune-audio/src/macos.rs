@@ -7,7 +7,8 @@
 //! the process listing of Hex's `src/microphone_activity.rs`. Both need the
 //! same "System Audio Recording" consent.
 //!
-//! Copied from Hex's `src/meeting/macos.rs` (anomalyco/hex@e8cbeb9): a private,
+//! Copied from Hex's `src/meeting/macos.rs` (anomalyco/hex@e8cbeb9; see
+//! `THIRD_PARTY_NOTICES.md`): a private,
 //! mono, whole-system tap that leaves out Attune's own sounds, on a private
 //! aggregate device, read by an IO block; the "System Audio Recording"
 //! consent read through the TCC framework as Hex does. Hex falls back to

@@ -100,6 +100,7 @@ transcribe-cpp-sys = { path = "vendor/transcribe.cpp" }
 
 # Lints copied from Hex's Cargo.toml (anomalyco/hex@e8cbeb9, "shared-lints"),
 # with the rules Hex still allows turned on from the first commit.
+# See THIRD_PARTY_NOTICES.md for Hex's MIT licence notice.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
