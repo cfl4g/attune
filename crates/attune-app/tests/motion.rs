@@ -826,23 +826,50 @@ fn motion_a_jump_flashes_the_row_it_lands_on_then_fades() {
             flash(&rt)
         })
         .expect("a flash from the press");
+    let row = flashed_row(&first);
     assert!(first.opacity < 1.0, "comes up: {first:?}");
-    frames(&mut rt, 0.25);
-    let up = flash(&rt).unwrap();
+    let mut visible_flash_frames = usize::from(visible_rows(&rt).contains(&row));
+    let mut peak_visible_opacity = if visible_flash_frames > 0 {
+        first.opacity
+    } else {
+        0.0
+    };
+    let mut up = None;
+    for step in 1..=(0.25 / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+        if let Some(fl) = flash(&rt)
+            && visible_rows(&rt).contains(&row)
+        {
+            visible_flash_frames += 1;
+            peak_visible_opacity = peak_visible_opacity.max(fl.opacity);
+            if step == (0.25 / FRAME).ceil() as usize {
+                up = Some(fl);
+            }
+        }
+    }
+    let up = up.expect("flash visible while the target row is in view");
     assert!(
-        up.opacity > 0.95,
-        "held while the transcript gets there: {up:?}"
+        peak_visible_opacity > 0.95 && up.opacity > 0.95,
+        "held at full opacity while the row is in view: peak={peak_visible_opacity} {up:?}"
     );
-    let row = flashed_row(&up);
     assert!(visible_rows(&rt).contains(&row), "{row} centred");
     let on = shown(&rt, &row).rect;
     assert!(
         up.rect[1] >= on[1] - 0.5 && up.rect[1] + up.rect[3] <= on[1] + on[3] + 0.5,
         "over its row: {up:?} {on:?}"
     );
-    frames(&mut rt, 0.4);
+    for _ in 0..(0.4 / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+        if flash(&rt).is_some() && visible_rows(&rt).contains(&row) {
+            visible_flash_frames += 1;
+        }
+    }
     let fading = flash(&rt).unwrap();
     assert!(fading.opacity < up.opacity, "fading: {fading:?}");
+    assert!(
+        visible_flash_frames >= 60,
+        "flash stayed visible while {row} was in view for only {visible_flash_frames} frames"
+    );
     frames(&mut rt, 0.5);
     assert!(flash(&rt).is_none(), "gone after the flash");
 
