@@ -47,16 +47,16 @@ serde = { version = "1.0", features = ["derive"] }
 # preserve_order: the Live Map's reply schema lists its properties in the
 # order the model should write them, and llama-server's grammar follows it.
 serde_json = { version = "1.0", features = ["preserve_order"] }
-uuid = { version = "1.18", features = ["v4", "serde"] }
+uuid = { version = "1.30", features = ["v4", "serde"] }
 hound = "3.5.1"
-png = "0.17"
+png = "0.18"
 # Throwaway folders for tests that write meeting packages.
 tempfile = "3.27.0"
 # Search folds case and accents.
-unicode-normalization = "0.1.25"
+unicode-normalization = "0.1.26"
 # Audio capture and resampling.
 cpal = "0.18.2"
-rubato = "5.0.1"
+rubato = "5.1.1"
 # Imported recordings: pure-Rust decoders for the audio of common audio and
 # video files (see attune-audio's import).
 # Already in the tree through Rune's audio, so this adds only the codecs.
@@ -66,18 +66,18 @@ symphonia = { version = "0.5.5", default-features = false, features = ["aac", "a
 # libopus's decoder (MPL-2.0), already in the tree through Rune's Ogg and
 # WebM audio (`ogg-audio`, crates/rune/src/video/foreign.rs).
 opuscule = "0.2.2"
-libc = "0.2.191"
+libc = "0.2.192"
 
 # Speech: transcribe.cpp (see [patch.crates-io] below) and model downloads
 # (ureq over the platform's TLS, with SHA-256 verification).
 transcribe-cpp = "=0.4.1"
-ureq = { version = "3.4.2", default-features = false, features = ["native-tls"] }
-sha2 = "0.11.0"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
+sha2 = "0.11.3"
 dirs = "7.0.0"
 
 # The macOS platform bridge.
 block2 = "0.6.2"
-objc2 = "0.6.4"
+objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-core-audio = "0.3.2"
@@ -85,8 +85,8 @@ objc2-core-audio-types = "0.3.2"
 objc2-core-foundation = "0.3.2"
 # Import Recordings…'s Open panel for several files at once: rfd (which Rune's
 # native dialogs wrap for single-file picks), polled on its own thread.
-rfd = { version = "0.17", default-features = false }
-pollster = "1"
+rfd = { version = "0.18", default-features = false }
+pollster = "1.0.3"
 
 # transcribe.cpp 0.4.1 at pinned rev 2778ae4b (Metal residency heartbeat,
 # Parakeet vocabulary rescoring, Vulkan shader trim), plus Attune's own patch:
