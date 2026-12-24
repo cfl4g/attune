@@ -17,11 +17,11 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$build = "b12823"
-$commit = "3ab385146cad1a374dadc40e042dcc50edceb046"
+$build = "b13695"
+$commit = "e4b54f391e206bd8c6527ee0d01ef16bf499b503"
 $tarball = "llama-$build-src.tar.gz"
 $url = "https://github.com/ggml-org/llama.cpp/archive/$commit.tar.gz"
-$expectedSha256 = "e5dc7e771c3b6175625cae75d410d50ff563620ede1a1ce72c9ad240a658d2ce"
+$expectedSha256 = "5f859bad6411a46f1d0e1e8f9a0b01ef475b502318f7dd87b14356637cbccfc5"
 $patchDir = Join-Path $root "vendor\patches\llama.cpp"
 
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }

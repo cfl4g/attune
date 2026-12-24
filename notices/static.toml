@@ -10,8 +10,8 @@
 # match scripts/bundle-llama-server.sh and scripts/bundle-llama-server.ps1.
 
 [llama_cpp_pin]
-build = "b12823"
-commit = "3ab385146cad1a374dadc40e042dcc50edceb046"
+build = "b13695"
+commit = "e4b54f391e206bd8c6527ee0d01ef16bf499b503"
 vk_headers_version = "1.3.275"
 vk_headers_commit = "217e93c664ec6704ec2d8c36fa116c1a4a1e2d40"
 
@@ -101,11 +101,11 @@ license_file = "notices/llama.cpp/LICENSE-rotate-bits.txt"
 note = "Bit-rotation header compiled into `llama-server` (`vendor/hash/rotate-bits/`)."
 
 [[llama_server_components]]
-name = "stb_image (vendored in llama.cpp)"
-project = "https://github.com/nothings/stb"
-licence = "MIT OR Unlicense"
-license_file = "notices/llama.cpp/LICENSE-stb_image.txt"
-note = "Image loader compiled into `mtmd` linked by `llama-server` (`vendor/stb/stb_image.h`)."
+name = "Wuffs (vendored in llama.cpp)"
+project = "https://github.com/google/wuffs"
+licence = "Apache-2.0 OR MIT"
+license_file = "notices/llama.cpp/LICENSE-wuffs.txt"
+note = "Image decoder compiled into `mtmd` linked by `llama-server` (`vendor/wuffs/`)."
 
 [[llama_server_components]]
 name = "miniaudio (vendored in llama.cpp)"

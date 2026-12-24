@@ -51,7 +51,7 @@ This was a product decision, not a measured one. The facts that bound it:
 - Memory while a meeting runs: about 4.4 GB for H2O-Lightning-4B live; after Stop, about
   16.5 GB for Gemma 4 26B-A4B or 7.3 GB for E4B. A post-meeting model fits when the computer
   has its memory plus 8 GB.
-- llama.cpp commit `3ab385146cad1a374dadc40e042dcc50edceb046` (b12823) is built from source
+- llama.cpp commit `e4b54f391e206bd8c6527ee0d01ef16bf499b503` (b13695) is built from source
   with `vendor/patches/llama.cpp/0001-decision-prefix-cache.patch`, pinned by source tarball
   SHA-256 for the Apple silicon bundle.
 - Tests run against a scripted fake server, so CI needs neither a model nor the network.
