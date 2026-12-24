@@ -334,7 +334,7 @@ fn link(p: Paint, title: &str, key: &str, help: &str, press: fn(&mut Ui, &mut Tx
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .help(help)
-        .on_press_tx(press)
+        .on_press(press)
         .build(p.k)
         .pressable()
         .key(key)
@@ -427,7 +427,7 @@ fn chosen(ui: &Ui, p: Paint) -> El {
                 Button::new("Add Another…")
                     .variant(ButtonVariant::GhostMuted)
                     .control_size(ControlSize::Small)
-                    .on_press_tx(choose_recordings)
+                    .on_press(choose_recordings)
                     .build(p.k)
                     .pressable()
                     .key(keys::IMPORT_ADD),

@@ -336,20 +336,14 @@ pub fn spec() -> AppSpec<MiniUi> {
 
 /// The window's options: hidden until opened, borderless with rounded
 /// corners, and on macOS a floating, non-activating panel on every Space.
-pub fn window_options() -> rune::ConfiguredWindowOptions {
-    rune::WindowOptions {
-        visible: false,
-        resizable: false,
-        borderless: true,
-        transparent: true,
-        min_size: Some(SIZE),
-        ..rune::WindowOptions::default()
-    }
-    .macos(
-        rune::MacWindowOptions::default()
-            .nonactivating_panel(true)
-            .corner_radius(RADIUS),
-    )
+pub fn window_options() -> rune::WindowOptions {
+    rune::WindowOptions::default()
+        .visible(false)
+        .resizable(false)
+        .borderless(true)
+        .transparent(true)
+        .min_size(SIZE)
+        .macos(|m| m.nonactivating_panel(true).corner_radius(RADIUS))
 }
 
 /// Each publication wakes the window.
@@ -510,7 +504,7 @@ fn header(ui: &MiniUi, p: Paint, layer: &mut Vec<El>) -> El {
             .variant(IconButtonVariant::Ghost)
             .label("Open Attune")
             .help("Open the full window")
-            .on_press_tx(|ui: &mut MiniUi, tx| ui.expand(tx))
+            .on_press(|ui: &mut MiniUi, tx: &mut Tx| ui.expand(tx))
             .build(p.k)
             .pressable()
             .key(keys::EXPAND),

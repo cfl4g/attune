@@ -417,7 +417,7 @@ fn header(
     } else {
         "Copy transcript"
     })
-    .on_press_tx(|ui: &mut Ui, tx: &mut Tx| ui.copy_transcript(tx))
+    .on_press(|ui: &mut Ui, tx: &mut Tx| ui.copy_transcript(tx))
     .build(p.k)
     .pressable()
     .key(keys::COPY);

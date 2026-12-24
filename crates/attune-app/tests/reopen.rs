@@ -88,11 +88,11 @@ fn run(script: &str) -> bool {
     settings_spec.on_key = Some(settings_key);
     let settings = rune::App::new(settings_spec)
         .init(move || SettingsUi::new(session))
-        .window_options(rune::WindowOptions {
-            visible: false,
-            resizable: false,
-            ..rune::WindowOptions::default()
-        });
+        .window_options(
+            rune::WindowOptions::default()
+                .visible(false)
+                .resizable(false),
+        );
     let (_, settings) = app.window(rune::WindowSpec::from_app("settings", settings));
     let main = app.handle();
     let ui = attune_app::scenes::initial()

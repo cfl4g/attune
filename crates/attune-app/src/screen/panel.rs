@@ -802,7 +802,7 @@ pub(super) fn strip(ui: &Ui, p: Paint) -> El {
             .radius(7.0)
             .hover(c.hover)
             .press(c.pressed)
-            .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| {
+            .on_press(move |ui: &mut Ui, tx: &mut Tx| {
                 tx.motion(motion::PANEL);
                 ui.open_panel_on(tab);
             })
@@ -1165,7 +1165,7 @@ fn notes_tab(ui: &Ui, p: Paint, notes: &[Note], layer: &mut Vec<El>) -> Vec<El> 
                     .color(p.muted())
                     .cursor(Cursor::Pointer)
                     .help("Show this moment in the transcript")
-                    .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                    .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                     .pressable(),
                 None => text(crate::notes::AFTER)
                     .key(format!("note-at-{n}"))
@@ -1474,7 +1474,7 @@ fn alerts_tab(
                         .font(p.tabular(p.k.ty.small))
                         .color(p.muted())
                         .cursor(Cursor::Pointer)
-                        .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                        .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                         .pressable(),
                 ),
             )
@@ -1963,7 +1963,7 @@ fn loop_card(p: Paint, open: &LoopCard, menu: Option<El>) -> El {
                     .font(p.tabular(p.k.ty.small))
                     .color(p.muted())
                     .cursor(Cursor::Pointer)
-                    .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                    .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                     .pressable(),
             ),
         );
@@ -2345,7 +2345,7 @@ fn agenda(p: Paint, rows: &[AgendaRow]) -> El {
                 .cursor(Cursor::Pointer)
                 .hover(p.k.c.hover)
                 .help("Show where the meeting took this up")
-                .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                 .pressable();
         }
         panel = panel.child(line);
@@ -2531,7 +2531,7 @@ fn biometrics_card(p: Paint, meeting: &SavedMeeting) -> Option<El> {
                         "Jump to heart rate spike (peaked at {} bpm)",
                         spike.peak_bpm
                     ))
-                    .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                    .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                     .build(p.k)
                     .pressable()
                     .key(format!("biometrics-spike-{i}")),
@@ -2645,7 +2645,7 @@ fn sentiment_card(p: Paint, meeting: &SavedMeeting) -> Option<El> {
                         .fill(p.k.c.layer_02)
                         .cursor(Cursor::Pointer)
                         .help(tip)
-                        .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                        .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                         .pressable()
                         .child(text(label).font(p.k.ty.small_medium).color(tone)),
                 );
@@ -2845,7 +2845,7 @@ fn citation_row(
         r = r
             .hover(c.hover)
             .press(c.pressed)
-            .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| {
+            .on_press(move |ui: &mut Ui, tx: &mut Tx| {
                 if let Some(mid) = meeting {
                     let on_same = ui.page == Page::Meeting(mid)
                         || (ui.page == Page::Live && ui.snapshot.meeting == Some(mid));

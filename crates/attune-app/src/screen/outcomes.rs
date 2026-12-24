@@ -1033,7 +1033,7 @@ fn outcomes(
     .variant(IconButtonVariant::Ghost)
     .control_size(ControlSize::Small)
     .label(if copied { "Copied" } else { "Copy outcomes" })
-    .on_press_tx(|ui: &mut Ui, tx: &mut Tx| ui.copy_outcomes(tx))
+    .on_press(|ui: &mut Ui, tx: &mut Tx| ui.copy_outcomes(tx))
     .build(p.k)
     .pressable()
     .key(keys::COPY_OUTCOMES);
@@ -1439,7 +1439,7 @@ fn card(meeting: &SavedMeeting, outcome: &Outcome, n: usize, day: Day, p: Paint)
                 .color(p.accent())
                 .cursor(Cursor::Pointer)
                 .help("Jump to where this was said")
-                .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(start, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(start, tx))
                 .pressable(),
         );
     }

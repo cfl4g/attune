@@ -1677,7 +1677,7 @@ fn questions_popover(
                     .radius(p.k.radius.sm)
                     .hover(c.hover)
                     .press(c.pressed)
-                    .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| {
+                    .on_press(move |ui: &mut Ui, tx: &mut Tx| {
                         ui.menu = None;
                         ui.jump_to(at, tx);
                     })
