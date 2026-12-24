@@ -11,11 +11,12 @@ VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | h
 GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n1)
 echo "Phase B GPU: $GPU_NAME (${VRAM_MIB} MiB)"
 
-# Teacher labelling MUST use Gemma 4 31B Q8_0 (requires >= 48 GiB VRAM, e.g. G4 / H100 / A100-80GB).
+# Teacher labelling MUST use Gemma 4 31B Q8_0 (30.39 GiB weights + ~1.9 GiB SWA/global Q8_0 KV at parallel=2
+# + ~2.1 GiB compute = ~34.4 GiB -> fits A100-40GB with ~5.6 GiB headroom, and G4/H100/A100-80GB at parallel=4).
 # Never silently downgrade published teacher labels to 26B-A4B or Q4 without explicit user opt-in.
-if [ "${ALLOW_SMALL_TEACHER:-0}" != "1" ] && [ "$VRAM_MIB" -lt 48000 ]; then
-  echo "ERROR: Phase B teacher labelling requires >= 48 GiB VRAM for google/gemma-4-31B-it@Q8_0 (found ${GPU_NAME} with ${VRAM_MIB} MiB)." >&2
-  echo "Provision a G4, H100, or A100-80GB GPU instead (or set ALLOW_SMALL_TEACHER=1 only with explicit approval)." >&2
+if [ "${ALLOW_SMALL_TEACHER:-0}" != "1" ] && [ "$VRAM_MIB" -lt 38000 ]; then
+  echo "ERROR: Phase B teacher labelling requires >= 38 GiB VRAM for google/gemma-4-31B-it@Q8_0 (found ${GPU_NAME} with ${VRAM_MIB} MiB)." >&2
+  echo "Provision a G4, H100, or A100 (40/80 GB) GPU instead (or set ALLOW_SMALL_TEACHER=1 only with explicit approval)." >&2
   exit 2
 fi
 
@@ -75,7 +76,22 @@ if ! curl -sf http://127.0.0.1:8000/health >/dev/null; then
     sleep 2
   done
   curl -sf http://127.0.0.1:8000/health >/dev/null
-  grep -E 'n_ctx_slot|kv_unified' "$WORK_DIR/teacher.log" | head -n 5 || true
+  grep -E 'n_ctx_slot|kv_unified|offloaded .* layers to GPU' "$WORK_DIR/teacher.log" | head -n 10 || true
+  # Verify 100% of model layers are offloaded to GPU (zero CPU fallback on 40 GB A100); fail fast otherwise.
+  python3 - "$WORK_DIR/teacher.log" <<'PY'
+import re, sys
+from pathlib import Path
+log = Path(sys.argv[1]).read_text(errors="replace")
+m = re.findall(r"offloaded\s+(\d+)/(\d+)\s+layers to GPU", log)
+if not m:
+    print("ERROR: Could not confirm full GPU layer offload in teacher.log", file=sys.stderr)
+    raise SystemExit(3)
+off, tot = int(m[-1][0]), int(m[-1][1])
+print(f"Verified GPU offload: {off}/{tot} layers on GPU")
+if off != tot:
+    print(f"ERROR: Partial GPU offload ({off}/{tot} layers); refusing CPU spillover", file=sys.stderr)
+    raise SystemExit(3)
+PY
 fi
 
 REQ_ALL="$WORK_DIR/requests/requests.jsonl"
