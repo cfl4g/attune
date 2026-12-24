@@ -403,7 +403,7 @@ speaker engine keeps up beside a call's two recognizers at real-time pace, and
 
 ## The language models
 
-`attune-agents` runs on llama.cpp's `llama-server` (built from pinned `b12823` with
+`attune-agents` runs on llama.cpp's `llama-server` (built from pinned `b13695` with
 `vendor/patches/llama.cpp/0001-decision-prefix-cache.patch`), which the app bundle
 carries on Apple silicon (`scripts/bundle-llama-server.sh`). Elsewhere, and in
 `cargo run`, it uses `ATTUNE_LLAMA_SERVER` or `llama-server` on the `PATH`. One model is

@@ -1,8 +1,8 @@
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index a904026..2de3ebd 100644
+index f554d7f..ea7234b 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -4349,8 +4349,10 @@ private:
+@@ -4709,8 +4709,10 @@ private:
  
                      bool do_checkpoint = params_base.n_ctx_checkpoints > 0;
  
@@ -15,7 +15,7 @@ index a904026..2de3ebd 100644
  
                      // make a checkpoint of the parts of the memory that cannot be rolled back.
                      // checkpoints are created only if:
-@@ -4427,8 +4429,8 @@ private:
+@@ -4788,8 +4790,8 @@ private:
                              break; // end of text chunk
                          }
  
@@ -26,7 +26,7 @@ index a904026..2de3ebd 100644
                              break;
                          }
  
-@@ -4471,12 +4473,26 @@ private:
+@@ -4832,12 +4834,26 @@ private:
                              }
                          }
  
@@ -54,7 +54,7 @@ index a904026..2de3ebd 100644
                              static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
  
                              bool should_break = false;
-@@ -4502,6 +4518,8 @@ private:
+@@ -4863,6 +4879,8 @@ private:
  
                      const bool is_user_start = spans.is_user_start(n_tokens_start);
                      const bool is_last_user_message = n_tokens_start == last_user_pos;
@@ -63,7 +63,7 @@ index a904026..2de3ebd 100644
  
                      // entire prompt has been processed
                      if (slot.prompt.n_tokens() == slot.task->n_tokens()) {
-@@ -4524,11 +4542,16 @@ private:
+@@ -4885,11 +4903,16 @@ private:
                      } else {
                          // skip ordinary mid-prompt checkpoints, unless the batch starts a user
                          // message or we are near the end of the prompt
@@ -81,7 +81,7 @@ index a904026..2de3ebd 100644
                      const auto pos_min = llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), slot.id);
                      const auto pos_max = llama_memory_seq_pos_max(llama_get_memory(ctx_tgt), slot.id);
  
-@@ -4544,7 +4567,7 @@ private:
+@@ -4905,7 +4928,7 @@ private:
                      // no need to create checkpoints that are too close together, unless it's the last user message
                      do_checkpoint = do_checkpoint && (
                              slot.prompt.checkpoints.empty() ||
@@ -91,10 +91,10 @@ index a904026..2de3ebd 100644
                      SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
  
 diff --git a/tools/server/server-decision.cpp b/tools/server/server-decision.cpp
-index 32eeec3..450f346 100644
+index 4e1e76e..807d162 100644
 --- a/tools/server/server-decision.cpp
 +++ b/tools/server/server-decision.cpp
-@@ -1819,6 +1819,17 @@ json server_decision_context::format_answer(const server_decision_question & que
+@@ -2848,6 +2848,17 @@ json server_decision_context::format_answer(const server_decision_question & que
  std::vector<server_task> server_decision_group_tasks(std::vector<server_task> && tasks, size_t n_slots) {
      n_slots = std::max(n_slots, (size_t) 1);
  
@@ -112,7 +112,7 @@ index 32eeec3..450f346 100644
      std::vector<server_task> groups;
      for (size_t i = 0; i < tasks.size(); i += n_slots) {
          const size_t end = std::min(tasks.size(), i + n_slots);
-@@ -1833,6 +1844,9 @@ std::vector<server_task> server_decision_group_tasks(std::vector<server_task> &&
+@@ -2862,6 +2873,9 @@ std::vector<server_task> server_decision_group_tasks(std::vector<server_task> &&
  
          if (end - i < 2 || n_shared == 0) {
              for (size_t j = i; j < end; j++) {
