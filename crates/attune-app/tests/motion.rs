@@ -817,7 +817,10 @@ fn motion_a_jump_flashes_the_row_it_lands_on_then_fades() {
     let mut rt = scene("topics");
     assert!(flash(&rt).is_none());
     click_once(&mut rt, "lane-visit-2-0");
-    let first = (0..30)
+    // Virtual rows materialize the target passage once the smooth scroll brings
+    // it into overscan (frame 13 / 108 ms at 120 Hz, before it enters the
+    // viewport); allow a small margin over that.
+    let first = (0..16)
         .find_map(|_| {
             rt.frame(FRAME);
             flash(&rt)
