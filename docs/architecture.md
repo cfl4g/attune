@@ -530,7 +530,7 @@ library publishes `LibrarySnapshot`s the same way:
 
 ## Speech — `attune_asr`
 
-transcribe.cpp (pinned revision `2778ae4b` with Attune's patches, vendored in `vendor/`),
+transcribe.cpp (pinned revision `e5570b1e`, 0.6.0, with Attune's patches, vendored in `vendor/`),
 Metal on macOS and the CPU elsewhere, with a model per language:
 
 | Language | Live (`SpeechEngine`, `LiveRecognizer`) | Final pass (`FinalPass`) |
@@ -704,8 +704,9 @@ Single-threaded model ownership, matching `attune_asr::SpeechEngine`:
   one of two checkpoints (`attune_diar::Checkpoint`):
   - **Nemotron 3 Diarization** (`Checkpoint::Nemotron`, model name `nemotron`), the app's
     on a Mac: Streaming Sortformer v3, F16, 199 MB, up to eight voices, frames of 10 ms.
-    Attune carries its family as a transcribe.cpp patch (`0004-nemotron3-diarization`,
-    `vendor/README.md`). Live it runs NVIDIA's published low-latency preset, chunks of
+    Upstream 0.6.0 provides its `nemotron3_diar` family, and Attune carries a load-time
+    compatibility patch (`0004-nemotron3-diar-legacy-gguf`, `vendor/README.md`) for the
+    existing pinned GGUF. Live it runs NVIDIA's published low-latency preset, chunks of
     0.72 s with 0.32 s look-ahead, so a label shows about 1 s after speech. It has no
     published preset the CPU keeps up with, so it is not the default where there is no
     Metal.
@@ -717,8 +718,9 @@ Single-threaded model ownership, matching `attune_asr::SpeechEngine`:
     about four cores there. The Linux build compiles transcribe.cpp for the CPU only, as
     the speech engine does, so Linux runs high latency until a Vulkan build lands.
 
-  transcribe.cpp could only diarize a whole recording, so Attune carries a patch
-  (`0001-diarize-stream`) that adds a push-audio stream: each frame gets each voice's
+  Upstream 0.6.0 provides the push-audio diarization stream, and Attune carries a small
+  patch (`0003-diarize-stream-probs`) to expose raw per-frame probabilities and an owned
+  stream handle: each frame gets each voice's
   activity once its chunk and the chunk's look-ahead have been fed, and never changes
   after; after the last audio the frames are those a whole-recording run gives. A voice
   speaks where its activity is above 0.5; each live update closes the spans that ended

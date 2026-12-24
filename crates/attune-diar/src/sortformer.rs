@@ -5,7 +5,7 @@
 //!   v3), knows eight voices: the app's on a Mac. It runs live at NVIDIA's
 //!   published low-latency preset (chunks of 0.72 s with 0.32 s of
 //!   look-ahead), which needs a GPU to keep up; it has no published preset
-//!   for the CPU (`vendor/patches/transcribe.cpp/0004-nemotron3-diarization.patch`).
+//!   for the CPU.
 //! - [`Checkpoint::FourVoices`], Streaming Sortformer 4-speaker v2.1, knows
 //!   four: the app's on Linux and Windows, as the speaker bake-off
 //!   recommends, because it has a preset the CPU keeps up with.
@@ -21,7 +21,8 @@
 //!   300 s of audio, against 81). The presets gave the same agreement
 //!   within 5 points on every bake-off meeting.
 //! - Live audio goes through transcribe.cpp's push-audio diarization stream
-//!   (`vendor/patches/transcribe.cpp/0001-diarize-stream.patch`): each
+//!   (raw delta probabilities exposed by
+//!   `vendor/patches/transcribe.cpp/0003-diarize-stream-probs.patch`): each
 //!   frame (80 ms for the four-voice checkpoint, 10 ms for Nemotron) gets
 //!   each voice's activity once the chunk holding it and its look-ahead have
 //!   been fed, and never changes after. Live spans use Schmitt-trigger
@@ -38,8 +39,9 @@ use attune_asr::catalog;
 use attune_core::engine::EngineError;
 use attune_core::time::StreamTime;
 use transcribe_cpp::{
-    Backend, DeviceType, DiarizeExtension, DiarizeOptions, DiarizeSession, DiarizeStream, Model,
-    ModelOptions, SortformerDiarizeOptions, SortformerPreset,
+    Backend, DeviceType, DiarizeExtension, DiarizeFrames, DiarizeOptions, DiarizeSession, Model,
+    ModelOptions, Nemotron3DiarDiarizeOptions, Nemotron3DiarPreset, OwnedDiarizeStream,
+    SortformerDiarizeOptions, SortformerPreset,
 };
 
 use crate::SAMPLE_RATE;
@@ -195,8 +197,12 @@ struct Loaded {
 
 /// One live stream and what has been read from it.
 struct Live {
-    stream: DiarizeStream<DiarizeSession>,
+    stream: OwnedDiarizeStream,
     labels: Labels,
+    /// Last non-zero frame duration and speaker count reported by the stream,
+    /// kept so a zero-frame flush still closes open spans with the right times.
+    frame_ms: f64,
+    n_speakers: usize,
     /// Samples buffered until [`LIVE_BATCH_SAMPLES`] accumulate (flushed on
     /// `finish`).
     pending: Vec<f32>,
@@ -222,6 +228,9 @@ impl Sortformer {
         Some(match &loaded.live_options.family {
             Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
                 preset: Some(SortformerPreset::LowLatency),
+            }))
+            | Some(DiarizeExtension::Nemotron3Diar(Nemotron3DiarDiarizeOptions {
+                preset: Some(Nemotron3DiarPreset::LowLatency),
             })) => Latency::Low,
             _ => Latency::High,
         })
@@ -279,17 +288,14 @@ impl Sortformer {
             Checkpoint::FourVoices(chosen) => chosen,
             Checkpoint::Nemotron => Latency::Low,
         };
-        let preset = match latency {
-            Latency::Low => SortformerPreset::LowLatency,
-            Latency::High | Latency::Auto => SortformerPreset::HighLatency,
-        };
+        let live_options = live_options(settings.checkpoint, latency);
         let session = || {
             model
                 .diarize_session()
                 .map_err(|e| failed("could not open a speaker session", e))
         };
         Ok(Loaded {
-            live_options: options(preset),
+            live_options,
             idle: Some(session()?),
             stream: None,
             offline: None,
@@ -338,6 +344,8 @@ impl SpeakerModel for Sortformer {
         loaded.stream = Some(Live {
             stream,
             labels: Labels::new(start),
+            frame_ms: 0.0,
+            n_speakers: 0,
             pending: Vec::with_capacity(LIVE_BATCH_SAMPLES),
             open: Vec::new(),
         });
@@ -355,10 +363,11 @@ impl SpeakerModel for Sortformer {
             });
         }
         let batch = std::mem::replace(&mut live.pending, Vec::with_capacity(LIVE_BATCH_SAMPLES));
-        live.stream
-            .feed(&batch)
+        let frames = live
+            .stream
+            .feed_probs(&batch)
             .map_err(|e| failed("speaker detection failed", e))?;
-        live.read(false)
+        Ok(live.apply(frames, false))
     }
 
     fn finish(&mut self) -> Result<StreamUpdate, EngineError> {
@@ -368,28 +377,34 @@ impl SpeakerModel for Sortformer {
             .take()
             .ok_or_else(|| EngineError("no speaker stream is open".into()))?;
         let pending = std::mem::take(&mut live.pending);
-        let fed = if pending.is_empty() {
+        let mut update = StreamUpdate::default();
+        let finished = (|| -> Result<(), EngineError> {
+            if !pending.is_empty() {
+                let frames = live
+                    .stream
+                    .feed_probs(&pending)
+                    .map_err(|e| failed("speaker detection failed", e))?;
+                let partial = live.apply(frames, false);
+                update.closed.extend(partial.closed);
+            }
+            let frames = live
+                .stream
+                .flush_probs()
+                .map_err(|e| failed("speaker detection failed", e))?;
+            let final_update = live.apply(frames, true);
+            update.closed.extend(final_update.closed);
+            update.closed.sort_by_key(|span| (span.start, span.voice));
             Ok(())
-        } else {
-            live.stream
-                .feed(&pending)
-                .map_err(|e| failed("speaker detection failed", e))
-        };
-        let finished = fed
-            .and_then(|()| {
-                live.stream
-                    .finalize()
-                    .map_err(|e| failed("speaker detection failed", e))
-            })
-            .and_then(|()| live.read(true));
+        })();
         loaded.idle = Some(live.stream.into_session());
-        finished
+        finished.map(|()| update)
     }
 
     fn diarize(&mut self, samples: &[f32]) -> Result<Vec<VoiceSpan>, EngineError> {
         if samples.is_empty() {
             return Ok(Vec::new());
         }
+        let offline_opts = offline_options(self.settings.checkpoint);
         let loaded = self.loaded()?;
         if loaded.offline.is_none() {
             loaded.offline = Some(
@@ -404,7 +419,7 @@ impl SpeakerModel for Sortformer {
             .as_mut()
             .ok_or_else(|| EngineError("the speaker session was lost".into()))?;
         let segments = offline
-            .run(samples, &options(SortformerPreset::VeryHighLatency))
+            .run(samples, &offline_opts)
             .map_err(|e| failed("speaker detection failed", e))?;
         let mut spans: Vec<VoiceSpan> = segments
             .iter()
@@ -421,19 +436,26 @@ impl SpeakerModel for Sortformer {
 }
 
 impl Live {
-    /// The frames decided since the last read, as spans; `last` closes
-    /// every voice still speaking.
-    fn read(&mut self, last: bool) -> Result<StreamUpdate, EngineError> {
-        let frames = self
-            .stream
-            .frames(self.labels.frames)
-            .map_err(|e| failed("could not read the speaker frames", e))?;
-        let frame = self.stream.status().frame_ms;
+    /// Applies newly decided frames as spans; `last` closes every voice still
+    /// speaking.
+    fn apply(&mut self, frames: DiarizeFrames, last: bool) -> StreamUpdate {
+        if frames.frame_ms > 0.0 {
+            self.frame_ms = frames.frame_ms;
+        }
+        if frames.n_speakers > 0 {
+            self.n_speakers = frames.n_speakers;
+        }
+        if frames.is_empty() && !last {
+            return StreamUpdate {
+                closed: Vec::new(),
+                open: self.open.clone(),
+            };
+        }
         let update = self
             .labels
-            .add(&frames.probs, frames.n_speakers, frame, last);
+            .add(&frames.probs, self.n_speakers, self.frame_ms, last);
         self.open.clone_from(&update.open);
-        Ok(update)
+        update
     }
 }
 
@@ -562,11 +584,37 @@ impl Labels {
     }
 }
 
-fn options(preset: SortformerPreset) -> DiarizeOptions {
+fn live_options(checkpoint: Checkpoint, latency: Latency) -> DiarizeOptions {
+    let family = match checkpoint {
+        Checkpoint::Nemotron => DiarizeExtension::Nemotron3Diar(Nemotron3DiarDiarizeOptions {
+            preset: Some(Nemotron3DiarPreset::LowLatency),
+        }),
+        Checkpoint::FourVoices(_) => {
+            let preset = match latency {
+                Latency::Low => SortformerPreset::LowLatency,
+                Latency::High | Latency::Auto => SortformerPreset::HighLatency,
+            };
+            DiarizeExtension::Sortformer(SortformerDiarizeOptions {
+                preset: Some(preset),
+            })
+        }
+    };
     DiarizeOptions {
-        family: Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
-            preset: Some(preset),
-        })),
+        family: Some(family),
+    }
+}
+
+fn offline_options(checkpoint: Checkpoint) -> DiarizeOptions {
+    let family = match checkpoint {
+        Checkpoint::Nemotron => DiarizeExtension::Nemotron3Diar(Nemotron3DiarDiarizeOptions {
+            preset: Some(Nemotron3DiarPreset::VeryHighLatency),
+        }),
+        Checkpoint::FourVoices(_) => DiarizeExtension::Sortformer(SortformerDiarizeOptions {
+            preset: Some(SortformerPreset::VeryHighLatency),
+        }),
+    };
+    DiarizeOptions {
+        family: Some(family),
     }
 }
 

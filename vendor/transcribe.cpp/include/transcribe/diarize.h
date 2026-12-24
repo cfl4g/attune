@@ -7,7 +7,8 @@
  * transcript keep using transcribe_run_params::diarize instead.
  *
  * Open a transcribe_diarize_session on a loaded model, run, then read the
- * speaker segments. Threading and lifetime rules: docs/roles.md.
+ * speaker segments, or stream live audio (transcribe_diarize_stream_*).
+ * Usage: docs/diarize.md. Threading and lifetime rules: docs/roles.md.
  */
 
 #ifndef TRANSCRIBE_DIARIZE_H
@@ -26,6 +27,8 @@ struct transcribe_diarize_info {
     uint64_t struct_size;
     int32_t  sample_rate;  /* input PCM rate (16000) */
     int32_t  max_speakers; /* speaker_id is in [1, max_speakers] */
+    /* false: transcribe_diarize_stream_* return NOT_IMPLEMENTED */
+    bool     supports_streaming;
 };
 
 struct transcribe_diarize_session_params {
@@ -39,9 +42,19 @@ struct transcribe_diarize_params {
     const struct transcribe_ext * family;
 };
 
+/* Summary of the last run, begin, feed or flush. */
+struct transcribe_diarize_result {
+    uint64_t struct_size;
+    /* Audio covered by final output; the clip length after run or flush.
+     * During a stream a segment with t1_ms == processed_ms is still open. */
+    int64_t  processed_ms;
+    int32_t  n_segments; /* = transcribe_diarize_n_segments */
+};
+
 TRANSCRIBE_API void transcribe_diarize_info_init(struct transcribe_diarize_info * out);
 TRANSCRIBE_API void transcribe_diarize_session_params_init(struct transcribe_diarize_session_params * params);
 TRANSCRIBE_API void transcribe_diarize_params_init(struct transcribe_diarize_params * params);
+TRANSCRIBE_API void transcribe_diarize_result_init(struct transcribe_diarize_result * out);
 
 /* UNSUPPORTED_ROLE when the model does not serve TRANSCRIBE_ROLE_DIARIZE. */
 TRANSCRIBE_API transcribe_status transcribe_diarize_get_info(const struct transcribe_model *  model,
@@ -57,16 +70,16 @@ transcribe_diarize_session_init(struct transcribe_model *                       
 /* NULL is a no-op. */
 TRANSCRIBE_API void transcribe_diarize_session_free(struct transcribe_diarize_session * session);
 
-/* Polled during a run; returning true stops it with TRANSCRIBE_ERR_ABORTED. */
+/* Polled during a run, feed or flush; true stops it with ABORTED. */
 TRANSCRIBE_API void transcribe_diarize_set_abort_callback(struct transcribe_diarize_session * session,
                                                           transcribe_abort_callback           cb,
                                                           void *                              user_data);
 
 /*
  * Diarize one recording: 16 kHz mono float32 PCM, every sample finite.
- * params may be NULL for defaults. Replaces the previous result. Malformed
- * input (NULL pointers, n_samples <= 0, NaN / Inf, a bad extension) returns
- * an error before the previous result is touched.
+ * params may be NULL for defaults. Replaces the previous result and ends a
+ * live stream. Malformed input (NULL pointers, n_samples <= 0, NaN / Inf, a
+ * bad extension) is rejected before either is touched.
  */
 TRANSCRIBE_API transcribe_status transcribe_diarize_run(struct transcribe_diarize_session *      session,
                                                         const float *                            pcm,
@@ -74,93 +87,61 @@ TRANSCRIBE_API transcribe_status transcribe_diarize_run(struct transcribe_diariz
                                                         const struct transcribe_diarize_params * params);
 
 /*
- * Speaker segments of the last run, grouped by speaker and time-ordered
- * within a speaker; segments of different speakers may overlap. 0 before any
- * run, and 0 after a run that passed input validation but then failed
- * (aborted, backend error). An out-of-range index returns OK with a zeroed row.
+ * Start a stream (required before feed); params as for run, NULL = defaults.
+ * The default preset is the offline one: pass a low-latency preset for live
+ * use. Ends any live stream and clears the result; invalid params change
+ * nothing.
+ */
+TRANSCRIBE_API transcribe_status transcribe_diarize_stream_begin(struct transcribe_diarize_session *      session,
+                                                                 const struct transcribe_diarize_params * params);
+
+/*
+ * Append 16 kHz mono float audio (n_samples >= 0) and run every chunk whose
+ * window is complete. The segments become every turn since begin; only open
+ * ones (t1_ms == processed_ms) may still change. INVALID_ARG without a live
+ * stream; invalid input changes nothing; abort or an error ends the stream.
+ */
+TRANSCRIBE_API transcribe_status transcribe_diarize_stream_feed(struct transcribe_diarize_session * session,
+                                                                const float *                       pcm,
+                                                                int                                 n_samples);
+
+/* Process the rest, close open turns and end the stream: the segments then
+ * equal transcribe_diarize_run on all fed audio (under 160 samples flushes to
+ * none; run rejects that). INVALID_ARG without a live stream. */
+TRANSCRIBE_API transcribe_status transcribe_diarize_stream_flush(struct transcribe_diarize_session * session);
+
+/* End the stream, drop pending audio, keep the last result. NULL or no live
+ * stream: no-op. */
+TRANSCRIBE_API void transcribe_diarize_stream_reset(struct transcribe_diarize_session * session);
+
+/* Empty before any call and after one that failed past validation. */
+TRANSCRIBE_API transcribe_status transcribe_diarize_get_result(const struct transcribe_diarize_session * session,
+                                                               struct transcribe_diarize_result *        out);
+
+/*
+ * Speaker segments of the last run, begin, feed or flush, grouped by speaker
+ * and time-ordered within a speaker; segments of different speakers may
+ * overlap. 0 before any call, and 0 after one that passed input validation
+ * but then failed. An out-of-range index returns OK with a zeroed row.
  */
 TRANSCRIBE_API int               transcribe_diarize_n_segments(const struct transcribe_diarize_session * session);
 TRANSCRIBE_API transcribe_status transcribe_diarize_get_segment(const struct transcribe_diarize_session * session,
                                                                 int                                       i,
                                                                 struct transcribe_speaker_segment *       out);
 
-/* load_ms plus the last run's stage times. */
+/*
+ * Raw per-frame speaker probabilities from the last stream_feed or stream_flush
+ * (row-major [n_frames, n_speakers]). Returned pointer is valid until the next
+ * mutating call on the session, or NULL when no frames were produced.
+ */
+TRANSCRIBE_API const float * transcribe_diarize_stream_delta_probs(const struct transcribe_diarize_session * session,
+                                                                   int *                                     out_n_frames,
+                                                                   int *                                     out_n_speakers,
+                                                                   double *                                  out_frame_ms);
+
+/* load_ms plus the stage times of the last run, begin, feed or flush. */
 TRANSCRIBE_API transcribe_status transcribe_diarize_get_timings(const struct transcribe_diarize_session * session,
                                                                 struct transcribe_timings *               out);
-
-/*
- * Push-audio streaming: live diarization.
- *
- * Instead of one recording, feed audio as it arrives and read the frames
- * the model has decided so far:
- *
- *   transcribe_diarize_stream_begin(session, params);
- *   for each piece of audio:
- *       transcribe_diarize_stream_feed(session, pcm, n);
- *       read frames [seen, status.n_frames) with ..._get_frames
- *   transcribe_diarize_stream_finalize(session);   (the last frames)
- *
- * A frame is one step of the model's output (80 ms for Sortformer): the
- * activity probability of each of its speakers, columns 0..n_speakers-1
- * for speaker_id 1..n_speakers. A frame never changes once decided. After
- * finalize the frames are those transcribe_diarize_run gives for the whole
- * recording (its segments are the runs of frames above 0.5), up to float
- * rounding in the feature front end.
- *
- * params on begin is the same struct transcribe_diarize_run takes (the
- * family extension picks the operating point; NULL for defaults). How
- * soon a frame is decided depends on it: a family decides a chunk of
- * frames once the chunk and its look-ahead have been fed.
- *
- * Feed computes every chunk the new audio completes before it returns, so
- * a feed may take as long as several chunks of inference. The abort
- * callback is polled between chunks; an aborted or failed feed ends the
- * stream (begin again to restart). Every decided frame stays readable
- * until the next begin, run or session free: 4 floats per 80 ms for
- * Sortformer. transcribe_diarize_run on the session ends an active
- * stream.
- *
- * Errors: UNSUPPORTED_ROLE when the family has no streaming; INVALID_ARG
- * for feed or finalize without an active stream, and for the input rules
- * of transcribe_diarize_run (NULL, n_samples <= 0, NaN / Inf).
- */
-struct transcribe_diarize_stream_status {
-    uint64_t struct_size;
-    int32_t  active;        /* 1 between begin and finalize (or a failure) */
-    int32_t  finalized;     /* 1 after a successful finalize */
-    int32_t  n_speakers;    /* columns per frame (= max_speakers) */
-    int32_t  n_frames;      /* frames decided since begin */
-    double   frame_ms;      /* duration of one frame */
-    int64_t  n_samples_fed; /* samples fed since begin */
-};
-
-TRANSCRIBE_API void transcribe_diarize_stream_status_init(struct transcribe_diarize_stream_status * out);
-
-/* Starts a stream, discarding any earlier stream or run result. */
-TRANSCRIBE_API transcribe_status transcribe_diarize_stream_begin(struct transcribe_diarize_session *      session,
-                                                                 const struct transcribe_diarize_params * params);
-
-/* Feeds 16 kHz mono float32 PCM; decides every chunk it completes. */
-TRANSCRIBE_API transcribe_status transcribe_diarize_stream_feed(struct transcribe_diarize_session * session,
-                                                                const float *                       pcm,
-                                                                int                                 n_samples);
-
-/* Ends the input and decides the remaining frames. */
-TRANSCRIBE_API transcribe_status transcribe_diarize_stream_finalize(struct transcribe_diarize_session * session);
-
-TRANSCRIBE_API transcribe_status transcribe_diarize_stream_get_status(const struct transcribe_diarize_session * session,
-                                                                      struct transcribe_diarize_stream_status * out);
-
-/*
- * Copies frames [first, first + n_frames) into out, row-major
- * [n_frames, n_speakers]; out holds n_frames * n_speakers floats (NULL
- * when n_frames is 0).
- * INVALID_ARG when the range is not inside [0, status.n_frames).
- */
-TRANSCRIBE_API transcribe_status transcribe_diarize_stream_get_frames(const struct transcribe_diarize_session * session,
-                                                                      int                                       first,
-                                                                      int     n_frames,
-                                                                      float * out);
 
 #ifdef __cplusplus
 }

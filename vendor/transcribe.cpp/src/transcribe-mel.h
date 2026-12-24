@@ -136,11 +136,12 @@ class MelFrontend {
     // mel buffer is resized to num_mels * n_frames in row-major
     // [num_mels, n_frames] layout.
     //
-    // n_threads controls STFT parallelism. 0 (default) auto-detects
-    // via std::thread::hardware_concurrency() capped at 8. The STFT
-    // loop is the dominant cost of compute(); the filterbank matmul
-    // is handed to cblas_sgemm and is already multi-threaded on
-    // Accelerate / OpenBLAS.
+    // n_threads controls STFT parallelism and has no default: a caller
+    // passes its session's n_threads, so the session's thread budget
+    // also bounds the front-end, or 1 when it already runs one compute()
+    // per worker thread. 0 picks default_n_threads(). The STFT loop is
+    // the dominant cost of compute(); the filterbank matmul is handed to
+    // cblas_sgemm and is already multi-threaded on Accelerate / OpenBLAS.
     //
     // out_frames overrides how many leading frames the per_utterance /
     // global normalize modes emit. 0 (default) keeps each mode's own
@@ -163,7 +164,7 @@ class MelFrontend {
                               std::vector<float> & out_mel,
                               int &                out_n_mels,
                               int &                out_n_frames,
-                              int                  n_threads  = 0,
+                              int                  n_threads,
                               int                  out_frames = 0) const;
 
     // Number of mel bins (matches MelConfig::num_mels).
@@ -172,6 +173,20 @@ class MelFrontend {
     // Frame count for a given audio length, before calling compute().
     // Matches NeMo: floor(n_samples / hop_length) + 1.
     int n_frames_for(size_t n_samples) const;
+
+    // Drop the trailing center-pad frame NeMo does not count (#252).
+    //
+    // The centered STFT emits floor(n / hop) + 1 frames, but NeMo's
+    // get_seq_len reports floor(n / hop) and masks everything past it in
+    // pre_encode, attention and the conv module. Masking a conv input to
+    // zero past its valid length equals truncating it there, so NeMo's valid
+    // encoder frames are what the encoder computes on the first
+    // floor(n / hop) mel frames. Fed unmasked, the padding frame becomes an
+    // extra encoder frame whenever floor(n / hop) is a multiple of 8.
+    //
+    // Truncates compute()'s row-major [num_mels, n_frames] buffer in place
+    // and returns the new frame count.
+    int drop_nemo_padding_frame(std::vector<float> & mel, int n_frames, size_t n_samples) const;
 
     // Read-only accessors for unit tests. Not part of the runtime
     // API; the goal is to validate the precomputed buffers in

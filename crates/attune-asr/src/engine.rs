@@ -53,7 +53,7 @@ pub const NEMOTRON_LOOKAHEAD_FRAMES: i32 = 6;
 const NEMOTRON_ENGLISH: &str = "en-US";
 const NEMOTRON_DANISH: &str = "da-DK";
 /// Whether Nemotron's decoder is held to the language by a forced prefix
-/// (`vendor/patches/transcribe.cpp/0002-nemotron-forced-language-prefix.patch`):
+/// (`vendor/patches/transcribe.cpp/0001-nemotron-forced-language-prefix.patch`):
 /// off. On FLEURS Danish it halves the sentences that slip into Swedish,
 /// Norwegian or German words (21 of 930 against 44), but the first words
 /// come about 0.27 s later (median; 0.6 s at the 90th percentile), past the

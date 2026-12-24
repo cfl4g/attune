@@ -70,7 +70,7 @@ libc = "0.2.192"
 
 # Speech: transcribe.cpp (see [patch.crates-io] below) and model downloads
 # (ureq over the platform's TLS, with SHA-256 verification).
-transcribe-cpp = "=0.4.1"
+transcribe-cpp = "=0.6.0"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
 sha2 = "0.11.3"
 dirs = "7.0.0"
@@ -88,14 +88,14 @@ objc2-core-foundation = "0.3.2"
 rfd = { version = "0.18", default-features = false }
 pollster = "1.0.3"
 
-# transcribe.cpp 0.4.1 at pinned rev 2778ae4b (Metal residency heartbeat,
-# Parakeet vocabulary rescoring, Vulkan shader trim), plus Attune's own patch:
-# a push-audio diarization stream for Sortformer. Attune vendors the patched
-# source with patch files beside it (vendor/transcribe.cpp/README.md). Drop it
-# when a
-# transcribe.cpp release carries them.
+# anomalyco/transcribe.cpp 0.6.0 at pinned rev e5570b1e (Metal residency
+# heartbeat, Parakeet vocabulary rescoring, Vulkan shader trim, portable CPU
+# ISA dispatch, diarize streaming API, Nemotron 3 diarization), plus Attune's
+# patches in vendor/patches/transcribe.cpp/ (Nemotron forced language prefix,
+# Whisper word timings). Drop when an upstream release carries them.
 [patch.crates-io]
 transcribe-cpp = { path = "vendor/transcribe.cpp/bindings/rust/transcribe-cpp" }
+transcribe-cpp-types = { path = "vendor/transcribe.cpp/bindings/rust/transcribe-cpp-types" }
 transcribe-cpp-sys = { path = "vendor/transcribe.cpp" }
 
 # Lints copied from Hex's Cargo.toml (anomalyco/hex@e8cbeb9, "shared-lints"),

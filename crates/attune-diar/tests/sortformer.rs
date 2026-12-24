@@ -25,7 +25,10 @@ use attune_diar::{
     Checkpoint, Latency, LiveDiarizer, SAMPLE_RATE, Sortformer, SortformerSettings, SpeakerEngine,
     SpeakerModel, Stable, UNLOAD_AFTER, VoiceSpan,
 };
-use transcribe_cpp::SortformerPreset;
+use transcribe_cpp::{
+    DiarizeExtension, DiarizeOptions, Nemotron3DiarDiarizeOptions, Nemotron3DiarPreset,
+    SortformerDiarizeOptions, SortformerPreset,
+};
 
 const FOUR_VOICES: Checkpoint = Checkpoint::FourVoices(Latency::Auto);
 
@@ -349,7 +352,18 @@ fn final_pass(checkpoint: Checkpoint) {
 fn transcribe_cpp_stream_decides_what_a_whole_run_does() {
     stream_matches_run(
         FOUR_VOICES,
-        &[SortformerPreset::LowLatency, SortformerPreset::HighLatency],
+        &[
+            DiarizeOptions {
+                family: Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
+                    preset: Some(SortformerPreset::LowLatency),
+                })),
+            },
+            DiarizeOptions {
+                family: Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
+                    preset: Some(SortformerPreset::HighLatency),
+                })),
+            },
+        ],
         80.0,
     );
 }
@@ -359,15 +373,27 @@ fn transcribe_cpp_nemotron_stream_decides_what_a_whole_run_does() {
     stream_matches_run(
         Checkpoint::Nemotron,
         &[
-            SortformerPreset::LowLatency,
-            SortformerPreset::VeryHighLatency,
+            DiarizeOptions {
+                family: Some(DiarizeExtension::Nemotron3Diar(
+                    Nemotron3DiarDiarizeOptions {
+                        preset: Some(Nemotron3DiarPreset::LowLatency),
+                    },
+                )),
+            },
+            DiarizeOptions {
+                family: Some(DiarizeExtension::Nemotron3Diar(
+                    Nemotron3DiarDiarizeOptions {
+                        preset: Some(Nemotron3DiarPreset::VeryHighLatency),
+                    },
+                )),
+            },
         ],
         10.0,
     );
 }
 
-fn stream_matches_run(checkpoint: Checkpoint, presets: &[SortformerPreset], frame_ms: f64) {
-    use transcribe_cpp::{DiarizeExtension, DiarizeOptions, Model, SortformerDiarizeOptions};
+fn stream_matches_run(checkpoint: Checkpoint, presets: &[DiarizeOptions], frame_ms: f64) {
+    use transcribe_cpp::Model;
     let Some(settings) = settings(checkpoint) else {
         return;
     };
@@ -377,33 +403,41 @@ fn stream_matches_run(checkpoint: Checkpoint, presets: &[SortformerPreset], fram
     let model = Model::load(&path).unwrap();
     let samples = meeting();
     let frame = frame_ms as i64;
-    for &preset in presets {
-        let options = DiarizeOptions {
-            family: Some(DiarizeExtension::Sortformer(SortformerDiarizeOptions {
-                preset: Some(preset),
-            })),
-        };
+    for options in presets {
         let mut session = model.diarize_session().unwrap();
         let mut run: Vec<_> = session
-            .run(&samples, &options)
+            .run(&samples, options)
             .unwrap()
             .iter()
             .map(|s| (s.speaker_id, s.t0_ms, s.t1_ms))
             .collect();
         run.sort();
 
-        let mut stream = session.stream(&options).unwrap();
+        let mut stream = session.into_stream(options).unwrap();
+        let mut all_probs = Vec::new();
+        let mut n_speakers = 0usize;
+        let mut seen_frame_ms = 0.0f64;
         for piece in samples.chunks(160) {
-            stream.feed(piece).unwrap();
+            let delta = stream.feed_probs(piece).unwrap();
+            if !delta.is_empty() {
+                seen_frame_ms = delta.frame_ms;
+                n_speakers = delta.n_speakers;
+                all_probs.extend_from_slice(&delta.probs);
+            }
         }
-        stream.finalize().unwrap();
-        assert_eq!(stream.status().frame_ms, frame_ms);
-        let frames = stream.frames(0).unwrap();
+        let tail = stream.flush_probs().unwrap();
+        if !tail.is_empty() {
+            seen_frame_ms = tail.frame_ms;
+            n_speakers = tail.n_speakers;
+            all_probs.extend_from_slice(&tail.probs);
+        }
+        assert_eq!(seen_frame_ms, frame_ms);
+        let total_frames = all_probs.len() / n_speakers;
         let mut from_frames = Vec::new();
-        for speaker in 0..frames.n_speakers {
+        for speaker in 0..n_speakers {
             let mut start = None;
-            for t in 0..=frames.len() {
-                let on = t < frames.len() && frames.frame(t)[speaker] > 0.5;
+            for t in 0..=total_frames {
+                let on = t < total_frames && all_probs[t * n_speakers + speaker] > 0.5;
                 match (on, start) {
                     (true, None) => start = Some(t),
                     (false, Some(from)) => {
@@ -420,15 +454,15 @@ fn stream_matches_run(checkpoint: Checkpoint, presets: &[SortformerPreset], fram
         }
         from_frames.sort();
         assert!(!run.is_empty());
-        assert_eq!(from_frames, run, "{preset:?}");
+        assert_eq!(from_frames, run, "{options:?}");
     }
 }
 
-/// Nemotron has no published high-latency preset: asking for one is an
-/// error, not another preset's labels.
+/// Nemotron rejects Sortformer's extension (it has its own extension family
+/// with no high-latency preset).
 #[test]
 fn transcribe_cpp_nemotron_refuses_a_preset_it_has_no_geometry_for() {
-    use transcribe_cpp::{DiarizeExtension, DiarizeOptions, Model, SortformerDiarizeOptions};
+    use transcribe_cpp::Model;
     let Some(settings) = settings(Checkpoint::Nemotron) else {
         return;
     };

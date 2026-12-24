@@ -14,72 +14,18 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use transcribe_cpp_sys as sys;
+use transcribe_cpp_types::{
+    RunOptions, Segment, SessionLimits, SessionOptions, SpeakerSegment, StreamOptions, StreamState,
+    StreamText, StreamUpdate, TimestampKind, Timings, Token, Transcript, Word,
+};
 
 use crate::cancel::{abort_trampoline, CancelToken};
 use crate::error::{check, error_for_status, Error, Result};
-use crate::family::{RunExtRaw, RunExtension};
-use crate::model::{Model, ModelInner, SessionLimits, SessionOptions};
-use crate::result::{
-    owned_opt_str, owned_str, Segment, SpeakerSegment, Timings, Token, Transcript, Word,
-};
-use crate::streaming::{build_stream_params, StreamOptions, StreamText, StreamUpdate};
-use crate::types::{Diarize, Itn, Pnc, StreamState, Task, TimestampKind};
-
-/// Per-run parameters.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(default)
-)]
-pub struct RunOptions {
-    pub task: Task,
-    pub timestamps: TimestampKind,
-    pub pnc: Pnc,
-    pub itn: Itn,
-    pub diarize: Diarize,
-    /// Source language hint (ISO code), or `None` to autodetect.
-    pub language: Option<String>,
-    /// Target language for translation, or `None`.
-    pub target_language: Option<String>,
-    /// Keep special vocab tags (e.g. `<|...|>`) in the returned text.
-    pub keep_special_tags: bool,
-    /// Speculative-decode draft length. `-1` = family default, `0` = disabled.
-    pub spec_k_drafts: i32,
-    /// Optional family-specific run extension (e.g. whisper decode knobs).
-    pub family: Option<RunExtension>,
-    /// Custom terms in priority order, formatted per family
-    /// (`Feature::Vocabulary`; ignored with a warning elsewhere).
-    pub vocabulary: Vec<String>,
-    /// Context text under `Task::Transcribe`/`Translate`
-    /// (`Feature::ContextPrompt`); the required instruction under
-    /// `Task::Instruct`.
-    pub prompt: Option<String>,
-    /// Transcript text the model continues from (`Feature::TranscriptPrefix`;
-    /// an error elsewhere, and in batch and streaming runs). `text` holds only
-    /// the continuation; `raw_text` leads with the prefix.
-    pub prefix: Option<String>,
-}
-
-impl Default for RunOptions {
-    fn default() -> Self {
-        RunOptions {
-            task: Task::Transcribe,
-            timestamps: TimestampKind::Auto,
-            pnc: Pnc::Default,
-            itn: Itn::Default,
-            diarize: Diarize::Default,
-            language: None,
-            target_language: None,
-            keep_special_tags: false,
-            spec_k_drafts: -1,
-            family: None,
-            vocabulary: Vec::new(),
-            prompt: None,
-            prefix: None,
-        }
-    }
-}
+use crate::family::{Materialize, RunExtRaw};
+use crate::model::{Model, ModelInner};
+use crate::result::{owned_opt_str, owned_str};
+use crate::streaming::build_stream_params;
+use crate::types::{FromRaw, ToRaw};
 
 /// A transcription session.
 pub struct Session {
@@ -273,7 +219,7 @@ impl Session {
     /// idle.
     pub fn stream(&mut self, run: &RunOptions, stream: &StreamOptions) -> Result<Stream<'_>> {
         let (run_params, _lang, _target, _family, _prompting) = build_run_params(run)?;
-        let (stream_params, _stream_family) = build_stream_params(stream);
+        let (stream_params, _stream_family) = build_stream_params(stream)?;
         // Claim the model's compute lease for the whole stream lifetime: a
         // stream spans begin..drop, so per-call locking alone would let a
         // second stream (or a run) on another session race it.
@@ -306,6 +252,10 @@ impl Session {
             text: owned_str(unsafe { sys::transcribe_full_text(self.ptr) }),
             raw_text: owned_str(unsafe { sys::transcribe_raw_text(self.ptr) }),
             language: owned_opt_str(unsafe { sys::transcribe_detected_language(self.ptr) }),
+            language_allowed_mass: finite(unsafe {
+                sys::transcribe_language_allowed_mass(self.ptr)
+            }),
+            language_fell_back: unsafe { sys::transcribe_language_fell_back(self.ptr) },
             timestamp_kind: TimestampKind::from_raw(unsafe {
                 sys::transcribe_returned_timestamp_kind(self.ptr)
             }),
@@ -366,6 +316,10 @@ impl Session {
             language: owned_opt_str(unsafe {
                 sys::transcribe_batch_detected_language(self.ptr, i)
             }),
+            language_allowed_mass: finite(unsafe {
+                sys::transcribe_batch_language_allowed_mass(self.ptr, i)
+            }),
+            language_fell_back: unsafe { sys::transcribe_batch_language_fell_back(self.ptr, i) },
             timestamp_kind: TimestampKind::from_raw(unsafe {
                 sys::transcribe_batch_returned_timestamp_kind(self.ptr, i)
             }),
@@ -425,12 +379,25 @@ type RunParamsBundle = (
     PromptingKeepalive,
 );
 
-/// Owns the buffers behind the prompting pointers of a `transcribe_run_params`.
+/// Owns the buffers behind the prompting and allowed-languages pointers of a
+/// `transcribe_run_params`.
 struct PromptingKeepalive {
     _terms: Vec<CString>,
     _term_ptrs: Vec<*const std::os::raw::c_char>,
     _prompt: Option<CString>,
     _prefix: Option<CString>,
+    _allowed: Vec<CString>,
+    _allowed_ptrs: Vec<*const std::os::raw::c_char>,
+    _fallback: Option<CString>,
+}
+
+/// NaN (the C "not computed" sentinel) as `None`.
+fn finite(v: f32) -> Option<f32> {
+    if v.is_nan() {
+        None
+    } else {
+        Some(v)
+    }
 }
 
 /// Build `transcribe_run_params` from options. The returned keepalives own the
@@ -445,6 +412,7 @@ fn build_run_params(o: &RunOptions) -> Result<RunParamsBundle> {
     params.pnc = o.pnc.to_raw();
     params.itn = o.itn.to_raw();
     params.diarize = o.diarize.to_raw();
+    params.transcript_style = o.transcript_style.to_raw();
     params.keep_special_tags = o.keep_special_tags;
     params.spec_k_drafts = o.spec_k_drafts;
 
@@ -456,7 +424,7 @@ fn build_run_params(o: &RunOptions) -> Result<RunParamsBundle> {
     let family = o
         .family
         .as_ref()
-        .map(RunExtension::materialize)
+        .map(Materialize::materialize)
         .transpose()?;
     params.family = family.as_ref().map_or(std::ptr::null(), |f| f.ext_ptr());
 
@@ -476,11 +444,37 @@ fn build_run_params(o: &RunOptions) -> Result<RunParamsBundle> {
     params.n_vocabulary = clamp_len(term_ptrs.len())?;
     params.prompt = prompt.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
     params.prefix = prefix.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+
+    let allowed = o
+        .allowed_languages
+        .iter()
+        .flatten()
+        .map(|c| CString::new(c.as_str()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let allowed_ptrs: Vec<*const std::os::raw::c_char> =
+        allowed.iter().map(|c| c.as_ptr()).collect();
+    let fallback = o
+        .fallback_language
+        .as_deref()
+        .map(CString::new)
+        .transpose()?;
+    params.allowed_languages = if allowed_ptrs.is_empty() {
+        std::ptr::null()
+    } else {
+        allowed_ptrs.as_ptr()
+    };
+    params.n_allowed_languages = clamp_len(allowed_ptrs.len())?;
+    params.fallback_language = fallback.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+    params.min_allowed_mass = o.min_allowed_mass.unwrap_or(0.0);
+
     let prompting = PromptingKeepalive {
         _terms: terms,
         _term_ptrs: term_ptrs,
         _prompt: prompt,
         _prefix: prefix,
+        _allowed: allowed,
+        _allowed_ptrs: allowed_ptrs,
+        _fallback: fallback,
     };
 
     Ok((params, lang, target, family, prompting))
@@ -659,5 +653,94 @@ impl Stream<'_> {
     /// Whether the stream was ended by cancellation.
     pub fn was_aborted(&self) -> bool {
         self.session.was_aborted()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use transcribe_cpp_types::{Feature, TranscriptStyle};
+
+    #[test]
+    fn transcript_style_materializes_into_run_params() {
+        use sys::transcribe_transcript_style as S;
+        let (params, ..) = build_run_params(&RunOptions::default()).unwrap();
+        assert_eq!(
+            params.transcript_style,
+            S::TRANSCRIBE_TRANSCRIPT_STYLE_DEFAULT
+        );
+        for (style, raw) in [
+            (TranscriptStyle::Default, 0),
+            (TranscriptStyle::Verbatim, 1),
+            (TranscriptStyle::Clean, 2),
+        ] {
+            let options = RunOptions {
+                transcript_style: style,
+                ..Default::default()
+            };
+            let (params, ..) = build_run_params(&options).unwrap();
+            assert_eq!(params.transcript_style, style.to_raw());
+            assert_eq!(params.transcript_style.0, raw);
+        }
+        assert_eq!(Feature::TranscriptStyle.to_raw().0, 11);
+    }
+
+    #[test]
+    fn allowed_languages_materialize_into_run_params() {
+        let (params, ..) = build_run_params(&RunOptions::default()).unwrap();
+        assert!(params.allowed_languages.is_null());
+        assert_eq!(params.n_allowed_languages, 0);
+        assert!(params.fallback_language.is_null());
+        assert_eq!(params.min_allowed_mass, 0.0);
+
+        let options = RunOptions {
+            allowed_languages: Some(vec!["en".into(), "es-MX".into()]),
+            fallback_language: Some("es".into()),
+            min_allowed_mass: Some(0.8),
+            ..Default::default()
+        };
+        let (params, .., keep) = build_run_params(&options).unwrap();
+        assert_eq!(params.n_allowed_languages, 2);
+        let codes: Vec<String> = (0..2)
+            .map(|i| owned_str(unsafe { *params.allowed_languages.add(i) }))
+            .collect();
+        assert_eq!(codes, ["en", "es-MX"]);
+        assert_eq!(owned_str(params.fallback_language), "es");
+        assert_eq!(params.min_allowed_mass, 0.8);
+        drop(keep);
+
+        // An empty list is no restriction, like None.
+        let empty = RunOptions {
+            allowed_languages: Some(Vec::new()),
+            ..Default::default()
+        };
+        let (params, ..) = build_run_params(&empty).unwrap();
+        assert!(params.allowed_languages.is_null());
+        assert_eq!(params.n_allowed_languages, 0);
+
+        assert!(build_run_params(&RunOptions {
+            allowed_languages: Some(vec!["e\0n".into()]),
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn allowed_languages_mode_from_raw() {
+        use sys::transcribe_allowed_languages_mode as M;
+        use transcribe_cpp_types::AllowedLanguages;
+        assert_eq!(
+            AllowedLanguages::from_raw(M::TRANSCRIBE_ALLOWED_LANGUAGES_NONE),
+            AllowedLanguages::None
+        );
+        assert_eq!(
+            AllowedLanguages::from_raw(M::TRANSCRIBE_ALLOWED_LANGUAGES_PICK),
+            AllowedLanguages::Pick
+        );
+        assert_eq!(
+            AllowedLanguages::from_raw(M::TRANSCRIBE_ALLOWED_LANGUAGES_SCRIPT),
+            AllowedLanguages::Script
+        );
+        assert_eq!(AllowedLanguages::from_raw(M(99)), AllowedLanguages::None);
     }
 }

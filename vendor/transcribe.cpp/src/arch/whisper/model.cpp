@@ -10,6 +10,7 @@
 #include "ggml-backend.h"
 #include "ggml.h"
 #include "gguf.h"
+#include "transcribe-allowed-languages.h"
 #include "transcribe-arch.h"
 #include "transcribe-backend.h"
 #include "transcribe-batch-util.h"
@@ -379,11 +380,9 @@ bool whisper_perf_enabled() {
 }
 
 // load
-transcribe_status whisper_load(Loader &                             loader,
-                               const transcribe_model_load_params * params,
-                               transcribe_model **                  out_model) {
-    const int64_t t_load_start = ggml_time_us();
-
+transcribe_status whisper_load_header(Loader &                             loader,
+                                      const transcribe_model_load_params * params,
+                                      transcribe_model **                  out_model) {
     auto m       = std::make_unique<WhisperModel>();
     m->arch      = &arch;
     m->t_load_us = 0;
@@ -412,6 +411,68 @@ transcribe_status whisper_load(Loader &                             loader,
     if (m->tok.pretokenizer() != "gpt2") {
         m->tok.set_pretokenizer("gpt2");
     }
+
+    // Capabilities: apply family invariants, then let the GGUF KV
+    // override, then install the language list from general.languages.
+    apply_family_invariants(*m);
+    m->caps.n_languages = 0;
+    m->caps.languages   = nullptr;
+
+    if (const transcribe_status st = read_capability_kv(loader.gguf(), m->caps); st != TRANSCRIBE_OK) {
+        return st;
+    }
+    if (const transcribe_status st = read_languages_kv(loader.gguf(), *m); st != TRANSCRIBE_OK) {
+        return st;
+    }
+
+    // Resolve per-language token ids and keep an owned copy of the language
+    // list (decoder code reads m->lang_codes directly rather than walking the
+    // capability chain). Hydrating here surfaces a vocab drift at load.
+    //
+    // .en models advertise ["en"] but their vocab has no "<|en|>" token (the
+    // .en prefix is bare <|sot|>), so keep lang_codes (to accept
+    // params.language == "en") but leave lang_token_ids empty; the run path
+    // gates <|lang|>/<|task|> emission on supports_language_detect.
+    m->lang_codes.clear();
+    m->lang_token_ids.clear();
+    const bool is_multilingual = m->caps.supports_language_detect;
+    if (m->caps.languages != nullptr && m->caps.n_languages > 0) {
+        m->lang_codes.reserve(static_cast<size_t>(m->caps.n_languages));
+        if (is_multilingual) {
+            m->lang_token_ids.reserve(static_cast<size_t>(m->caps.n_languages));
+        }
+        for (int i = 0; i < m->caps.n_languages; ++i) {
+            const char * code = m->caps.languages[i];
+            if (code == nullptr || code[0] == '\0') {
+                continue;
+            }
+            m->lang_codes.emplace_back(code);
+            if (!is_multilingual) {
+                continue;
+            }
+            const std::string piece = std::string("<|") + code + "|>";
+            const int         id    = m->tok.find(piece);
+            if (id < 0) {
+                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
+                        "whisper: language '%s' has no '%s' token "
+                        "in tokenizer vocab",
+                        code, piece.c_str());
+                return TRANSCRIBE_ERR_GGUF;
+            }
+            m->lang_token_ids.push_back(static_cast<int32_t>(id));
+        }
+    }
+    m->caps.allowed_languages_mode =
+        m->lang_token_ids.empty() ? TRANSCRIBE_ALLOWED_LANGUAGES_NONE : TRANSCRIBE_ALLOWED_LANGUAGES_PICK;
+
+    *out_model = m.release();
+    return TRANSCRIBE_OK;
+}
+
+transcribe_status whisper_load_weights(Loader &                             loader,
+                                       const transcribe_model_load_params * params,
+                                       transcribe_model *                   model) {
+    auto * m = static_cast<WhisperModel *>(model);
 
     // Mel frontend. Whisper-style 80-bin log-mel at 16 kHz, with
     // per-utterance log10 + clamp(max-8) + (+4)/4 normalization,
@@ -485,59 +546,6 @@ transcribe_status whisper_load(Loader &                             loader,
     }
     gguf_free(gguf_data);
 
-    // Capabilities: apply family invariants, then let the GGUF KV
-    // override, then install the language list from general.languages.
-    apply_family_invariants(*m);
-    m->caps.n_languages = 0;
-    m->caps.languages   = nullptr;
-
-    if (const transcribe_status st = read_capability_kv(loader.gguf(), m->caps); st != TRANSCRIBE_OK) {
-        return st;
-    }
-    if (const transcribe_status st = read_languages_kv(loader.gguf(), *m); st != TRANSCRIBE_OK) {
-        return st;
-    }
-
-    // Resolve per-language token ids and keep an owned copy of the language
-    // list (decoder code reads m->lang_codes directly rather than walking the
-    // capability chain). Hydrating here surfaces a vocab drift at load.
-    //
-    // .en models advertise ["en"] but their vocab has no "<|en|>" token (the
-    // .en prefix is bare <|sot|>), so keep lang_codes (to accept
-    // params.language == "en") but leave lang_token_ids empty; the run path
-    // gates <|lang|>/<|task|> emission on supports_language_detect.
-    m->lang_codes.clear();
-    m->lang_token_ids.clear();
-    const bool is_multilingual = m->caps.supports_language_detect;
-    if (m->caps.languages != nullptr && m->caps.n_languages > 0) {
-        m->lang_codes.reserve(static_cast<size_t>(m->caps.n_languages));
-        if (is_multilingual) {
-            m->lang_token_ids.reserve(static_cast<size_t>(m->caps.n_languages));
-        }
-        for (int i = 0; i < m->caps.n_languages; ++i) {
-            const char * code = m->caps.languages[i];
-            if (code == nullptr || code[0] == '\0') {
-                continue;
-            }
-            m->lang_codes.emplace_back(code);
-            if (!is_multilingual) {
-                continue;
-            }
-            const std::string piece = std::string("<|") + code + "|>";
-            const int         id    = m->tok.find(piece);
-            if (id < 0) {
-                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
-                        "whisper: language '%s' has no '%s' token "
-                        "in tokenizer vocab",
-                        code, piece.c_str());
-                return TRANSCRIBE_ERR_GGUF;
-            }
-            m->lang_token_ids.push_back(static_cast<int32_t>(id));
-        }
-    }
-
-    m->t_load_us = ggml_time_us() - t_load_start;
-    *out_model   = m.release();
     return TRANSCRIBE_OK;
 }
 
@@ -970,7 +978,7 @@ transcribe_status whisper_prefix_ids(const WhisperModel & cm, const char * prefi
 
 // Generic prompting (transcribe_run_params::vocabulary / prompt) rendered into
 // the <|startofprev|> slot, as text-only ids (the caller prepends the marker).
-// Text is `Glossary: {terms}` (", "-joined), then " " + prompt, tokenized in
+// Text is the terms ", "-joined, then " " + prompt, tokenized in
 // HF get_prompt_ids form (" " + text.strip()). The slot holds at most
 // `budget` tokens; Whisper natively keeps the LAST tokens, which would drop
 // the highest-priority terms, so overflow is resolved here instead: context
@@ -989,7 +997,7 @@ transcribe_status whisper_generic_prompt_ids(const WhisperModel &          cm,
     }
     transcribe::prompting::FittedPrompt fit;
     if (const transcribe_status st = transcribe::prompting::fit_terms_and_context(
-            cm.tok, transcribe::prompting::terms(params), { " Glossary: ", ", ", "" }, ctx, budget, "whisper run", fit);
+            cm.tok, transcribe::prompting::terms(params), { " ", ", ", "" }, ctx, budget, "whisper run", fit);
         st != TRANSCRIBE_OK) {
         return st;
     }
@@ -1277,6 +1285,43 @@ std::string whisper_decode_raw(const transcribe::Tokenizer & tok,
     }
     flush();
     return out;
+}
+
+// The detection pass's language decision from the logits after
+// <|startoftranscript|>: the argmax over every language token, or with
+// run_params::allowed_languages the restricted pick (allowed mass threshold
+// 0.7, see transcribe-allowed-languages.h). index is into cm->lang_codes.
+constexpr float k_min_allowed_mass = 0.7f;
+
+transcribe::allowed::Pick decide_language(const WhisperModel *          cm,
+                                          const float *                 logits,
+                                          size_t                        vocab_size,
+                                          const transcribe_run_params * params,
+                                          int                           n_samples) {
+    const size_t       n = cm->lang_token_ids.size();
+    std::vector<float> scores(n, -INFINITY);
+    for (size_t i = 0; i < n; ++i) {
+        const int32_t id = cm->lang_token_ids[i];
+        if (id >= 0 && static_cast<size_t>(id) < vocab_size) {
+            scores[i] = logits[static_cast<size_t>(id)];
+        }
+    }
+    const std::vector<int> allowed = transcribe::allowed::resolve(cm->lang_codes, params);
+    if (!allowed.empty()) {
+        return transcribe::allowed::pick(scores.data(), n, allowed,
+                                         transcribe::allowed::resolve_fallback(cm->lang_codes, allowed, params),
+                                         transcribe::allowed::min_mass(params, k_min_allowed_mass),
+                                         n_samples < transcribe::allowed::k_min_judge_samples);
+    }
+    transcribe::allowed::Pick p;
+    float                     best = -INFINITY;
+    for (size_t i = 0; i < n; ++i) {
+        if (scores[i] > best) {
+            best    = scores[i];
+            p.index = static_cast<int>(i);
+        }
+    }
+    return p;
 }
 
 // ---- Attune patch: word timings by cross-attention alignment ----
@@ -1645,7 +1690,8 @@ transcribe_status whisper_run(transcribe_session *          session,
 
         int                mel_n_mels = 0, mel_n_frames = 0;
         std::vector<float> mel_mn;  // [n_mels, n_frames] (MelFrontend layout)
-        if (const transcribe_status mst = cm->mel->compute(pcm_in, pcm_in_n, mel_mn, mel_n_mels, mel_n_frames);
+        if (const transcribe_status mst =
+                cm->mel->compute(pcm_in, pcm_in_n, mel_mn, mel_n_mels, mel_n_frames, cc->n_threads);
             mst != TRANSCRIBE_OK) {
             log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "whisper run: MelFrontend::compute failed (%d)", static_cast<int>(mst));
             return mst;
@@ -2093,19 +2139,14 @@ transcribe_status whisper_run(transcribe_session *          session,
             const size_t row_bytes = static_cast<size_t>(vocab_size) * sizeof(float);
             ggml_backend_tensor_get(det_db.dumps.logits_raw, last_logits.data(), 0, row_bytes);
 
-            float best       = -INFINITY;
-            int   best_index = -1;
-            for (size_t i = 0; i < cm->lang_token_ids.size(); ++i) {
-                const int32_t id = cm->lang_token_ids[i];
-                if (id >= 0 && id < static_cast<int>(vocab_size)) {
-                    const float v = last_logits[static_cast<size_t>(id)];
-                    if (v > best) {
-                        best       = v;
-                        lang_token = id;
-                        best_index = static_cast<int>(i);
-                    }
-                }
+            const transcribe::allowed::Pick pick =
+                decide_language(cm, last_logits.data(), static_cast<size_t>(vocab_size), params, n_samples);
+            const int best_index = pick.index;
+            if (best_index >= 0) {
+                lang_token = cm->lang_token_ids[static_cast<size_t>(best_index)];
             }
+            cc->language_allowed_mass = pick.mass;
+            cc->language_fell_back    = pick.fell_back;
             // Publish the detected ISO code only here, not in the user-hint
             // branch: the field means "what the model picked", not the hint.
             if (best_index >= 0 && static_cast<size_t>(best_index) < cm->lang_codes.size()) {
@@ -3194,6 +3235,8 @@ transcribe_status whisper_run_batch(transcribe_session *          session,
     std::vector<int>                  T_enc(static_cast<size_t>(n), 0);
     std::vector<std::vector<int32_t>> prompts(static_cast<size_t>(n));
     std::vector<std::string>          det_lang(static_cast<size_t>(n));
+    std::vector<float>                det_mass(static_cast<size_t>(n), NAN);
+    std::vector<uint8_t>              det_fell_back(static_cast<size_t>(n), 0);
     int                               T_enc_max = 0;
     for (int b = 0; b < n; ++b) {
         if (!valid[b]) {
@@ -3248,16 +3291,14 @@ transcribe_status whisper_run_batch(transcribe_session *          session,
             std::vector<float> ll(static_cast<size_t>(vocab_size));
             ggml_backend_tensor_get(det.dumps.logits_raw, ll.data(), 0,
                                     static_cast<size_t>(vocab_size) * sizeof(float));
-            float best     = -INFINITY;
-            int   best_idx = -1;
-            for (size_t i = 0; i < cm->lang_token_ids.size(); ++i) {
-                const int32_t id = cm->lang_token_ids[i];
-                if (id >= 0 && id < static_cast<int>(vocab_size) && ll[static_cast<size_t>(id)] > best) {
-                    best       = ll[static_cast<size_t>(id)];
-                    lang_token = id;
-                    best_idx   = static_cast<int>(i);
-                }
+            const transcribe::allowed::Pick pick =
+                decide_language(cm, ll.data(), static_cast<size_t>(vocab_size), params, n_samples[b]);
+            const int best_idx = pick.index;
+            if (best_idx >= 0) {
+                lang_token = cm->lang_token_ids[static_cast<size_t>(best_idx)];
             }
+            det_mass[b]      = pick.mass;
+            det_fell_back[b] = pick.fell_back ? 1 : 0;
             if (best_idx >= 0 && static_cast<size_t>(best_idx) < cm->lang_codes.size()) {
                 det_lang[b] = cm->lang_codes[static_cast<size_t>(best_idx)];
             }
@@ -3698,17 +3739,19 @@ transcribe_status whisper_run_batch(transcribe_session *          session,
             rs.segments.push_back(std::move(seg));
             rs.result_kind = TRANSCRIBE_TIMESTAMPS_NONE;
         }
-        rs.full_text         = text;
-        rs.raw_text          = whisper_decode_raw(cm->tok, g, timestamp_begin);
-        rs.detected_language = det_lang[b];
-        rs.has_result        = true;
-        rs.status            = TRANSCRIBE_OK;
-        rs.t_mel_us          = mel_us / valid_count;
-        rs.t_encode_us       = enc_us / valid_count;
-        rs.t_decode_us       = dec_us / valid_count;
-        results[b]           = std::move(rs);
-        have_result[b]       = 1;
-        accepted_done[b]     = 1;
+        rs.full_text             = text;
+        rs.raw_text              = whisper_decode_raw(cm->tok, g, timestamp_begin);
+        rs.detected_language     = det_lang[b];
+        rs.language_allowed_mass = det_mass[b];
+        rs.language_fell_back    = det_fell_back[b] != 0;
+        rs.has_result            = true;
+        rs.status                = TRANSCRIBE_OK;
+        rs.t_mel_us              = mel_us / valid_count;
+        rs.t_encode_us           = enc_us / valid_count;
+        rs.t_decode_us           = dec_us / valid_count;
+        results[b]               = std::move(rs);
+        have_result[b]           = 1;
+        accepted_done[b]         = 1;
     };
 
     for (size_t ti = 0; ti < temperatures.size(); ++ti) {
@@ -3881,7 +3924,8 @@ static transcribe_status whisper_run_validate(const transcribe_session * ctx, co
 
 extern const Arch arch = {
     /* .name             = */ "whisper",
-    /* .load             = */ whisper_load,
+    /* .load_header      = */ whisper_load_header,
+    /* .load_weights     = */ whisper_load_weights,
     /* .init_context     = */ whisper_init_context,
     /* .run              = */ whisper_run,
     /* .run_batch        = */ whisper_run_batch,

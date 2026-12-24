@@ -76,9 +76,10 @@ struct transcribe_parakeet_stream_ext {
 TRANSCRIBE_API void transcribe_parakeet_stream_ext_init(struct transcribe_parakeet_stream_ext * ext);
 
 /*
- * Chunked-attention (buffered) streaming knob (parakeet-unified-en-0.6b).
+ * Chunked-attention (buffered) streaming knob (parakeet-unified-en-0.6b,
+ * nemotron-labs-unified-asr-0.6b).
  *
- * parakeet-unified-en-0.6b is trained with chunked_limited_with_rc
+ * The unified models are trained with chunked_limited_with_rc
  * attention over a menu of (left, chunk, right) context tuples
  * expressed in 80ms encoder frames. The user picks the active tuple at
  * stream_begin time; the encoder re-runs over each new
@@ -92,17 +93,24 @@ TRANSCRIBE_API void transcribe_parakeet_stream_ext_init(struct transcribe_parake
  *          which the published WER numbers correspond to.
  *   < -1   caller bug; transcribe_stream_begin returns
  *          TRANSCRIBE_ERR_INVALID_ARG.
- *   0      a legitimate requested value when 0 frames is in the model's
- *          menu for that field. Not all fields admit 0.
+ *   0      a legitimate requested value for left and right; the chunk
+ *          must be at least one encoder frame.
  *   > 0    must be an exact positive multiple of the encoder frame size
  *          (80 ms for every shipped FastConformer streaming variant).
  *          A value that does not divide the frame returns
  *          TRANSCRIBE_ERR_INVALID_ARG; the runtime never silently floors.
  *
- * After per-field resolution the (L, C, R) frame tuple is validated
- * against the model's training menu
- * (stt.parakeet.encoder.att_chunk_{left,chunk,right}_choices); tuples
- * outside the menu return TRANSCRIBE_ERR_INVALID_ARG.
+ * Any resolved tuple with left >= 0, chunk >= 1 and right >= 0 frames
+ * is accepted (chunk = 0 returns TRANSCRIBE_ERR_INVALID_ARG), up to a
+ * window cap: every chunk re-encodes the whole left + chunk + right
+ * window with full attention, so a window longer than 120 s of audio
+ * (the offline full-attention limit) returns TRANSCRIBE_ERR_INVALID_ARG. The
+ * model's training menu
+ * (stt.parakeet.encoder.att_chunk_{left,chunk,right}_choices) only
+ * supplies the defaults; a tuple outside it runs as requested and is
+ * reported with an INFO log line, matching NeMo's buffered loop, which
+ * takes any context and whose model cards recommend off-menu rows
+ * (e.g. 70/2/5 frames for 0.56 s latency).
  */
 struct transcribe_parakeet_buffered_stream_ext {
     struct transcribe_ext ext;
@@ -128,17 +136,39 @@ TRANSCRIBE_API void transcribe_parakeet_buffered_stream_ext_init(struct transcri
  * term replaces the greedy words when it outscores them with `boost` per
  * piece (0.6 x `boost` when the words do not sound like it). TDT heads and
  * streams rescore after the greedy decode: a word span that sounds like a
- * term (or matches one of its sounds_like spellings) is rescored against
- * the term over the same encoder frames, and the term replaces it when its
- * alignment log-probability plus `boost` for each of its pieces is at least
- * the span's. Without this extension the family default boost applies.
+ * term is rescored against the term over the same encoder frames, and the
+ * term replaces it when its alignment log-probability plus `boost` for
+ * each of its pieces is at least the span's. Without this extension the
+ * family default boost applies.
+ *
+ * An exact sounds_like spelling is a declared mishearing, so it needs no
+ * acoustic comparison. A word span that exactly matches one of a term's
+ * sounds_like spellings is replaced by that term without scoring, after
+ * the RNN-T tree decode and alongside TDT/stream rescoring. This also
+ * applies when the term's own spelling scores too poorly for the acoustic
+ * paths to choose it. A spelling is still a sound match to those paths:
+ * the RNN-T tree gives it the full vocabulary boost rather than the 0.6x
+ * tree ratio, but only the exact replacement is unconditional. The usual
+ * span rules still apply: already-written terms, case-only differences,
+ * inflections, and address/path text are left alone.
  *
  *   boost        Nats added to a term's score per SentencePiece piece of
  *                the term. < 0 selects the family default; 0 turns
  *                biasing off.
  *   sounds_like  Optional spellings a transcript may show instead of a
  *                term; sounds_like_term[i] is the index of the
- *                vocabulary entry that sounds_like[i] belongs to.
+ *                vocabulary entry that sounds_like[i] belongs to. A
+ *                spelling must be at least two Unicode code points;
+ *                shorter spellings are ignored, since one letter is too
+ *                little to tell a declared mishearing from an ordinary
+ *                word.
+ *   contextual_terms
+ *                Optional indices into vocabulary for terms corroborated
+ *                by active foreground context (such as words visible on
+ *                screen). Terms of 3-4 letters are fuzzy-matched by sound
+ *                only when listed in contextual_terms or accompanied by a
+ *                usable sounds_like spelling; uncorroborated short terms
+ *                match only exact sounds_like spellings.
  */
 struct transcribe_parakeet_vocabulary_ext {
     struct transcribe_ext ext;
@@ -146,6 +176,8 @@ struct transcribe_parakeet_vocabulary_ext {
     const char * const *  sounds_like;
     const int32_t *       sounds_like_term;
     int32_t               n_sounds_like;
+    const int32_t *       contextual_terms;
+    int32_t               n_contextual_terms;
 };
 
 /* Fills ext.size/kind, boost = -1 (family default), and no spellings. */

@@ -176,12 +176,13 @@ ggml_tensor * conv_1d_f32(ggml_context * ctx,
 }
 
 // f32-friendly 2D depthwise conv (mirrors ggml_conv_2d_dw but passes the
-// kernel's real type to im2col). CANONICAL Metal conv-quirk note: vendored
-// ggml's ggml_conv_2d_dw hardcodes F16 im2col, which routes the matmul to
-// a `kernel_mul_mv_f32_f16_short` Metal kernel that isn't compiled in;
-// forcing f32 lands on the available `kernel_mul_mv_f32_f32_short`. The
-// alternative ggml_conv_2d_dw_direct can't help: its CONV_2D_DW op is
-// unsupported on Metal, so the im2col + mul_mat path here is what works.
+// kernel's real type to im2col). Retained as the im2col fallback when callers
+// opt out of the direct op (e.g. TRANSCRIBE_CONV_NO_DIRECT_DW=1 or
+// reference-dtype parity paths): vendored ggml's ggml_conv_2d_dw hardcodes F16
+// im2col, which routes the matmul to `kernel_mul_mv_f32_f16_short` on Metal
+// (not compiled in); forcing `kernel->type` lands on `kernel_mul_mv_f32_f32_short`.
+// Vendored ggml implements native GGML_OP_CONV_2D_DW on Metal, CPU, CUDA, and
+// Vulkan, so prefer conv_2d_dw_direct_f32 / ggml_conv_2d_dw_direct when possible.
 ggml_tensor * conv_2d_dw_f32(ggml_context * ctx,
                              ggml_tensor *  kernel,  // [KW, KH, 1, C]
                              ggml_tensor *  data,    // [W, H, C, N]
@@ -211,8 +212,8 @@ ggml_tensor * conv_2d_dw_f32(ggml_context * ctx,
 // BF16-reference conformer (e.g. cohere) ships its depthwise kernels at F16,
 // so promote to F32 in-graph before any direct depthwise op. The depthwise
 // kernel is tiny, so the cast is negligible; F32 kernels pass through
-// untouched. Only the direct_dw path (CUDA/Vulkan) routes here — the im2col
-// fallback used on Metal/CPU takes the kernel's real type and is unaffected.
+// untouched. Only the direct_dw path routes here — the im2col fallback
+// (when direct_dw is disabled) takes the kernel's real type and is unaffected.
 static ggml_tensor * dw_kernel_for_direct(ggml_context * ctx, ggml_tensor * kernel) {
     if (kernel == nullptr || kernel->type == GGML_TYPE_F32) {
         return kernel;
@@ -367,7 +368,10 @@ ggml_tensor * conv_module(ggml_context * ctx, ggml_tensor * x, const BlockView &
     // conv_pad_mask no longer broadcasts and ggml aborts. Force the
     // batch-aware direct path at B > 1 regardless of backend policy or
     // TRANSCRIBE_CONV_NO_DIRECT_PW (correctness beats the perf override).
-    const bool direct_pw = policy.direct_pw || B > 1;
+    // A 2-D [in, out] kernel (the quantizable layout) has no k axis for
+    // im2col, so it forces the direct path too.
+    const bool direct_pw =
+        policy.direct_pw || B > 1 || ggml_n_dims(b.conv_pw1_w) == 2 || ggml_n_dims(b.conv_pw2_w) == 2;
 
     if (direct_pw) {
         // Pointwise conv 1 as direct mul_mat in [d_model, T, B] layout.
@@ -850,7 +854,8 @@ ggml_tensor * rel_pos_mhsa(ggml_context *      ctx,
                                                    static_cast<size_t>(h) * q_v->nb[2]);
             ggml_tensor * head_mask = ggml_mul_mat(ctx, p_h, q_v_h);
             head_mask               = shifted_view(head_mask, 1);
-            head_mask               = ggml_cont(ctx, head_mask);
+            // SCALE accepts contiguous rows and materializes its output;
+            // copying the skewed view first only adds a full mask pass.
             head_mask               = ggml_scale(ctx, head_mask, scale);
             head_mask               = ggml_cast(ctx, head_mask, GGML_TYPE_F16);
             matrix_bd = matrix_bd == nullptr ? head_mask : ggml_concat(ctx, matrix_bd, head_mask, /*dim=*/2);
@@ -891,11 +896,8 @@ ggml_tensor * rel_pos_mhsa(ggml_context *      ctx,
         }
 
         matrix_bd = shifted_view(matrix_bd, n_head);
-        // The manual path accepts contiguous rows. Flash needs a fully
-        // contiguous mask before scaling and narrowing it below.
-        if (flash) {
-            matrix_bd = ggml_cont(ctx, matrix_bd);
-        }
+        // SCALE below accepts this row-contiguous view and produces the
+        // contiguous mask required by flash attention.
 
         // Chunked and key-padding masks broadcast over heads and queries.
         if (is_chunked && params.attn_chunked_mask != nullptr) {
@@ -911,6 +913,20 @@ ggml_tensor * rel_pos_mhsa(ggml_context *      ctx,
     if (flash) {
         if (!split_flash_mask) {
             matrix_bd = ggml_scale(ctx, matrix_bd, scale);
+            // Variable-length batch: a padded query whose band (Regular-local
+            // band padding, dense chunked mask) reaches no real key has every
+            // entry masked, and the F16 cast turns the -1e30 key-pad sentinel
+            // into -inf. This is the one place every such mask meets the F16
+            // cast, so one clamp here covers all of them.
+            // Flash kernels without a zero-rowsum guard (CUDA) emit 0/0 =
+            // NaN for such rows; the NaN reaches real frames through the
+            // conv (NaN * 0 mask) and the next layer's padded keys, so the
+            // whole utterance decodes empty. Clamping to a finite floor keeps
+            // those rows finite (the graph drops them) and is exact for rows
+            // with a real key: exp(-3e4 - max) underflows to 0 like -inf.
+            if (params.attn_pad_mask != nullptr) {
+                matrix_bd = ggml_clamp(ctx, matrix_bd, -30000.0f, INFINITY);
+            }
             matrix_bd = ggml_cast(ctx, matrix_bd, GGML_TYPE_F16);
         }
 

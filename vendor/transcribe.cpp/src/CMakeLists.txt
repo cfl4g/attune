@@ -14,8 +14,10 @@ add_library(transcribe
     transcribe.cpp
     transcribe-asr.cpp
     transcribe-diarize.cpp
+    transcribe-allowed-languages.cpp
     transcribe-langid.cpp
     transcribe-vad.cpp
+    transcribe-turn.cpp
     transcribe-loader.cpp
     transcribe-arch.cpp
     transcribe-meta.cpp
@@ -24,6 +26,7 @@ add_library(transcribe
     transcribe-model.cpp
     transcribe-tokenizer.cpp
     transcribe-prompting.cpp
+    transcribe-phrase-boost.cpp
     transcribe-unicode.cpp
     transcribe-unicode-data.cpp
     transcribe-debug.cpp
@@ -52,6 +55,14 @@ add_library(transcribe
     arch/cohere/weights.cpp
     arch/cohere/encoder.cpp
     arch/cohere/decoder.cpp
+    arch/cohere_v2/model.cpp
+    arch/cohere_v2/capabilities.cpp
+    arch/cohere_v2/weights.cpp
+    arch/cohere_v2/encoder.cpp
+    arch/cohere_v2/decoder.cpp
+    arch/cohere_v2/longform.cpp
+    arch/cohere_v2/text.cpp
+    arch/cohere_v2/align.cpp
     arch/canary/model.cpp
     arch/canary/capabilities.cpp
     arch/canary/weights.cpp
@@ -81,6 +92,10 @@ add_library(transcribe
     arch/silero_vad/encoder.cpp
     arch/silero_vad/model.cpp
     arch/silero_vad/weights.cpp
+    arch/smart_turn/model.cpp
+    arch/sava/graph.cpp
+    arch/sava/model.cpp
+    arch/sava/weights.cpp
     arch/voxtral/model.cpp
     arch/voxtral/capabilities.cpp
     arch/voxtral/weights.cpp
@@ -213,14 +228,9 @@ target_link_libraries(transcribe
 )
 
 # BLAS for the host decoder (cblas_sgemv in decoder.cpp). On Apple we
-# link Accelerate directly; elsewhere we probe for OpenBLAS / MKL /
-# BLIS via find_package(BLAS). When no BLAS is found the decoder falls
-# back to a scalar loop (~14x slower but functionally correct).
-# Apple Accelerate is a system framework (always present, nothing to vendor),
-# so it stays on unconditionally even for wheels. The non-Apple system-BLAS
-# probe is gated on TRANSCRIBE_USE_SYSTEM_BLAS: official provider wheels pass it
-# OFF so wheel-repair tools never vendor OpenBLAS/MKL/BLIS where it would fight
-# another BLAS/OpenMP runtime in the host process.
+# link Accelerate directly; elsewhere system BLAS is opt-in via
+# TRANSCRIBE_USE_SYSTEM_BLAS (default OFF; the fallback is within ~3%,
+# gigaam excepted, measured 2026-11-25).
 if(APPLE)
     target_link_libraries(transcribe PRIVATE "-framework Accelerate")
     target_compile_definitions(transcribe PRIVATE TRANSCRIBE_HAS_BLAS=1)
@@ -229,24 +239,63 @@ elseif(TRANSCRIBE_USE_SYSTEM_BLAS)
     # (e.g. -DBLA_VENDOR=OpenBLAS). find_package probes the system.
     find_package(BLAS QUIET)
     if(BLAS_FOUND)
-        # find_package(BLAS) may find a Fortran-only BLAS (e.g. libblas3
-        # on Debian/Ubuntu) that lacks the cblas C wrappers. Verify that
-        # cblas.h exists before enabling; otherwise the build compiles
-        # cblas_sgemv calls but the linker can't resolve them.
-        include(CheckIncludeFile)
-        check_include_file(cblas.h HAVE_CBLAS_H)
-        if(HAVE_CBLAS_H)
-            target_link_libraries(transcribe PRIVATE ${BLAS_LIBRARIES})
-            target_compile_definitions(transcribe PRIVATE TRANSCRIBE_HAS_BLAS=1)
-            message(STATUS "transcribe: BLAS found — decoder will use cblas_sgemv")
+        # find_package(BLAS) may find a Fortran-only BLAS that lacks the cblas
+        # C wrappers (e.g. Netlib `blas` on Arch/Fedora, where they live in a
+        # separate libcblas). The header can be present while the library is
+        # not, and a shared libtranscribe still links (undefined symbols are
+        # allowed), then dies at runtime with "undefined symbol: cblas_sgemm".
+        # So check that the symbols actually link, not just that cblas.h exists.
+        # OpenBLAS on Arch (blas-openblas) and Fedora (openblas-devel) puts
+        # cblas.h under include/openblas/, off the default search path.
+        include(CheckSymbolExists)
+        include(CMakePushCheckState)
+        find_path(TRANSCRIBE_CBLAS_INCLUDE_DIR cblas.h PATH_SUFFIXES openblas)
+        if(TRANSCRIBE_CBLAS_INCLUDE_DIR)
+            set(HAVE_CBLAS_H TRUE)
         else()
-            message(STATUS "transcribe: BLAS found but cblas.h missing — decoder uses scalar fallback (install libopenblas-dev)")
+            set(HAVE_CBLAS_H FALSE)
+        endif()
+        set(_transcribe_cblas_libs "")
+        if(HAVE_CBLAS_H)
+            cmake_push_check_state(RESET)
+            set(CMAKE_REQUIRED_INCLUDES ${TRANSCRIBE_CBLAS_INCLUDE_DIR})
+            set(CMAKE_REQUIRED_LIBRARIES ${BLAS_LIBRARIES})
+            check_symbol_exists(cblas_sgemm "cblas.h" TRANSCRIBE_BLAS_HAS_CBLAS_SGEMM)
+            check_symbol_exists(cblas_sgemv "cblas.h" TRANSCRIBE_BLAS_HAS_CBLAS_SGEMV)
+            cmake_pop_check_state()
+            if(TRANSCRIBE_BLAS_HAS_CBLAS_SGEMM AND TRANSCRIBE_BLAS_HAS_CBLAS_SGEMV)
+                set(_transcribe_cblas_libs ${BLAS_LIBRARIES})
+            else()
+                # Fortran-only BLAS: try the separate reference CBLAS library.
+                find_library(TRANSCRIBE_CBLAS_LIBRARY NAMES cblas)
+                if(TRANSCRIBE_CBLAS_LIBRARY)
+                    cmake_push_check_state(RESET)
+                    set(CMAKE_REQUIRED_INCLUDES ${TRANSCRIBE_CBLAS_INCLUDE_DIR})
+                    set(CMAKE_REQUIRED_LIBRARIES ${TRANSCRIBE_CBLAS_LIBRARY} ${BLAS_LIBRARIES})
+                    check_symbol_exists(cblas_sgemm "cblas.h" TRANSCRIBE_LIBCBLAS_HAS_CBLAS_SGEMM)
+                    check_symbol_exists(cblas_sgemv "cblas.h" TRANSCRIBE_LIBCBLAS_HAS_CBLAS_SGEMV)
+                    cmake_pop_check_state()
+                    if(TRANSCRIBE_LIBCBLAS_HAS_CBLAS_SGEMM AND TRANSCRIBE_LIBCBLAS_HAS_CBLAS_SGEMV)
+                        set(_transcribe_cblas_libs ${TRANSCRIBE_CBLAS_LIBRARY} ${BLAS_LIBRARIES})
+                    endif()
+                endif()
+            endif()
+        endif()
+        if(_transcribe_cblas_libs)
+            target_include_directories(transcribe PRIVATE ${TRANSCRIBE_CBLAS_INCLUDE_DIR})
+            target_link_libraries(transcribe PRIVATE ${_transcribe_cblas_libs})
+            target_compile_definitions(transcribe PRIVATE TRANSCRIBE_HAS_BLAS=1)
+            message(STATUS "transcribe: CBLAS found (${_transcribe_cblas_libs}) — decoder will use cblas_sgemm/cblas_sgemv")
+        elseif(NOT HAVE_CBLAS_H)
+            message(STATUS "transcribe: BLAS found but cblas.h missing — decoder uses scalar fallback (install OpenBLAS)")
+        else()
+            message(WARNING "transcribe: BLAS found (${BLAS_LIBRARIES}) but it does not provide cblas_sgemm/cblas_sgemv — decoder uses scalar fallback (install OpenBLAS or pass -DBLA_VENDOR=OpenBLAS)")
         endif()
     else()
         message(STATUS "transcribe: no BLAS found — decoder uses scalar fallback")
     endif()
 else()
-    message(STATUS "transcribe: TRANSCRIBE_USE_SYSTEM_BLAS=OFF — decoder uses scalar fallback (official-wheel posture; no system BLAS vendored)")
+    message(STATUS "transcribe: TRANSCRIBE_USE_SYSTEM_BLAS=OFF — decoder uses scalar fallback (default)")
 endif()
 
 if(PROJECT_VERSION_MAJOR EQUAL 0)
@@ -309,3 +358,11 @@ if(WIN32)
 endif()
 
 transcribe_apply_warnings(transcribe)
+
+# nemotron3_diar/stream.cpp reproduces torch's CPU float arithmetic bit-for-bit
+# (Sleef logf, ATen sum order) for the speaker-cache top-k; the compiler must not
+# fuse its separate multiplies/adds into FMAs. Clang also honors the in-source
+# `#pragma clang fp contract(off)`; GCC needs the flag.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(arch/nemotron3_diar/stream.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()

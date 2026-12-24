@@ -15,7 +15,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 REPO="https://github.com/anomalyco/transcribe.cpp"
 # Pinned upstream transcribe.cpp revision.
-REV="2778ae4bf5ca5f394d129a39467f4ad9552dc34f"
+REV="e5570b1e4584eacfb075d245366dc22a940e0f6e"
 DEST="vendor/transcribe.cpp"
 PATCHES="vendor/patches/transcribe.cpp"
 
@@ -43,7 +43,7 @@ for patch in ${patches[@]+"${patches[@]}"}; do
 done
 
 out="$work/transcribe.cpp"
-mkdir -p "$out/ggml" "$out/bindings/rust/transcribe-cpp"
+mkdir -p "$out/ggml" "$out/bindings/rust/transcribe-cpp" "$out/bindings/rust/transcribe-cpp-types"
 cp "$src"/{CMakeLists.txt,CMakePresets.json,LICENSE,THIRD-PARTY-LICENSES.md,Cargo.toml} "$out/"
 cp -R "$src"/{include,src,cmake} "$out/"
 cp "$src"/ggml/{CMakeLists.txt,LICENSE,AUTHORS,ggml.pc.in} "$out/ggml/"
@@ -51,6 +51,8 @@ cp -R "$src"/ggml/{cmake,include,src,scripts} "$out/ggml/"
 cp -R "$src/bindings/rust/sys" "$out/bindings/rust/"
 cp -R "$src"/bindings/rust/transcribe-cpp/{Cargo.toml,LICENSE,README.md,build.rs,src} \
     "$out/bindings/rust/transcribe-cpp/"
+cp -R "$src"/bindings/rust/transcribe-cpp-types/{Cargo.toml,LICENSE,README.md,src} \
+    "$out/bindings/rust/transcribe-cpp-types/"
 
 if [[ "$mode" == "--check" ]]; then
     if diff -r -q "$out" "$DEST"; then
