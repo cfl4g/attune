@@ -3,12 +3,11 @@
 //! topic cards and the topic timeline read this, live and for a saved
 //! meeting.
 //!
-//! Topics are kept by stream time, not by passage, after Hex's chapters
-//! (`Chapter::start_ms` in `src/meeting/chapters.rs`, anomalyco/hex@8eb6dacc).
-//! The final pass rewrites a meeting's turns and passages, but its audio
-//! keeps its times, so a topic found in the live transcript falls on the
-//! same stretch of the final one, with no matcher to carry a citation of a
-//! turn onto the final transcript.
+//! Topics are kept by stream time, not by passage. The final pass rewrites
+//! a meeting's turns and passages, but its audio keeps its times, so a
+//! topic found in the live transcript falls on the same stretch of the
+//! final one, with no matcher to carry a citation of a turn onto the final
+//! transcript.
 //!
 //! The Live Map (`attune_agents::live_map`) finds the topics while a meeting
 //! records; `attune_agents::live_map::view::topics` turns its map into

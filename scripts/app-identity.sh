@@ -1,5 +1,4 @@
-# Sourced by the app scripts: who the app bundle is, in one place. After
-# Hex's scripts/macos-signing.sh (anomalyco/hex@e8cbeb9).
+# Sourced by the app scripts: who the app bundle is, in one place.
 #
 # macOS keys the app's privacy grants, preferences domain and Application
 # Support folder (crates/attune-app/src/macos.rs, `support_dir`) to the
@@ -41,8 +40,7 @@ attune_build_number() {
 # here; PATH puts the toolchain and the system's directories first, and
 # keeps the caller's after them for tools macOS lacks, such as cmake.
 # scripts/validate-app.sh then refuses any library from outside the system
-# and the bundle. Hex needs neither: it builds releases on GitHub's macOS
-# runners only (anomalyco/hex@aa9eed0, .github/workflows/release.yml).
+# and the bundle.
 attune_build_environment() {
     # Its locals have names no caller exports: unset would remove a local that
     # shadows an exported variable, not the variable.

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Checks an app bundle is the one scripts/build-app.sh means to make, after
-# Hex's scripts/validate-app.sh:
+# Checks an app bundle is the one scripts/build-app.sh means to make:
 #
 #   scripts/validate-app.sh target/app/Attune.app
 #

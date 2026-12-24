@@ -254,8 +254,7 @@ fn blocked_messages_tell_the_person_what_to_do() {
 
 #[test]
 fn recording_with_an_audio_fixture_needs_no_permission() {
-    // A WAV stands in for every device, so nothing is asked, as Hex's
-    // microphone check under HEX_AUDIO_FIXTURE.
+    // A WAV stands in for every device, so nothing is asked.
     let config = Config {
         audio_fixture: Some("synthetic.wav".into()),
         ..Config::default()

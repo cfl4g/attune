@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# transcribe.cpp at the revision Hex pins (Hex Cargo.toml [patch.crates-io]).
+# Pinned transcribe.cpp revision.
 [dependencies]
 transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "2778ae4bf5ca5f394d129a39467f4ad9552dc34f", default-features = false }
 hound = "3.5"

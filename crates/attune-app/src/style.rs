@@ -1,7 +1,5 @@
 //! The window's look: rune-kit components on OpenCode's tokens
-//! (`rune-theme-opencode`), as Hex draws its window (Hex's
-//! `docs/design-system.md` and `Paint` in `src/rune_ui/controls.rs`,
-//! anomalyco/hex@e8cbeb9). Views take colours, type, radii, elevation and
+//! (`rune-theme-opencode`). Views take colours, type, radii, elevation and
 //! motion from the kit through [`Paint`]; the numbers left in views are
 //! layout metrics. Light and dark follow the system.
 
@@ -50,7 +48,7 @@ impl Paint {
         self.k.c.text_accent
     }
 
-    /// Recording: the kit's danger red, as Hex's capsule dot uses it.
+    /// Recording: the kit's danger red.
     pub fn recording(self) -> Color {
         self.k.c.danger.fg
     }
@@ -290,8 +288,7 @@ impl Paint {
     }
 
     /// A dialog's panel: scaled up from 0.96 and faded on the overlay
-    /// spring (Hex's `modal_transition` in `src/rune_ui/controls.rs`,
-    /// anomalyco/hex@2360b91a), leaving quicker.
+    /// spring, leaving quicker.
     pub fn modal_transition(self) -> Transition {
         if self.reduced {
             return self.reduced_fade();
@@ -299,8 +296,7 @@ impl Paint {
         Transition::scale(0.96).springs(SpringPair::new(self.k.motion.overlay, motion::OVERLAY_OUT))
     }
 
-    /// The scrim behind a dialog: fading on the dialog's springs (Hex's
-    /// `modal_scrim_transition`).
+    /// The scrim behind a dialog: fading on the dialog's springs.
     pub fn scrim_transition(self) -> Transition {
         if self.reduced {
             return self.reduced_fade();
@@ -403,8 +399,8 @@ impl Pressable for El {
     }
 }
 
-/// Named springs, one per gesture, each exit shorter than its entrance
-/// (Hex's design system). Hover and press are instant: the root sets
+/// Named springs, one per gesture, each exit shorter than its entrance.
+/// Hover and press are instant: the root sets
 /// `hover_motion_within(Anim::INSTANT, Anim::INSTANT)`.
 pub mod motion {
     use super::Spring;
@@ -499,15 +495,15 @@ pub mod metrics {
     pub const READING_LINE_H: f32 = 20.0;
     /// Above and below a transcript row.
     pub const ROW_PAD: f32 = 5.0;
-    /// The sidebar's width (Hex's `sidebar`).
+    /// The sidebar's width.
     pub const SIDEBAR_W: f32 = 220.0;
     pub const SIDEBAR_MIN_W: f32 = 160.0;
     pub const SIDEBAR_MAX_W: f32 = 380.0;
     /// A sidebar row, and the gap between rows: OpenCode Desktop's settings
-    /// navigation, as Hex's `NAV_ROW_HEIGHT` and `NAV_ROW_GAP`.
+    /// navigation.
     pub const NAV_ROW_H: f32 = 28.0;
     pub const NAV_ROW_GAP: f32 = 4.0;
-    /// A page's title bar inside the panel (Hex's `pane_header`).
+    /// A page's title bar inside the panel.
     pub const PANE_HEADER_H: f32 = 52.0;
 }
 

@@ -1,5 +1,4 @@
-//! Icons the theme lacks, drawn on its 24 point grid, as Hex adds its own
-//! (`line_icon!` in Hex's `src/rune_ui/icons.rs`, anomalyco/hex@7093b03f).
+//! Icons the theme lacks, drawn on its 24 point grid.
 
 use rune::Icon;
 
@@ -39,7 +38,7 @@ pub static CLOCK: Icon = Icon {
 };
 
 /// "You" in the speaker beam: a person, head and shoulders (Lucide's
-/// `user-round`, as Hex draws its own row icons on Lucide's grid).
+/// `user-round`).
 pub static PERSON: Icon = Icon {
     name: "attune-person",
     view: 24.0,

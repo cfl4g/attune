@@ -14,9 +14,7 @@
 //! what the session owner thread does per event (`Session::handle`, then
 //! `Session::snapshot`, which publication needs).
 //!
-//! Hex has no in-process benchmark to copy: it benchmarks the whole app with
-//! strobe (Hex `docs/perf.md`, anomalyco/hex@e8cbeb9). This is a plain
-//! `harness = false` binary so it needs no benchmark crate.
+//! A plain `harness = false` binary so it needs no benchmark crate.
 
 #![allow(
     clippy::unwrap_used,

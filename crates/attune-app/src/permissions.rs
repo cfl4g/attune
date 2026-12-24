@@ -9,8 +9,7 @@
 //! (`macos/permissions.rs`) and reports everything granted elsewhere, where
 //! nothing asks.
 //!
-//! The rule for when to ask follows Hex's `ensure_system_audio`
-//! (`src/meeting/macos.rs`, anomalyco/hex@e8cbeb9): nothing is asked at
+//! Nothing is asked at
 //! launch; pressing Record asks macOS for any permission still undecided and
 //! fails with what to do, and the person presses Record again once they
 //! answered. A refused permission can only be turned on in System Settings,
@@ -25,8 +24,7 @@ pub enum Permission {
     Microphone,
     /// The other participants: macOS's System Audio Recording consent for a
     /// Core Audio process tap (`NSAudioCaptureUsageDescription`), or Screen
-    /// Recording for the ScreenCaptureKit fallback, as Hex's
-    /// `system_audio_permitted`.
+    /// Recording for the ScreenCaptureKit fallback.
     SystemAudio,
 }
 
@@ -50,8 +48,7 @@ impl Permission {
         }
     }
 
-    /// Opens that list in System Settings (the anchors Hex's
-    /// `native/permission_guide.m` opens).
+    /// Opens that list in System Settings.
     pub fn settings_url(self) -> &'static str {
         match self {
             Permission::Microphone => {

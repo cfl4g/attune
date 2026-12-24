@@ -1,5 +1,4 @@
-//! The sidebar: New meeting, Search, Projects and Recents, drawn as Hex's
-//! sidebar (`src/rune_ui/sidebar.rs`, anomalyco/hex@e8cbeb9): 28 pt rows
+//! The sidebar: New meeting, Search, Projects and Recents: 28 pt rows
 //! 4 pt apart on the window's deep background, the selected row filled
 //! with `layer_02`, a press selecting on the pointer's down.
 //!
@@ -707,8 +706,7 @@ fn nav_row(
 }
 
 /// Selects on the pointer's press, as a native sidebar does; the keyboard
-/// (Space, Return) selects through the press (Hex's `select_at_once` in
-/// `src/rune_ui/lists.rs`). Unlike Hex's, the change animates: the
+/// (Space, Return) selects through the press. The change animates: the
 /// selection glides to the row and the page cross-fades, starting on the
 /// next frame.
 fn select_on_down(item: El, select: impl Fn(&mut Ui) + 'static) -> El {

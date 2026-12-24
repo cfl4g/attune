@@ -13,12 +13,11 @@
 //!   .projects/<project id>.json      a project (crate::projects)
 //! ```
 //!
-//! After Hex's history store (`src/history.rs`, anomalyco/hex@e8cbeb9): every
-//! write goes to a temporary file that is synced and then renamed over the
-//! old one, files are readable only by their owner, and a reader never sees
-//! half a file. After Hex's meeting folders (`src/meeting/query.rs`): a
-//! folder per meeting, and a lock file that a recorder holds, so a reader can
-//! tell a meeting in progress from an interrupted one.
+//! Every write goes to a temporary file that is synced and then renamed
+//! over the old one, files are readable only by their owner, and a reader
+//! never sees half a file. Each meeting has its own folder and a lock file
+//! that a recorder holds, so a reader can tell a meeting in progress from
+//! an interrupted one.
 //!
 //! Each save names the
 //! revision it was based on and is refused when the file has moved on, so a
@@ -84,9 +83,8 @@ pub enum SpeakerEdit {
 }
 
 /// Puts a package in the Trash, where the person can get it back
-/// ([`MeetingStore::trash`]): the app's runs `/usr/bin/trash`, as Hex's
-/// media retention does (`Trasher` in `crates/capture/src/retention.rs`,
-/// anomalyco/hex@95f2b8c9); tests move it into a folder of their own.
+/// ([`MeetingStore::trash`]): the app's runs `/usr/bin/trash`; tests move
+/// it into a folder of their own.
 pub type Trash = std::sync::Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
 /// The document in each package.
@@ -983,7 +981,7 @@ impl MeetingStore {
 /// Whether some process holds the package's lock: a recorder or a final
 /// pass is changing it. Tries a shared lock on the file opened read-only, so
 /// a lock file left behind by a finished owner reads as not in progress and
-/// nothing is created or written (Hex's `recorder_holds_lock`).
+/// nothing is created or written.
 pub fn in_progress(folder: &Path) -> bool {
     owner_holds(&folder.join(LOCK)).unwrap_or(false)
 }
@@ -1175,9 +1173,7 @@ impl Claim {
                 // An owner holds the lock exclusively. A reader asking
                 // whether one does (`in_progress`, the library's scan) holds
                 // it shared for a moment: that must not refuse the claim, so
-                // the claim tries again once the reader has looked. Unlike
-                // Hex's `ActiveMeeting::try_acquire` (src/meeting.rs,
-                // anomalyco/hex@f6cf1b0), which refuses for a reader too.
+                // the claim tries again once the reader has looked.
                 Err(fs::TryLockError::WouldBlock) => match owner_holds(&path) {
                     Ok(true) => return Err(StoreError::Busy(folder)),
                     Ok(false) => std::thread::yield_now(),
@@ -1246,9 +1242,8 @@ impl Claim {
     }
 }
 
-/// Writes `name` in `folder` atomically, readable only by its owner (Hex's
-/// `HistoryStore::persist`, plus syncing the folder so the rename itself
-/// survives a power loss).
+/// Writes `name` in `folder` atomically, readable only by its owner, and
+/// syncs the folder so the rename itself survives a power loss.
 pub(crate) fn write_atomically(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
     let target = folder.join(name);
     let temporary = folder.join(format!("{name}.tmp"));

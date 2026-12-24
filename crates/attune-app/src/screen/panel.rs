@@ -30,8 +30,7 @@
 //! (`attune_agents::LiveMapper`). When the built-in language model is not
 //! downloaded the panel offers it; when it cannot run, or a request
 //! failed, the panel says why. The transcript never waits on any of it.
-//! The tab bar is drawn as rune-kit's segmented control (as Hex's
-//! `segmented`, `src/rune_ui/controls.rs`, anomalyco/hex@8eb6dacc), whose
+//! The tab bar is drawn as rune-kit's segmented control, whose
 //! segments hold text only, with an icon and a count in each segment.
 
 use std::sync::Arc;

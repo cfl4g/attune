@@ -1,14 +1,13 @@
 //! Capture: supervised inputs, one timeline, a track per input.
 //!
-//! After Hex's meeting capture (`src/meeting/capture.rs`,
-//! anomalyco/hex@e8cbeb9). Each input (the microphone, the system audio, or
-//! the WAV fixture standing in for a device) runs on its own supervisor
-//! thread, which opens it, resamples what it delivers to 16 kHz and hands it
-//! on. An input that fails or stops delivering is dropped and reopened with
-//! bounded backoff for as long as capture runs, so losing one device never
-//! stops the other. When the device the input would choose changes (the
-//! system default moved, the saved microphone came back) the supervisor opens
-//! the new one before dropping the old.
+//! Each input (the microphone, the system audio, or the WAV fixture standing
+//! in for a device) runs on its own supervisor thread, which opens it,
+//! resamples what it delivers to 16 kHz and hands it on. An input that fails
+//! or stops delivering is dropped and reopened with bounded backoff for as
+//! long as capture runs, so losing one device never stops the other. When
+//! the device the input would choose changes (the system default moved, the
+//! saved microphone came back) the supervisor opens the new one before
+//! dropping the old.
 //!
 //! A pacer thread puts the inputs' buffers on one timeline ([`Timeline`]) and,
 //! as each 10 ms window comes due, sends the [`PacketSink`] one packet per
@@ -17,13 +16,10 @@
 //! [`Capture::mixed`] sends one summed packet per window instead, for a
 //! consumer that takes a single stream; the recording keeps the tracks.
 //!
-//! Where it differs from Hex: Hex's supervisor opens the device on its thread
-//! and reports failures only to the log; here the first open of each input is
-//! waited for, so `start` fails with the device's own error (no microphone,
-//! permission denied) instead of recording silence. Hex stamps each packet
-//! with its own capture time and lines the tracks up later; here the
-//! timeline lines them up before they go out, so every consumer gets them
-//! aligned.
+//! The first open of each input is waited for, so `start` fails with the
+//! device's own error (no microphone, permission denied) instead of
+//! recording silence. The timeline lines the tracks up before they go out,
+//! so every consumer gets them aligned.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -40,13 +36,13 @@ use crate::resample::To16k;
 use crate::timeline::{self, Timeline};
 use crate::writer::{AudioWriter, WriterQueue};
 
-/// Hex's reopen backoff: half a second, doubling to five.
+/// Reopen backoff: half a second, doubling to five.
 const RETRY_INITIAL: Duration = Duration::from_millis(500);
 const RETRY_MAX: Duration = Duration::from_secs(5);
 /// How long a supervisor waits for audio before checking on things.
 const POLL: Duration = Duration::from_millis(100);
 /// Devices deliver silence continuously; this long without a buffer means
-/// the device or tap stopped (Hex's `STALL_TIMEOUT`).
+/// the device or tap stopped.
 const STALL: Duration = Duration::from_secs(3);
 /// How often a supervisor asks whether its input would now choose another
 /// device.
@@ -495,7 +491,7 @@ fn forward(
         if clock.now() - route_checked >= ROUTE_CHECK {
             route_checked = clock.now();
             // Open the device it now resolves to before dropping the old
-            // one; if that fails, keep the old one (Hex's `follow_route`).
+            // one; if that fails, keep the old one.
             if input.moved()
                 && let Ok(next) = input.open()
                 && let Ok(next_resample) = To16k::new(next.sample_rate())

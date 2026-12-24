@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The one check, locally and in CI (adapted from Hex's scripts/check,
-# anomalyco/hex@e8cbeb9).
+# The one check, locally and in CI.
 #
 #   scripts/check                fmt, clippy, every test, cargo-deny, and on
 #                                macOS the app bundle (scripts/test-app-identity.sh)

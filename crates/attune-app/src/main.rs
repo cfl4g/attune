@@ -118,7 +118,7 @@ fn main() -> ExitCode {
         }
     };
     // One copy of the live app at a time. A probe opens a window of its own
-    // and takes no lock, as Hex's headless and probe runs take none.
+    // and takes no lock.
     let _instance = match mode {
         Mode::Live => match shell::claim_single_instance() {
             Instance::Only(lock) => lock,
@@ -659,9 +659,7 @@ fn main() -> ExitCode {
         // (`screen::on_reopen`).
         let main = app.handle();
         ui = ui.with_window(move || main.open());
-        // The app menu's Settings… after About, with the Mac's ⌘,, as
-        // Hex's app menu has it (`src/macos_rune/main_menu.rs`,
-        // anomalyco/hex@e8cbeb9).
+        // The app menu's Settings… after About, with the Mac's ⌘,.
         app = app
             .menu_item(rune::MenuItem::separator())
             .menu_item(screen::settings_menu_item());
@@ -706,7 +704,7 @@ fn main() -> ExitCode {
             app = app.keep_running();
         }
         let handle = app.handle();
-        // The status item waits for the window's first frame, as Hex's launch does.
+        // The status item waits for the window's first frame.
         app = app.on_ready(move |_| {
             let (session, config, actions) = (session.clone(), config.clone(), handle.clone());
             let (settings, updates) = (settings.clone(), updates.clone());
@@ -1271,15 +1269,13 @@ fn remembered_capture() -> CaptureChoice {
     })
 }
 
-/// What quitting must finish first, as Hex drains its workers before the
-/// process ends (`src/desktop/process_exit.rs`, anomalyco/hex@e8cbeb9): the
+/// What quitting must finish first before the process ends: the
 /// meeting under way stops and saves, so its audio file is complete and
 /// closed; the final pass and the outcomes being written stop (the next
 /// launch recovers what they had left);
 /// and the speech and speaker engines free their models, since ggml's Metal device
-/// aborts at `exit` while a model is still loaded. Hex then ends with `_exit` for
-/// native threads it does not own; once capture and the engine have stopped,
-/// Attune has none left running.
+/// aborts at `exit` while a model is still loaded. Once capture and the engine
+/// have stopped, Attune has no native threads left running.
 struct Quit(Mutex<Option<Drain>>);
 
 #[derive(Default)]
@@ -1469,7 +1465,7 @@ fn install_status_item(
                 updates.skip();
             }
         }
-        // Settings says how it went, as Hex's window does.
+        // Settings says how it went.
         StatusAction::CheckForUpdates => {
             if let Some(updates) = &updates {
                 updates.check_now();

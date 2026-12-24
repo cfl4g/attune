@@ -1,9 +1,6 @@
 //! The models meetings need, downloaded in the background from launch, so
 //! the first Record does not wait minutes for 1.6 GB, and how far they have
-//! come, for the window. Hex prepares
-//! its model on one worker thread and shows the bytes it has downloaded
-//! (`TranscriptionPreparation`, `src/transcription/preparation.rs`,
-//! anomalyco/hex@e8cbeb9).
+//! come, for the window.
 //!
 //! One thread downloads one model at a time, in the order they are wanted:
 //! the meeting language's live model, the speaker model, then the
@@ -15,8 +12,7 @@
 //! failure on that model alone and keeps the rest of the queue running; a
 //! model still missing at Record downloads then, as before, behind the
 //! Preparing phase. A download can be cancelled, keeping what it fetched
-//! for the next one, and a model can be removed, as Hex's model picker
-//! does (`src/transcription/models.rs`, anomalyco/hex@e117dbe0).
+//! for the next one, and a model can be removed.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

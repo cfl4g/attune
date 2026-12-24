@@ -5,7 +5,7 @@
 //! it. A newer alert takes its place and starts the eight seconds again.
 //!
 //! The toast is rune-kit's `Toast` in its `ToastRegion`, mounted as an
-//! overlay. Hex's window has no toast; it is the kit's notification.
+//! overlay.
 
 use std::sync::Arc;
 use std::time::Duration;

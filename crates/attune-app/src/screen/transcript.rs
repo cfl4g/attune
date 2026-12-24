@@ -183,7 +183,7 @@ fn new_meeting(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
 }
 
 /// Jump to latest, floating over the list's bottom edge. The screen's one
-/// accent while it shows: the thing to do next (Hex's rule 3).
+/// accent while it shows: the thing to do next.
 fn jump(p: Paint) -> El {
     let button = Button::new("Jump to latest")
         .variant(ButtonVariant::Contrast)

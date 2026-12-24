@@ -1,9 +1,8 @@
 //! The new-meeting screen: a card on the empty live page with what the next
-//! meeting is held for, and Record, drawn in Hex's design system (rune-kit's
-//! fields, menus, segmented controls and switches on a raised card). What
+//! meeting is held for, and Record, built with rune-kit's
+//! fields, menus, segmented controls and switches on a raised card. What
 //! a person decides for every meeting comes first, and the rest folds
-//! under More, as Hex folds a pane's rarer settings under Advanced
-//! (`folding` in `src/rune_ui/controls.rs`, anomalyco/hex@fa9dff44); the
+//! under More; the
 //! fold stays as the person left it (`settings.json`):
 //!
 //! - the title (optional) and the project it is filed in ([`crate::next`]),
@@ -1348,7 +1347,7 @@ fn from_calendar(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
     .build_moving(Placement::BottomEnd, p, layer)
 }
 
-/// Record, large, the card's one accent (Hex's design system, rule 3).
+/// Record, large, the card's one accent.
 fn record(ui: &Ui, p: Paint) -> El {
     let red = p.recording();
     Button::new("Record")

@@ -13,10 +13,8 @@
 //!   [`catalog::SORTFORMER_4SPK`]) and downloaded on
 //!   [`prepare`](SpeakerModel::prepare), as the speech models are.
 //! - It loads on the best device ggml finds (`Backend::Auto`). The
-//!   four-voice checkpoint picks its live preset by it, as Hex tells a GPU
-//!   from the CPU
-//!   (`src/transcription/local_transcriber.rs`, anomalyco/hex@e8cbeb9: a
-//!   `Gpu` or `Igpu` device): with a GPU (Metal, Vulkan) the low-latency
+//!   four-voice checkpoint picks its live preset by whether that device is
+//!   a `Gpu` or `Igpu`: with a GPU (Metal, Vulkan) the low-latency
 //!   preset, labels about 1 s after speech; on the CPU only the
 //!   high-latency one, labels about 5 s after speech, because low latency
 //!   needs about four cores there to keep up (the bake-off: 1,096 CPU-s for
@@ -576,7 +574,7 @@ fn failed(what: &str, error: transcribe_cpp::Error) -> EngineError {
     EngineError(format!("{what}: {error}"))
 }
 
-/// transcribe.cpp logs every load and run to stderr; Hex turns it off unless
+/// transcribe.cpp logs every load and run to stderr; turn it off unless
 /// diagnosing (`attune_asr`'s engine does the same).
 fn quiet_logging() {
     static QUIET: std::sync::Once = std::sync::Once::new();

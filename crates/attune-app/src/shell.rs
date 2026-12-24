@@ -5,9 +5,7 @@
 //! function here is safe to call on any OS.
 //!
 //! The menu is a plain list built by [`menu`], so tests read exactly what a
-//! person would see; `macos.rs` only draws it, again each time it opens, as
-//! Hex's status item refreshes in `menuNeedsUpdate:`
-//! (`src/macos_rune/status_item.rs`, anomalyco/hex@e8cbeb9).
+//! person would see; `macos.rs` only draws it, again each time it opens.
 
 use attune_audio::SystemAudio;
 use attune_core::config::Config;
@@ -78,8 +76,7 @@ impl MenuEntry {
 /// and Check for Updates… in a build that checks; a newer release while no
 /// meeting runs, with its notes, Install, its page and Skip This Version;
 /// a line and a way to System Settings for each
-/// refused permission, and Quit. Stop is dimmed while a meeting finishes,
-/// as Hex dims it while transcribing.
+/// refused permission, and Quit. Stop is dimmed while a meeting finishes.
 pub fn menu(
     phase: &Phase,
     permissions: &Permissions,
@@ -106,7 +103,6 @@ pub fn menu(
         "Show Mini Window",
         StatusAction::ShowMiniWindow,
     ));
-    // Hex's status item offers Settings… the same way (`Row::Settings`).
     entries.push(MenuEntry::action("Settings…", StatusAction::ShowSettings));
     if update.is_some() {
         entries.push(MenuEntry::action(
@@ -223,11 +219,9 @@ pub fn app_name() -> String {
 /// winit titles these three with the process name
 /// (`winit-0.30.13/src/platform_impl/macos/menu.rs`), which is the bundle's
 /// executable, `attune-app`, not the name the bundle shows in the menu bar,
-/// the Dock and the About panel (`CFBundleName`, "Attune"). Hex titles
-/// its app menu's Hide and Quit with its app's name the same way
-/// (`src/macos_rune/main_menu.rs`, anomalyco/hex@e8cbeb9); Hex builds the
-/// whole menu bar itself, Attune keeps the one winit and Rune make (with
-/// Rune's Edit and Window menus) and retitles these items in it.
+/// the Dock and the About panel (`CFBundleName`, "Attune"). Attune keeps
+/// the menu bar winit and Rune make (with Rune's Edit and Window menus)
+/// and retitles these items in it.
 pub fn app_menu_title(app: &str, selector: &str) -> Option<String> {
     match selector {
         "orderFrontStandardAboutPanel:" => Some(format!("About {app}")),
@@ -246,8 +240,7 @@ pub fn name_app_menu() {
 }
 
 /// The system's preferred language as a tag (`da-DK`, `da_DK.UTF-8`): the
-/// person's language list on macOS, else the POSIX locale. Hex's
-/// `preferred_language` (`src/desktop/i18n.rs`, anomalyco/hex@e8cbeb9).
+/// person's language list on macOS, else the POSIX locale.
 pub fn system_locale(config: &Config) -> Option<String> {
     #[cfg(target_os = "macos")]
     if let Some(locale) = crate::macos::preferred_locale() {
@@ -272,8 +265,7 @@ pub fn utc_offset(at: Timestamp) -> i64 {
 }
 
 /// Where the permissions stand now. Everything is granted when a WAV
-/// fixture stands in for capture (as Hex's `microphone_state` does) and off
-/// macOS.
+/// fixture stands in for capture and off macOS.
 pub fn permissions(config: &Config) -> Permissions {
     if config.audio_fixture.is_some() {
         return Permissions::GRANTED;
@@ -296,8 +288,8 @@ pub fn ensure_recording_allowed(config: &Config, source: SystemAudio) -> Result<
         use crate::permissions::Blocked;
         match &blocked {
             Blocked::Ask(ask) => crate::macos::permissions::request(ask),
-            // As Hex's `ensure_system_audio`: a refused tap still asks for
-            // Screen Recording, which lists the app for the fallback.
+            // A refused tap still asks for Screen Recording, which lists
+            // the app for the fallback.
             Blocked::Denied(Permission::SystemAudio) => {
                 crate::macos::permissions::request(&[Permission::SystemAudio]);
             }
@@ -338,9 +330,8 @@ pub fn open_settings(permission: Permission) {
     let _ = permission;
 }
 
-/// Moves `path` to the person's Trash, where Finder's Put Back returns it:
-/// macOS's `/usr/bin/trash`, as Hex's media retention runs it
-/// (`trash` in `crates/capture/src/retention.rs`, anomalyco/hex@95f2b8c9).
+/// Moves `path` to the person's Trash, where Finder's Put Back returns it,
+/// using macOS's `/usr/bin/trash`.
 /// Fails, moving nothing, where there is no such command.
 pub fn trash(path: &std::path::Path) -> std::io::Result<()> {
     let output = std::process::Command::new("/usr/bin/trash")

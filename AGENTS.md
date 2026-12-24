@@ -7,11 +7,10 @@ detection, as one Rust program with a [Rune](https://github.com/anomalyco/rune) 
 
 One rule decides most questions:
 
-- **Copy Hex first.** [Hex](https://github.com/anomalyco/hex) is a Rust and Rune app by
-  the Rune team. If Hex already solves a problem (threads, capture, model ownership, the
-  status item, publication, goldens, benchmarks), copy its approach and cite the file and
-  the Hex commit you read in a comment, e.g. "after Hex's `src/macos_rune/status_item.rs`
-  (anomalyco/hex@e8cbeb9)". Say where and why you differ.
+- **Start from proven defaults.** Reuse established patterns in this codebase (threads,
+  capture, model ownership, the status item, publication, goldens, benchmarks) unless a
+  product requirement or a measurement calls for another design. When a parameter is not yet
+  measured against an alternative, mark it as a starting point.
 
 Comments say what the code does and why in its own terms: a rule, a number and the
 measurement that chose it.
@@ -210,8 +209,7 @@ nextest the script falls back to `cargo test` and says so. Install the tools wit
 ## The audio fixture
 
 `ATTUNE_AUDIO_FIXTURE=/path/to/file.wav attune-app` plays the WAV at real-time pace in
-10 ms chunks, looping, instead of opening any device, after Hex's `HEX_AUDIO_FIXTURE`
-(`src/audio/fixture.rs`). It goes through the real capture path (supervisor, resampler,
+10 ms chunks, looping, instead of opening any device. It goes through the real capture path (supervisor, resampler,
 timeline, writer), so tests and benchmarks drive the real pipeline without recording anyone.
 It is the microphone track; `ATTUNE_SYSTEM_AUDIO_FIXTURE` adds a second WAV as the
 system-audio track when the source records other apps, so a call's two sides can be two
@@ -350,8 +348,9 @@ Meetings are English or Danish (the title bar's language menu; `attune transcrib
 --language`). `attune-asr` downloads each language's models, pinned by SHA-256, on first
 use into `~/Library/Application Support/Attune/Models`, or `ATTUNE_MODELS_DIR`: Parakeet
 Unified English (live) and Parakeet v3 (final pass), Nemotron 3.5 (live Danish), Whisper
-large-v3 turbo and Silero VAD (Danish final pass); 700 to 900 MB each but Silero. All are
-Hex's pins. `docs/danish.md` has the Danish measurements; ADR 0005 says how to bring back
+large-v3 turbo and Silero VAD (Danish final pass); 700 to 900 MB each except Silero. All
+are pinned by repository, revision, size, and SHA-256 in `attune_asr::catalog`.
+`docs/danish.md` has the Danish measurements; ADR 0005 says how to bring back
 the Danish Whisper fine-tune.
 Its real-model tests (`crates/attune-asr/tests/model.rs` and `danish.rs`, and `attune
 transcribe` in `crates/attune-cli/tests/cli.rs`) skip with a message when a model is
@@ -485,7 +484,7 @@ the load average, which bounds what a run can show.
 ## The quality check
 
 How good the transcript and its speaker labels are, measured one way for every engine and
-setting (`crates/attune-quality`, `docs/architecture.md`). A design that is not Hex's stays
+setting (`crates/attune-quality`, `docs/architecture.md`). A new parameter or design stays
 only where it is a product requirement or this check measures it better.
 
 ```sh

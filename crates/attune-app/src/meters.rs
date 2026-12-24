@@ -4,9 +4,7 @@
 //!
 //! Through the snapshot they would redraw the whole window a hundred times
 //! a second. They are Rune live values: [`Live`] rects for the meter's
-//! bars and a [`LiveText`] for the clock, the way Hex's meeting capsule binds
-//! its timer and recording dot (`timer` and `dot` in Hex's
-//! `src/rune_ui/capture_capsule/view.rs`, anomalyco/hex@e8cbeb9). A producer
+//! bars and a [`LiveText`] for the clock. A producer
 //! thread sets them; the window repaints the bound elements without running
 //! the view, building rows, or laying out.
 //!

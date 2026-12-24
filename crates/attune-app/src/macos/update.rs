@@ -1,15 +1,13 @@
-//! Installing an update over the running app, after Hex's macOS updater
-//! (`src/updater/macos.rs`, anomalyco/hex@69046d45): the new copy is
+//! Installing an update over the running app: the new copy is
 //! unpacked beside the installed bundle (same volume), its identifier,
 //! version and code signature are checked, and the two bundles swap in one
 //! step (`renamex_np` with `RENAME_SWAP`). The old bundle waits beside the
 //! new one until the new one launches and removes it.
 //!
-//! Where Hex checks a fixed Developer ID requirement, Attune checks the
-//! running app's own designated requirement: its identifier and signing
-//! certificate, which macOS keys the microphone and screen-recording grants
-//! to, so an update keeps them. An ad-hoc copy has no certificate to match,
-//! so it never updates itself. Hex ships zips; Attune's releases are the
+//! Attune checks the running app's own designated requirement: its identifier
+//! and signing certificate, which macOS keys the microphone and
+//! screen-recording grants to, so an update keeps them. An ad-hoc copy has no
+//! certificate to match, so it never updates itself. Attune's releases are the
 //! DMGs `scripts/package-app.sh` makes, mounted with `hdiutil`.
 
 use std::ffi::CString;
@@ -21,8 +19,7 @@ use std::process::{Command, Stdio};
 use crate::updates::Version;
 
 /// Unpacked updates, and after a swap the replaced bundle, live in
-/// `.<name>-update-<version>` beside the installed bundle (Hex's
-/// `STAGING_PREFIX`).
+/// `.<name>-update-<version>` beside the installed bundle.
 fn staging_prefix(bundle: &Path) -> String {
     let name = bundle
         .file_stem()
@@ -133,8 +130,7 @@ impl Installer {
     }
 
     /// Opens the installed bundle once this process has exited, since only
-    /// one copy runs at a time (Hex's `restart_into`); the caller then
-    /// quits.
+    /// one copy runs at a time; the caller then quits.
     pub fn relaunch(&self) -> Result<(), String> {
         Command::new("/bin/sh")
             .args([
@@ -155,7 +151,7 @@ impl Installer {
 
 /// Removes what an earlier update left beside the running bundle: the
 /// replaced copy once the new one runs, or a staging folder never swapped
-/// in (Hex's `finish_on_launch`).
+/// in.
 pub fn finish_on_launch() {
     if let Some(bundle) = running_bundle() {
         remove_staging(&bundle);
@@ -181,8 +177,7 @@ fn remove_staging(bundle: &Path) {
     }
 }
 
-/// The running `.app`, when this executable is inside one (Hex's
-/// `installed_bundle`).
+/// The running `.app`, when this executable is inside one.
 fn running_bundle() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
     let bundle = executable.parent()?.parent()?.parent()?;
@@ -229,8 +224,7 @@ fn designated_requirement(bundle: &Path) -> Result<String, String> {
 }
 
 /// Checks the staged bundle's identifier, version and code signature
-/// against `requirement` before anything runs from it (Hex's
-/// `verify_bundle`).
+/// against `requirement` before anything runs from it.
 fn verify(
     bundle: &Path,
     identifier: &str,
@@ -274,7 +268,7 @@ fn plist_value(bundle: &Path, key: &str) -> Result<String, String> {
 }
 
 /// Exchanges the two bundles in one step: afterwards `installed` holds the
-/// update and `update` the previous copy (Hex's `swap`).
+/// update and `update` the previous copy.
 fn swap(update: &Path, installed: &Path) -> Result<(), String> {
     let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
     let (from, to) = (path(update)?, path(installed)?);
@@ -324,7 +318,7 @@ mod tests {
     }
 
     /// A minimal ad-hoc signed `Attune.app` of `identifier` and
-    /// `version` in `root` (Hex's test `bundle`).
+    /// `version` in `root`.
     fn bundle(root: &Path, identifier: &str, version: &str) -> PathBuf {
         let bundle = root.join("Attune.app");
         fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();

@@ -1,13 +1,11 @@
 //! `ATTUNE_AUDIO_FIXTURE`: a WAV file that stands in for every capture
 //! device, so tests and benchmarks drive the real capture pipeline (the
 //! supervisor, resampling, the timeline, the writer) without recording
-//! anyone. Copied from Hex's `HEX_AUDIO_FIXTURE` (`src/audio/fixture.rs`,
-//! anomalyco/hex@e8cbeb9): the file plays at real-time pace in 10 ms chunks
-//! and loops, and each chunk is stamped with when its last sample was due, as
-//! a device stamps its samples: a late wake delivers a chunk late but never
-//! moves it. Unlike Hex's, which starts the file over at each open, this one
-//! carries on where it stopped, so a paused meeting resumes mid-sentence.
-//! Use synthetic or public-dataset audio only.
+//! anyone. The file plays at real-time pace in 10 ms chunks and loops, and
+//! each chunk is stamped with when its last sample was due, as a device
+//! stamps its samples: a late wake delivers a chunk late but never moves it.
+//! Reopening carries on where it stopped, so a paused meeting resumes
+//! mid-sentence. Use synthetic or public-dataset audio only.
 
 use std::path::Path;
 use std::sync::Arc;

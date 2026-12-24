@@ -1,6 +1,5 @@
 # cargo-deny: licences, security advisories, duplicate versions and where
 # crates come from. scripts/check runs `cargo deny --locked check`; CI too.
-# Beyond Hex, which has no cargo-deny.
 
 [graph]
 # The platforms we ship or build in CI.
@@ -36,7 +35,7 @@ allow = [
 ]
 confidence-threshold = 0.9
 # Mozilla's root certificates as data, which ureq's `native-tls` feature
-# always bundles (the model download, as Hex's). CDLA-Permissive-2.0 is a
+# always bundles for model downloads. CDLA-Permissive-2.0 is a
 # permissive licence for data; allowed for this one crate only.
 exceptions = [
   { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },

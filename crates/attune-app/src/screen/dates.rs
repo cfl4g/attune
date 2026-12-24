@@ -1,8 +1,7 @@
 //! Dates as the sidebar and a meeting's header show them, in local time.
 //!
 //! The groups: Today, Yesterday, Previous 7 Days, Previous
-//! 30 Days, then one per month. Lengths follow Hex's meetings pane
-//! (`length` in `src/rune_ui/meetings.rs`, anomalyco/hex@e8cbeb9).
+//! 30 Days, then one per month.
 
 use std::sync::Arc;
 
@@ -138,7 +137,7 @@ pub fn field_day(day: Day) -> String {
     format!("{date} {} {year}", &month_name(month)[..3])
 }
 
-/// `42 min`, `1 h 05 min`, or `< 1 min` (Hex's `length`).
+/// `42 min`, `1 h 05 min`, or `< 1 min`.
 pub fn length(duration: StreamTime) -> String {
     let minutes = duration.as_micros() / 60_000_000;
     match minutes {

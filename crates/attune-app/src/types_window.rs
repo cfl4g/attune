@@ -3,8 +3,7 @@
 //! it shows read only ([`crate::meeting_types`]). Built as the Settings
 //! window is ([`crate::settings_window`]): a fixed window of sections, each
 //! a heading with its help and its add button over raised cards, typing
-//! saved once it pauses for a quarter second, as Hex saves its vocabulary
-//! (`src/rune_ui/vocabulary.rs`, anomalyco/hex@7476ecf3), and an add or a
+//! saved once it pauses for a quarter second, and an add or a
 //! removal at once.
 //!
 //! At the top, the type picker, then Duplicate, and for one of the person's
@@ -68,7 +67,7 @@ pub mod keys {
 
 /// One look-for kind as edited, with an identity that stays with the row
 /// as rows before it are removed, so a callback built for a removed row
-/// never reaches another one (Hex's `TermRow`).
+/// never reaches another one.
 struct KindRow {
     id: u64,
     name: TextEdit,

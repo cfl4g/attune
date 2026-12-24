@@ -8,9 +8,6 @@
 //!   which becomes the new package's recording; then the outcomes are
 //!   promised (`Synthesis::mapped`, pending until the final pass has saved
 //!   it) and the final pass is queued (`Finisher::finish`), as at Stop.
-//!   After Hex's audio import (`src/meeting/import.rs`,
-//!   anomalyco/hex@6fa9f18b), which decodes on a worker thread and then
-//!   hands the meeting to its final pass.
 //! - **A transcript**: read (`attune_core::import::read`) and saved as a
 //!   final meeting; then its outcomes are written, mapped first with the
 //!   Live Map on.
@@ -272,8 +269,7 @@ impl Worker {
             },
             &|| self.stop.load(Ordering::Acquire),
         )?;
-        // Untitled on the card: named after the first file, as Hex names
-        // an imported meeting.
+        // Untitled on the card: named after the first file.
         let mut setup = request.setup.clone();
         if setup.title.trim().is_empty() {
             setup.title = files

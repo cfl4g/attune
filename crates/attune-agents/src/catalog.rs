@@ -8,8 +8,7 @@
 //!
 //! The files are pinned by Hugging Face revision, size and SHA-256 and
 //! downloaded into the same folder as the speech models, through the speech
-//! models' resumable, verified download (`attune_asr::catalog`, after Hex's
-//! `src/net/download.rs`).
+//! models' resumable, verified download (`attune_asr::catalog`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

@@ -17,10 +17,9 @@
 //! - [`Capture::Mixed`]: microphone and system audio summed into one stream,
 //!   one recognizer: what the app's session takes until it runs a
 //!   recognizer per track (`attune_audio::Capture::mixed`).
-//! - [`Capture::Tracks`]: what the app does. One capture keeps the tracks
-//!   apart, as Hex keeps a meeting's two (`src/meeting/capture.rs`), and
-//!   each track has its own recognizer: the speech engine runs one live
-//!   stream at a time, so each gets its own engine and model.
+//! - [`Capture::Tracks`]: what the app does. One capture keeps the two
+//!   tracks apart, and each track has its own recognizer: the speech engine
+//!   runs one live stream at a time, so each gets its own engine and model.
 //!
 //! As the session's workers do (`attune-speech`, `attune-system-speech`,
 //! `attune-speaker`), a thread per engine takes packets from its own bounded

@@ -22,8 +22,7 @@
 //! - [`prompt_export`]: single-source prompt exporter and `prompt_manifest.json`
 //!   (refresh with `cargo run --locked -p attune-agents --example export-prompts -- --write-manifest`).
 //!
-//! The child-process and HTTP handling follow Hex (anomalyco/hex@e8cbeb9). See
-//! `docs/architecture.md`, "Local models".
+//! See `docs/architecture.md`, "Local models".
 
 #![forbid(unsafe_code)]
 

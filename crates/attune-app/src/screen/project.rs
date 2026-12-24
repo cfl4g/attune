@@ -3,11 +3,9 @@
 //! Move to project with New Project…, Export Audio… ([`super::audio`]),
 //! Move to Trash…), and the dialogs they open.
 //!
-//! The menus are native, as Hex's thumbnail card's (`tx.popup_menu` on the
-//! secondary press, `src/rune_ui/screenshot_thumbnail/card.rs`,
-//! anomalyco/hex@bce4d045). Edit project… opens rune-kit's dialog with the
-//! project's name and instructions (a text area as
-//! Hex's mode instructions, `src/rune_ui/modes.rs`) and its capture
+//! The menus are native (`tx.popup_menu` on the secondary press). Edit
+//! project… opens rune-kit's dialog with the project's name and instructions
+//! (a text area) and its capture
 //! defaults: the new-meeting card's choices, taken with "Use the card's
 //! choices", which picking the project on the card applies again. Delete
 //! project… asks first; the meetings stay, in none.
@@ -491,8 +489,7 @@ pub(super) fn dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
 /// Gives a kit dialog pushed on `layer` after its first `before` entries
 /// the modal's motion. The kit's dialog pushes its scrim, then the layer
 /// holding its panel, and fades both; the panel also scales up from 0.96
-/// and leaves quicker, and the scrim fades on the same springs (Hex's
-/// `modal_transition` and `modal_scrim_transition`).
+/// and leaves quicker, and the scrim fades on the same springs.
 pub(super) fn modal_motion(p: Paint, layer: &mut Vec<El>, before: usize) {
     let mut pushed = layer.split_off(before).into_iter();
     match (pushed.next(), pushed.next(), pushed.next()) {

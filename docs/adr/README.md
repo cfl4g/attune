@@ -16,8 +16,8 @@ working in the repository are in [`AGENTS.md`](../../AGENTS.md).
 | No. | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-rust-and-rune.md) | Attune in Rust with Rune, rather than Swift and SwiftUI | Accepted |
-| [0002](0002-hex-by-default.md) | Hex by default | Accepted |
-| [0003](0003-smooth-motion.md) | How Hex gets smooth motion, and the UI rules we adopt | Accepted |
+| [0002](0002-proven-defaults.md) | Proven defaults, changed by measurement | Accepted |
+| [0003](0003-smooth-motion.md) | Smooth motion and Attune's UI rules | Accepted |
 | [0004](0004-local-models-only.md) | Local language models only, on a built-in llama.cpp server | Accepted |
 | [0005](0005-danish-models.md) | Danish: Nemotron live, stock Whisper turbo for refinement and the final pass | Accepted |
 | [0006](0006-speaker-detection.md) | Speaker detection | Proposed |
@@ -35,8 +35,7 @@ Each record starts with a short summary in plain English, then:
 - **Revisit when:** the events that should reopen the decision.
 
 Keep a record to one or two screens. Cite research by title and date, and code by
-repository, file and commit (for example Hex's `src/transcription/engine.rs` at
-anomalyco/hex@e8cbeb9). Use only synthetic or public-dataset audio in evidence, never a real
+repository, file and commit. Use only synthetic or public-dataset audio in evidence, never a real
 meeting.
 
 ## Numbering

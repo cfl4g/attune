@@ -83,9 +83,9 @@ project manager reads out: price, sales target, cost limit; and its second meeti
 assignments), 29, 31, 32 and 34. Item 11 (no speech recognition) came out as a risk
 ("Voice recognition might be too expensive or intrusive") and is not counted.
 
-For comparison, one request over Hex's excerpt of the same meeting at the same size (932
-of the 3,236 passages) found 3 (items 1, 2 and 34), 1 opening within 2 minutes, in 2
-requests and 168 s.
+For comparison, one request over a head-and-tail excerpt of the same meeting at the same
+size (932 of the 3,236 passages) found 3 (items 1, 2 and 34), 1 opening within 2 minutes,
+in 2 requests and 168 s.
 
 With `--live-map` (one run, load average 17 to 24 at the start and 5 at the end): 270
 mapping requests in 83 minutes, the largest 10,047 tokens of context, none refused; then

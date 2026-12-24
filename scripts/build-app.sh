@@ -3,9 +3,8 @@
 #
 #   scripts/build-app.sh            target/app/Attune.app
 #
-# After Hex's scripts/build-app.sh. The bundle's identity is in
-# scripts/app-identity.sh,
-# its Info.plist and entitlements in app/.
+# The bundle's identity is in scripts/app-identity.sh, its Info.plist and
+# entitlements in app/.
 #
 # It always signs with the hardened runtime and app/Attune.entitlements, so a
 # local build asks for permissions as a release does. The identity comes from

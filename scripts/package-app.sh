@@ -3,8 +3,7 @@
 #
 #   scripts/package-app.sh       dist/attune-<version>-macos-<arch>.dmg
 #
-# After Hex's scripts/release-app.sh and scripts/notarize-app.sh. It stops at
-# a local file: it publishes nothing.
+# Stops at a local file: it publishes nothing.
 #
 # Without credentials (the default) the app is signed ad-hoc and the DMG is
 # neither signed nor notarized: it runs on this Mac, and another Mac's

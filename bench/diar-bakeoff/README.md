@@ -36,7 +36,7 @@ models and runs are never committed.
   `make_meetings.py` imports its `Scripts/perf/synthetic-meeting.py`, and
   `swift/export.sh` builds the harness inside a `git archive` of it.
 - Rust and CMake for `tcpp/`, a runner on the `transcribe-cpp` bindings at
-  the revision Hex pinned then (its own `Cargo.lock`; not a workspace member).
+  pinned revision `2778ae4b` (its own `Cargo.lock`; not a workspace member).
 - transcribe.cpp GGUF models: the Sortformer 4-speaker v2.1 file
   (`diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf`, the one
   `attune_asr::catalog` pins) and a multitalker Parakeet file.

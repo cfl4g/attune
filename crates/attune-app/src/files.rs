@@ -3,8 +3,7 @@
 //! (`Tx::open_file`) picks one: its `FileDialogKind` has no multiple
 //! choice. So this asks rfd, which Rune's native dialogs wrap, for
 //! `pick_files`, on its own thread, answering on a channel and waking the
-//! window, after Hex's `src/desktop/file_dialog.rs` (anomalyco/hex@b886e252),
-//! which does the same for one file. On macOS rfd shows the panel as a
+//! window. On macOS rfd shows the panel as a
 //! sheet over the main window, so the window keeps drawing.
 
 use std::path::PathBuf;

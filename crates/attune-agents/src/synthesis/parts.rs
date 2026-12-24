@@ -13,13 +13,11 @@
 //! ([`merge_request`]), and the summary is written from the parts'
 //! summaries in place of the transcript (`summary::request_from_parts`).
 //!
-//! Hex shortens a long meeting the other way: one request over an excerpt,
-//! the opening, evenly spaced windows and the ending (`excerpt` in
-//! `src/meeting/notes.rs`, anomalyco/hex@95f2b8c9). That suits Hex's two
-//! sentences of notes, not outcomes, which come from every part of a
-//! meeting: on 4 h 21 min of public AMI meetings, the excerpt at the same
-//! request size found 3 of the 40 actions and decisions the corpus's
-//! annotators list, the parts 20 (ADR 0007, "Long meetings are back").
+//! Reading the whole meeting in parts rather than sending one bounded
+//! excerpt is needed because outcomes come from every part of a meeting: on
+//! 4 h 21 min of public AMI meetings, an excerpt at the same request size
+//! found 3 of the 40 actions and decisions the corpus's annotators list,
+//! whereas parts found 20 (ADR 0007, "Long meetings are back").
 
 use std::collections::HashMap;
 use std::ops::Range;

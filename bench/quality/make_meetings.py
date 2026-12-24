@@ -18,7 +18,7 @@ in seconds, from the first to the last loud sample of each clip):
   microphone; the other n - 1 are remote, on the system audio. The call
   plays through the computer's speakers, so the microphone also hears the
   remote voices 50 ms later, 18 dB down, with a short room tail (the bleed
-  Hex's echo suppression handles, `src/meeting/echo.rs`).
+  `attune_core::echo` handles).
 
 The voices and the timeline (turns that start 0.3 to 1.2 s before the
 previous one ends, short interjections) are the speaker bench's

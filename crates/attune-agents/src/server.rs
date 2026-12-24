@@ -7,13 +7,12 @@
 //! [`Priority::Live`] request goes ahead of [`Priority::Background`] ones
 //! that wait, and a request already running is never interrupted.
 //!
-//! Supervision after Hex (anomalyco/hex@e8cbeb9): the child's stdout and
-//! stderr are read to the end on their own threads and kept only up to a
-//! bound (`read_bounded` in `src/personal_commands/process.rs`), so the child
-//! never blocks on a full pipe; cancellation is a flag checked between short
-//! waits, as Hex's `opencode_service.rs` does; and a server that crashed or
-//! failed to start is started again by the next request after a backoff
-//! (0.5 s, doubling to 8 s), as Attune's capture supervisors reopen a device.
+//! Process supervision: the child's stdout and stderr are read to the end on
+//! their own threads and kept only up to a bound, so the child never blocks
+//! on a full pipe; cancellation is a flag checked between short waits; and
+//! a server that crashed or failed to start is started again by the next
+//! request after a backoff (0.5 s, doubling to 8 s), as Attune's capture
+//! supervisors reopen a device.
 //!
 //! Requests run on the caller's thread: callers are background workers (the
 //! Live Map, outcomes, the summary), never the session or capture threads.

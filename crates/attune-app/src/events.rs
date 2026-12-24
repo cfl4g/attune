@@ -6,9 +6,7 @@
 //! The calendar is an [`EventStore`]: EventKit in the app
 //! (`macos/calendar.rs`), a stand-in in tests and scenes, so no test reads
 //! the person's calendar. It is opened on the thread the first time From
-//! Calendar is pressed, which is when macOS asks for access, as Hex makes
-//! its EventKit store only once calendar access is wanted
-//! (`src/calendar.swift`, anomalyco/hex@a7548271); asking blocks this
+//! Calendar is pressed, which is when macOS asks for access; asking blocks this
 //! thread, never the window's, until the person answers. Send to
 //! Reminders' thread (`crate::reminders`) is built the same way.
 //!

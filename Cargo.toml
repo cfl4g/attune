@@ -31,16 +31,15 @@ attune-asr = { path = "crates/attune-asr" }
 attune-diar = { path = "crates/attune-diar" }
 attune-agents = { path = "crates/attune-agents" }
 
-# Rune is pre-release and takes no pull requests: pin one `dev` rev, as Hex
-# does (Hex's Cargo.toml pins every rune crate to one rev). Bump it in its own
-# PR, with the goldens and the frame probe rerun.
-# Native Save dialogs for exports, as Hex enables them.
+# Rune is pre-release and takes no pull requests: pin every rune crate to one
+# `dev` rev and bump it in its own PR, with the goldens and the frame probe
+# rerun. Native Save dialogs are enabled for exports.
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b", features = ["native-file-dialog"] }
 rune-mac = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
 # Notifications through UserNotifications, as Rune posts them: silent, asking
 # the first time one is posted.
 rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
-# Components and OpenCode's design tokens, as Hex uses them (docs/design-system.md).
+# Components and OpenCode's design tokens.
 rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
 
@@ -53,13 +52,13 @@ hound = "3.5.1"
 png = "0.17"
 # Throwaway folders for tests that write meeting packages.
 tempfile = "3.27.0"
-# Search folds case and accents, as Hex's meeting search (src/meeting/query.rs).
+# Search folds case and accents.
 unicode-normalization = "0.1.25"
-# Capture, as Hex's Cargo.toml has them (anomalyco/hex@e8cbeb9).
+# Audio capture and resampling.
 cpal = "0.18.2"
 rubato = "5.0.1"
 # Imported recordings: pure-Rust decoders for the audio of common audio and
-# video files (Hex decodes through AVFoundation; see attune-audio's import).
+# video files (see attune-audio's import).
 # Already in the tree through Rune's audio, so this adds only the codecs.
 # `mkv` reads WebM, whose audio is Opus.
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
@@ -69,15 +68,14 @@ symphonia = { version = "0.5.5", default-features = false, features = ["aac", "a
 opuscule = "0.2.2"
 libc = "0.2.191"
 
-# Speech: transcribe.cpp, as Hex pins it (see [patch.crates-io] below), and
-# the model download (Hex's `net` and `models.rs`: ureq over the platform's
-# TLS, SHA-256 checks).
+# Speech: transcribe.cpp (see [patch.crates-io] below) and model downloads
+# (ureq over the platform's TLS, with SHA-256 verification).
 transcribe-cpp = "=0.4.1"
 ureq = { version = "3.4.2", default-features = false, features = ["native-tls"] }
 sha2 = "0.11.0"
 dirs = "7.0.0"
 
-# The macOS bridge, as Hex's Cargo.toml has it.
+# The macOS platform bridge.
 block2 = "0.6.2"
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
@@ -85,18 +83,16 @@ objc2-foundation = "0.3.2"
 objc2-core-audio = "0.3.2"
 objc2-core-audio-types = "0.3.2"
 objc2-core-foundation = "0.3.2"
-# Import Recordings…'s Open panel for several files at once: the rfd Rune's
-# native dialogs wrap (Rune's pick one file), polled on its own thread as
-# Hex polls them (src/desktop/file_dialog.rs).
+# Import Recordings…'s Open panel for several files at once: rfd (which Rune's
+# native dialogs wrap for single-file picks), polled on its own thread.
 rfd = { version = "0.17", default-features = false }
 pollster = "1"
 
-# transcribe.cpp 0.4.1 at the revision Hex pins (anomalyco/hex@e8cbeb9,
-# Cargo.toml [patch.crates-io]: a Metal residency heartbeat, Parakeet
-# vocabulary rescoring, a Vulkan shader trim), plus Attune's own patch: a
-# push-audio diarization stream for Sortformer. Hex carries its patches on a
-# transcribe.cpp branch; Attune vendors the patched source instead, with the
-# patch files beside it (vendor/transcribe.cpp/README.md). Drop it when a
+# transcribe.cpp 0.4.1 at pinned rev 2778ae4b (Metal residency heartbeat,
+# Parakeet vocabulary rescoring, Vulkan shader trim), plus Attune's own patch:
+# a push-audio diarization stream for Sortformer. Attune vendors the patched
+# source with patch files beside it (vendor/transcribe.cpp/README.md). Drop it
+# when a
 # transcribe.cpp release carries them.
 [patch.crates-io]
 transcribe-cpp = { path = "vendor/transcribe.cpp/bindings/rust/transcribe-cpp" }
@@ -132,8 +128,8 @@ expect_used = "warn"
 [profile.dev.package."*"]
 opt-level = 2
 
-# For frame measurements: release code with line tables, as Hex's perf
-# builds (docs/perf.md: CARGO_PROFILE_RELEASE_DEBUG=line-tables-only).
+# For frame measurements: release code with line tables
+# (CARGO_PROFILE_RELEASE_DEBUG=line-tables-only).
 [profile.perf]
 inherits = "release"
 debug = "line-tables-only"

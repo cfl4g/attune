@@ -2,14 +2,10 @@
 //! revision, size and SHA-256, their download into the app's support
 //! directory on first use, and their removal.
 //!
-//! Copied from Hex: the pins from `src/transcription/artifacts.rs`, the
-//! verification receipt and download lock from `src/transcription/models.rs`,
-//! and the resumable ranged download from `src/net/download.rs`
-//! (anomalyco/hex@e8cbeb9); the cancel flag a download checks between
-//! reads and the removal that refuses while a download holds the folder
-//! (`download_artifact` and `remove_installed_at`, anomalyco/hex@e117dbe0).
-//! Hex also finds the computer's proxy settings (`src/net/proxy`); Attune
-//! does not yet.
+//! Downloads use a verification receipt, a folder-level download lock, and
+//! resumable ranged HTTP requests; a download checks its cancel flag between
+//! reads, and removal refuses while a download holds the folder. System proxy
+//! settings are not read yet.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -44,10 +40,9 @@ impl Artifact {
     }
 }
 
-/// Parakeet Unified English 0.6B, Q8_0: the live model. The pin Hex ships
-/// (`PARAKEET_UNIFIED_ENGLISH_ARTIFACT`). The current `main` revision of the
-/// same repository is a different, smaller file that this transcribe.cpp
-/// revision cannot load.
+/// Parakeet Unified English 0.6B, Q8_0: the live model. The current `main`
+/// revision of the same repository is a different, smaller file that this
+/// transcribe.cpp revision cannot load.
 pub const PARAKEET_UNIFIED_EN: Artifact = Artifact {
     name: "Parakeet Unified English",
     repository: "handy-computer/parakeet-unified-en-0.6b-gguf",
@@ -57,8 +52,7 @@ pub const PARAKEET_UNIFIED_EN: Artifact = Artifact {
     sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
 };
 
-/// Parakeet TDT 0.6B v3, Q8_0: the offline final pass. Hex's pin
-/// (`PARAKEET_V3_ARTIFACT`).
+/// Parakeet TDT 0.6B v3, Q8_0: the offline final pass.
 pub const PARAKEET_V3: Artifact = Artifact {
     name: "Parakeet v3",
     repository: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
@@ -69,9 +63,8 @@ pub const PARAKEET_V3: Artifact = Artifact {
 };
 
 /// NVIDIA's Nemotron 3.5 ASR Streaming 0.6B, Q8_0: the live Danish model,
-/// cache-aware streaming with a language prompt. The pin Hex ships
-/// (`NEMOTRON_3_5_ASR_ARTIFACT`, OpenMDW-1.1, handy-computer's file, which
-/// carries the licence and notice beside it).
+/// cache-aware streaming with a language prompt (OpenMDW-1.1,
+/// handy-computer's file, which carries the licence and notice beside it).
 pub const NEMOTRON_3_5: Artifact = Artifact {
     name: "Nemotron 3.5",
     repository: "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf",
@@ -81,10 +74,9 @@ pub const NEMOTRON_3_5: Artifact = Artifact {
     sha256: "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c",
 };
 
-/// OpenAI's Whisper large-v3 turbo, Q8_0: Danish's final pass. The pin Hex
-/// ships (`WHISPER_ARTIFACT`, MIT, handy-computer's file). A Danish
-/// fine-tune makes fewer errors; ADR 0005 says why this is the default and
-/// how to bring the fine-tune back.
+/// OpenAI's Whisper large-v3 turbo, Q8_0: Danish's final pass (MIT,
+/// handy-computer's file). A Danish fine-tune makes fewer errors; ADR 0005
+/// says why this is the default and how to bring the fine-tune back.
 pub const WHISPER_TURBO: Artifact = Artifact {
     name: "Whisper large-v3 turbo",
     repository: "handy-computer/whisper-large-v3-turbo-gguf",
@@ -95,7 +87,7 @@ pub const WHISPER_TURBO: Artifact = Artifact {
 };
 
 /// Silero VAD v6.2: finds the speech in a Danish meeting's recording, so the
-/// final pass cuts it at pauses. Hex's pin (`SPEECH_DETECTOR_ARTIFACT`).
+/// final pass cuts it at pauses.
 pub const SILERO_VAD: Artifact = Artifact {
     name: "Silero VAD",
     repository: "handy-computer/silero-vad-v6.2-gguf",
@@ -173,11 +165,9 @@ pub fn ensure(artifact: &Artifact, directory: &Path) -> Result<PathBuf, EngineEr
 }
 
 /// [`ensure`], telling `progress` how many of the model's bytes are on disk
-/// as its download grows, as Hex's `download_with_progress`
-/// (`src/transcription/models.rs`, anomalyco/hex@e8cbeb9), and stopping
-/// with [`CANCELLED`] once `canceled` is set, between two reads. A
-/// cancelled download keeps what it fetched, so the next one resumes, as
-/// Hex keeps it for retry.
+/// as its download grows, and stopping with [`CANCELLED`] once `canceled` is
+/// set, between two reads. A cancelled download keeps what it fetched, so
+/// the next one resumes.
 pub fn ensure_reporting(
     artifact: &Artifact,
     directory: &Path,
@@ -191,9 +181,9 @@ pub fn ensure_reporting(
 pub const CANCELLED: &str = "the download was cancelled";
 
 /// Removes `artifact` from `directory`: the model, its receipt and any
-/// partial download, as Hex's `remove_installed_at`. Returns the bytes
-/// freed. Refused, removing nothing, while a download holds the folder's
-/// lock. A model that is not there frees nothing.
+/// partial download. Returns the bytes freed. Refused, removing nothing,
+/// while a download holds the folder's lock. A model that is not there frees
+/// nothing.
 pub fn remove(artifact: &Artifact, directory: &Path) -> Result<u64, EngineError> {
     let fail = |error: &dyn std::fmt::Display| {
         EngineError(format!("could not remove {}: {error}", artifact.name))
@@ -335,8 +325,7 @@ fn sha256(path: &Path) -> std::io::Result<String> {
 }
 
 /// What a full verification found, kept beside the model so the next start
-/// trusts an unchanged file without hashing it again (Hex's
-/// `VerificationReceipt`).
+/// trusts an unchanged file without hashing it again.
 #[derive(Serialize, Deserialize)]
 struct Receipt {
     bytes: u64,

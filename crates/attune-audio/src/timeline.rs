@@ -1,8 +1,7 @@
 //! Lines the inputs up on one timeline and cuts it into 10 ms windows, one
 //! packet per track.
 //!
-//! A call is two tracks, as Hex records one (`src/meeting/capture.rs`,
-//! anomalyco/hex@e8cbeb9): the microphone and the system audio, each its own
+//! A call is two tracks: the microphone and the system audio, each its own
 //! [`AudioKind`]. Every window holds one packet per track, all with the same
 //! start and length, the microphone's first, so a consumer can line them up
 //! sample for sample. Each input's buffers are placed by the time they were

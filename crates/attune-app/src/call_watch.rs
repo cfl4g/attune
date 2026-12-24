@@ -2,9 +2,8 @@
 //! processes when Attune is idle and offers to record when the person joins
 //! a call in Zoom, Teams, Webex, Slack, Discord or a browser.
 //!
-//! Uses the same Core Audio process table as `attune_audio::call_app`
-//! (after Hex's `src/microphone_activity.rs`, anomalyco/hex@e8cbeb9). Unlike
-//! Hex, Attune does not keep the microphone open while idle; it only asks
+//! Uses the same Core Audio process table as `attune_audio::call_app`.
+//! Attune does not keep the microphone open while idle; it only asks
 //! Core Audio whether another app is using an input, every [`POLL_INTERVAL`].
 
 use std::path::PathBuf;

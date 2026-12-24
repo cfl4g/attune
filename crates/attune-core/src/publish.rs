@@ -1,9 +1,8 @@
-//! How a service thread hands its state to the UI: Hex's runtime publication
-//! (`run_runtime` and `RuntimeHandle::published` in Hex's `src/macos_rune.rs`).
-//! The owning thread builds an immutable snapshot after each change and
-//! publishes it only when something a reader sees changed; then it wakes the
-//! subscribers. Readers take the latest `Arc` and compare its revision with
-//! the one they last drew, so an unchanged service costs the UI nothing.
+//! How a service thread hands its state to the UI: the owning thread builds
+//! an immutable snapshot after each change and publishes it only when
+//! something a reader sees changed; then it wakes the subscribers. Readers
+//! take the latest `Arc` and compare its revision with the one they last
+//! drew, so an unchanged service costs the UI nothing.
 //!
 //! The session publishes [`SessionSnapshot`](crate::session::SessionSnapshot)s
 //! and the meeting library [`LibrarySnapshot`](crate::library::LibrarySnapshot)s
@@ -76,7 +75,7 @@ impl<T: Snapshot> Publisher<T> {
     }
 
     /// Calls `wake` after every publication, from the publishing thread.
-    /// Keep it cheap: Rune's `Waker::wake` or Hex's `wake_pump`.
+    /// Keep it cheap, such as Rune's `Waker::wake`.
     pub fn subscribe(&self, wake: impl Fn() + Send + Sync + 'static) {
         lock(&self.shared.wakers).push(Arc::new(wake));
     }

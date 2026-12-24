@@ -7,13 +7,12 @@
 //! repeats and whether the topic timeline shows, the summary format last
 //! chosen, the speech, speaker and language models the person picked,
 //! whether to check for updates, and what the update check last found,
-//! and whether to notify when a meeting's passes finish. Attune keeps them as Hex keeps its settings, a
-//! `settings.json` in the app's support folder written whole and renamed
-//! into place (`src/durable.rs`, anomalyco/hex@e8cbeb9).
+//! and whether to notify when a meeting's passes finish. Attune keeps them in a
+//! `settings.json` in the app's support folder, written whole and renamed
+//! into place.
 //!
 //! The first launch, with nothing chosen yet, starts in the system's
-//! language, as Hex picks its first speech model from it
-//! (`preferred_language` in `src/desktop/i18n.rs`).
+//! language.
 
 use std::collections::BTreeMap;
 use std::fs;

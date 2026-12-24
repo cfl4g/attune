@@ -9,9 +9,7 @@
 //! the end of its last token with a letter or digit. The model emits a
 //! punctuation mark at the end of the chunk that holds it, up to a second
 //! after the word ("agenda" 5.12 s, "." 6.32 s on the synthetic meeting), and
-//! that time would push the word into the next speaker's turn. Hex reads the
-//! spoken span the same way (`spoken_text_end_ms` in
-//! `src/transcription/engine/streaming.rs`, anomalyco/hex@e8cbeb9).
+//! that time would push the word into the next speaker's turn.
 
 use attune_core::time::StreamTime;
 use attune_core::transcript::Word;

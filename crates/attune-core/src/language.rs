@@ -46,9 +46,8 @@ impl Language {
     /// The language a new meeting starts in for a person whose system
     /// prefers `locale` (a BCP 47 tag such as `da-DK`, or a POSIX locale
     /// such as `da_DK.UTF-8`): Danish for Danish, English for everything
-    /// else, which is what the speech models cover. Hex picks its speech
-    /// model from the same primary subtag (`preferred_language` in
-    /// `src/desktop/i18n.rs`, anomalyco/hex@e8cbeb9).
+    /// else, which is what the speech models cover, picked from the primary
+    /// subtag.
     pub fn for_locale(locale: &str) -> Language {
         let primary = locale.split(['-', '_', '.', '@']).next().unwrap_or("");
         Language::from_code(primary).unwrap_or_default()

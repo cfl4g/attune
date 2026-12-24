@@ -5,23 +5,19 @@
 //! (`calendar.rs`), and notifications and the Dock icon's
 //! progress and badge (`desktop.rs`).
 //!
-//! The status item follows Hex's `src/macos_rune/status_item.rs`
-//! (anomalyco/hex@e8cbeb9): an Objective-C target class whose methods
+//! The status item uses an Objective-C target class whose methods
 //! forward to Rust, the menu's delegate rebuilding it in `menuNeedsUpdate:`
 //! just before it opens, and the controller kept in a main-thread
-//! `thread_local` for the app's life. Hex keeps one fixed item per row and
-//! hides or retitles them; Attune's menu is short, so it is rebuilt whole
-//! from `shell::menu` each time, and each item's tag indexes the actions of
-//! that build.
+//! `thread_local` for the app's life. Attune's menu is short, so it is
+//! rebuilt whole from `shell::menu` each time, and each item's tag indexes
+//! the actions of that build.
 //!
-//! Hex drains status actions from a channel on a main-loop pump timer
-//! (`src/macos_rune/wake.rs`) because it also drives a HUD. Attune has no
-//! HUD yet, so an action goes straight to `act`, which `main.rs` routes to
+//! Each status action goes straight to `act`, which `main.rs` routes to
 //! the session or to `AppHandle`.
 //!
 //! The item shows the logo's mark as an 18 point template image, which
-//! AppKit tints for a light or dark menu bar, as Hex's `status_bar_icon`
-//! does; a recording or paused meeting adds a symbol beside it. The mark is
+//! AppKit tints for a light or dark menu bar; a recording or paused meeting
+//! adds a symbol beside it. The mark is
 //! the white speech bubble of the app's icon (`app/Attune.icns`), with its
 //! blue square and bars cut out.
 
@@ -277,8 +273,7 @@ pub fn support_dir() -> Option<PathBuf> {
 
 /// The person's first preferred language as a full tag (`da-DK`): the first
 /// entry of `NSLocale.preferredLanguages`, which apps opened from Finder see
-/// without `LANG`. Hex's `macos_preferred_locale` (`src/desktop/i18n.rs`,
-/// anomalyco/hex@e8cbeb9).
+/// without `LANG`.
 pub fn preferred_locale() -> Option<String> {
     let class = objc2::runtime::AnyClass::get(c"NSLocale")?;
     // SAFETY: `+[NSLocale preferredLanguages]` takes nothing and returns an

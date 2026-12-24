@@ -1,22 +1,18 @@
 //! The audio writer: saves the captured stream to a WAV file as it arrives,
 //! on its own thread, so a crash never loses a recording.
 //!
-//! As Hex's meeting writer (`write_tracks` in `src/meeting.rs`,
-//! anomalyco/hex@e8cbeb9): 32-bit float WAV, the file readable only by its
-//! owner, synced to disk when it is finished, a missed stretch padded with
-//! silence so the file stays on the stream's timeline. Where Hex writes each
-//! track to a file of its own (`microphone.wav`, `system.wav`), this writes
-//! one file with a channel per track, the microphone's first (a recording
-//! of the system audio alone is its one channel): the tracks stay
-//! lined up sample for sample, the meeting keeps one recording, and a reader
-//! that mixes channels to mono (the final pass's) still hears the whole
-//! meeting. Beyond Hex, the WAV header is brought up to date whenever the
-//! queue runs empty, so the file on disk is always a complete WAV of
-//! everything written so far. It refuses to overwrite an existing file. A
-//! saved meeting that is
-//! continued has its recording continued instead ([`AudioWriter::resume`]):
-//! the new windows follow the old samples in the same file, in its channel
-//! layout. The meeting package
+//! Writes 32-bit float WAV, readable only by its owner, synced to disk when
+//! finished, with missed stretches padded with silence so the file stays on
+//! the stream's timeline. All tracks go into one file with a channel per
+//! track, the microphone's first (a recording of the system audio alone is
+//! its one channel): the tracks stay lined up sample for sample, the meeting
+//! keeps one recording, and a reader that mixes channels to mono (the final
+//! pass's) still hears the whole meeting. The WAV header is brought up to
+//! date whenever the queue runs empty, so the file on disk is always a
+//! complete WAV of everything written so far. It refuses to overwrite an
+//! existing file. A saved meeting that is continued has its recording
+//! continued instead ([`AudioWriter::resume`]): the new windows follow the
+//! old samples in the same file, in its channel layout. The meeting package
 //! (`attune_core::store`) decides where the file lives.
 
 use std::fs::{File, OpenOptions};
@@ -350,7 +346,7 @@ fn track_channel(kind: AudioKind) -> usize {
     }
 }
 
-/// Syncs the file's data to disk (Hex's `sync_file`).
+/// Syncs the file's data to disk.
 fn sync(path: &Path) -> Result<(), EngineError> {
     File::open(path)
         .and_then(|file| file.sync_all())

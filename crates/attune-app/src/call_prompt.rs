@@ -4,7 +4,7 @@
 //!
 //! Uses a non-activating panel (`MacWindowOptions::nonactivating_panel`),
 //! placed at the top-right under the menu bar, the same way [`crate::mini`]
-//! and Hex's floating panels open.
+//! opens.
 
 use std::sync::Arc;
 

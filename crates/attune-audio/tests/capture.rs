@@ -1159,8 +1159,7 @@ fn stop_lets_out_what_the_device_captured_while_its_supervisor_was_behind() {
 }
 
 /// Deterministic pseudo-speech at 16 kHz: noise shaped by syllable-like
-/// bursts whose rhythm depends on `seed` (Hex's `echo::tests::speech`, as in
-/// `attune-core`'s echo tests).
+/// bursts whose rhythm depends on `seed` (as in `attune-core`'s echo tests).
 fn pseudo_speech(seconds: f32, seed: u32) -> Vec<f32> {
     let mut state = seed.wrapping_mul(2_654_435_761).max(1);
     let mut noise = move || {

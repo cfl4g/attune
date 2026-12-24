@@ -1,7 +1,6 @@
-//! The thread that owns the speaker model and runs all of its work, as
-//! Hex's `src/transcription/engine.rs` owns its speech model
-//! (anomalyco/hex@e8cbeb9): "Commands are handled in order on one thread".
-//! `attune_asr::SpeechEngine` copies the same design for speech.
+//! The thread that owns the speaker model and runs all of its work:
+//! commands are handled in order on one thread.
+//! `attune_asr::SpeechEngine` uses the same design for speech.
 //!
 //! - One thread, `attune-speaker-engine`, owns the [`SpeakerModel`] for the
 //!   life of the app. Each meeting's [`LiveDiarizer`](crate::LiveDiarizer)
@@ -11,14 +10,14 @@
 //! - A live stream's audio goes in without waiting: the meeting's speaker
 //!   worker never blocks on the model, so its packet queue never overflows
 //!   while the model runs. Each piece of audio gets one reply, in order.
-//! - Offline runs (the final pass) are
-//!   background work, as Hex's `Command::Background`: live commands waiting
-//!   in the inbox go first. A run in progress is not interrupted, so a live
-//!   step can wait one run's length; its audio is queued, never lost.
+//! - Offline runs (the final pass) are background work: live commands
+//!   waiting in the inbox go first. A run in progress is not interrupted,
+//!   so a live step can wait one run's length; its audio is queued, never
+//!   lost.
 //! - The model is freed after a stretch with nothing to do and no stream
 //!   open, and loaded again on the next request.
 //! - Dropping the last handle stops the thread and waits until the model is
-//!   freed, as `SpeechEngine` does (Hex's `SHUTDOWN_DEADLINE`).
+//!   freed (up to `SHUTDOWN_DEADLINE`), as `SpeechEngine` does.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

@@ -1,11 +1,8 @@
 //! After a meeting: its outcomes and its summary, written by the local
 //! model once the final transcript is in, on one background thread,
 //! `attune-synthesis`: one model for a meeting's post-meeting passes, run
-//! as Hex writes a
-//! meeting's notes after its final publication (`spawn_summary` in
-//! `src/meeting/notes.rs`, anomalyco/hex@c84998d): in the background, the
-//! result or the reason it failed recorded in the meeting's folder, never
-//! retried on its own.
+//! in the background, with the result or the reason it failed recorded in
+//! the meeting's folder, never retried on its own.
 //!
 //! Two things must have happened before a meeting's passes run, in either
 //! order:

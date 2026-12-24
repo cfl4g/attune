@@ -7,8 +7,7 @@
 //! ([`Windows`]):
 //!
 //! - Parakeet Unified (English): at a pause found by [`PauseSegmenter`], or
-//!   at 25 s, as Hex streams another app's audio
-//!   (`src/transcription/stream.rs`, anomalyco/hex@e8cbeb9).
+//!   at 25 s.
 //! - Nemotron (Danish): at the first pause after 60 s, or at 120 s. Its
 //!   cache-aware stream carries what it heard across pauses, and every new
 //!   stream starts cold: cut at each pause, FLEURS Danish came out at 32.5 %
@@ -85,8 +84,7 @@ pub(crate) struct Windows {
 }
 
 impl Windows {
-    /// Every pause ends a window, and none outlasts 25 s (Hex's
-    /// `MAX_WINDOW_SAMPLES`).
+    /// Every pause ends a window, and none outlasts 25 s.
     pub(crate) const AT_PAUSES: Windows = Windows {
         shortest: Duration::ZERO,
         longest: Duration::from_secs(25),

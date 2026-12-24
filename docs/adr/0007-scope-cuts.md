@@ -158,10 +158,9 @@ ways:
 
 - **The sidebar's menus**: the secondary press on a project row opens New meeting in it,
   Edit project… and Delete project…; on a meeting row, Move to project. They are native
-  menus (`Tx::popup_menu`), as Hex's thumbnail card's
-  (`src/rune_ui/screenshot_thumbnail/card.rs`, anomalyco/hex@bce4d045), so they need no
-  drawn menu nor goldens. The Swift Attune's old projects offer New meeting only, and an
-  old Swift meeting's Move to project is greyed out.
+  menus (`Tx::popup_menu`), so they need no drawn menu nor goldens. The Swift Attune's
+  old projects offer New meeting only, and an old Swift meeting's Move to project is greyed
+  out.
 - **Edit project…**: rune-kit's dialog with the name (a rename
   is `projects::save` again, which keeps `createdAt`), the instructions and the capture
   defaults, saved with Save (`Library::save_project`). Simpler: the defaults are not a
@@ -203,12 +202,11 @@ Under the new-meeting card:
 - **Import Recordings…**: audio or video files become one
   meeting, joined in the order they were recorded (the file's tags, else when the file
   was made; then by name), decoded to the 16 kHz recording a meeting keeps
-  (`attune_audio::import`, symphonia; Hex decodes with AVFoundation through a Swift
-  bridge, `src/meeting/import.rs` at anomalyco/hex@6fa9f18b, which Attune would have
-  to build and could not test on Linux). The package then goes through the final pass
-  as a recorded meeting does, and its outcomes and summary follow. The meeting is dated
-  by its first recording, not by when it was imported, so it sorts with the day it
-  happened; the title is the card's, else the first file's name (Hex).
+  (`attune_audio::import`, symphonia, which is pure Rust and testable on Linux). The
+  package then goes through the final pass as a recorded meeting does, and its outcomes
+  and summary follow. The meeting is dated by its first recording, not by when it was
+  imported, so it sorts with the day it happened; the title is the card's, else the first
+  file's name.
 - **Load Transcript…**: an Attune Markdown or JSON transcript, Attune's exports among
   them, becomes a final meeting (`attune_core::import`).
 - Both take the card's title, language, type, agenda, terms, project and switches. With
@@ -226,8 +224,7 @@ notes, with these differences:
 - **Several files at once** (`attune_app::files`): not a Rune `FileDialogKind`, which
   would mean patching Rune. Rune's native dialogs are rfd's, and rfd's `pick_files`
   returns several paths, so the app asks rfd itself on a thread of its own and polls
-  the answer, as Hex polls its one-file dialogs (`src/desktop/file_dialog.rs`,
-  anomalyco/hex@b886e252). Only the app on macOS does (`Ui::with_open_panel`);
+  the answer. Only the app on macOS does (`Ui::with_open_panel`);
   headless runs, scripts and Linux keep Rune's dialog, one file at a time, with Add
   Another….
 - **Reordering and removing**: up and down arrows and
@@ -404,11 +401,10 @@ The topic cards and the timeline (`screen/topics.rs`) leave out these parts to s
   passage last jumped to), and rolling to the current topic when the Map opens:
   `follow_topic` would take the reader's topic (the topic holding the
   first row on screen) on a saved meeting, and `pick_tab(Map)` would scroll to it.
-- **Hex's boundary pass after Stop** (`refine` in Hex's `src/meeting/chapters.rs`): Hex
-  moves each chapter boundary to the line where the topic begins because its passes read
-  three minutes at a time. The Live Map gives every passage its topic, so boundaries
-  already fall between passages; bring it back only if the quality check shows
-  boundaries a passage or more off.
+- **A boundary pass after Stop**: moving each chapter boundary to the line where the
+  topic begins is only needed when passes read multi-minute windows. The Live Map gives
+  every passage its topic, so boundaries already fall between passages; add one only if
+  the quality check shows boundaries a passage or more off.
 - **The meeting's title and location** from Stop's last request: two more fields in the
   Live Map's reply at Stop.
 
@@ -484,7 +480,7 @@ marked:
 - **Telling the person at once**: as the notes said, a `Ui` field set when the alerts'
   publication holds more alerts of the same meeting than the last, and cleared by
   `poll` after eight seconds (`screen/alert_notice.rs`). It is rune-kit's `Toast`
-  (Hex's window has none) naming the condition, with Show, which rolls the live
+  naming the condition, with Show, which rolls the live
   transcript to the passage as the title bar's count does, and a close button. A
   meeting's first publication, such as a continued meeting's saved alerts, is not told.
 - **The list of a meeting's alerts**: already built, as the side panel's Alerts tab
@@ -518,12 +514,11 @@ marked:
 
 Alerts ("Alert me when", `attune_agents::alerts`, under their passages and counted in the
 title bar) and terms (biased recognition and spelling, `attune_core::terms`,
-`attune_asr::vocabulary`; after Hex's vocabulary in
-`src/transcription/gguf_session.rs`) leave out these parts to stay small:
+`attune_asr::vocabulary`) leave out these parts to stay small:
 
-- **"Sounds like" spellings and the boost** (Hex's `VocabularyEntry::sounds_like`,
-  `VocabularyBoost`): Parakeet takes both (`ParakeetVocabularyOptions`); Attune passes
-  Hex's default boost and no spellings. A term entry with its spellings in
+- **"Sounds like" spellings and the boost**: Parakeet takes both
+  (`ParakeetVocabularyOptions`); Attune passes the default 2.5-nat boost and no spellings.
+  A term entry with its spellings in
   `attune_core::terms` and a boost in `settings.json` bring them back.
 - **Measuring terms on Danish**: one synthetic clip each (`docs/architecture.md`,
   "Speech"); Whisper's prompt both fixed a term and changed two other words. Before
@@ -551,8 +546,7 @@ with these choices:
 - **The rules** are `attune_core::alerts::Rule`s (a name, a condition, a `Level`) kept
   with an on switch in `settings.json` (`alert_rules`), shared by the Settings window
   and the new-meeting card (`attune_app::rules::OwnRules`). The editor is a section of
-  the Settings window, a card per rule edited in place as Hex edits its vocabulary
-  (`src/rune_ui/vocabulary.rs`, anomalyco/hex@7476ecf3): no Edit and Save steps, typing
+  the Settings window, a card per rule edited in place: no Edit and Save steps, typing
   saved once it pauses. The meeting type's conditions became named rules too
   (`MeetingType::alert_rules`), so every alert names a rule.
 - **Which rules a meeting uses**: the card lists the type's and the person's own that
@@ -636,8 +630,8 @@ updates", built as its notes said except where marked:
   (`Ui::mini_open`), opening or closing it.
 - **Check for Updates…, Skip This Version and the release notes in the menu**. Rather
   than say how a check went in an alert, the menu opens Settings, whose line
-  says it beside Check Now, as Hex's menu bar check opens its window. A check the
-  person asks for offers a skipped release again and forgets the skip.
+  says it beside Check Now. A check the person asks for offers a skipped release again
+  and forgets the skip.
 - **The last check and the waiting release, remembered across launches** in
   `settings.json` (`last_update_check`, `update_available`, with `skipped_version`):
   a release found yesterday is offered at once, and the next check waits out the day.
@@ -822,16 +816,16 @@ the times it could not read and why, and Try again.
 **Two approaches compared** on the first 261 minutes (TS3007a–d and TS3006a–c), Gemma
 4 26B, one run each, load average 15 to 26:
 
-| | Parts and a merge (built) | Hex's excerpt (one request) |
+| | Parts and a merge (built) | Head-and-tail excerpt (one request) |
 | --- | --- | --- |
 | Requests, time | 6 (4 parts, the merge, the summary), 403 s | 2, 168 s |
 | Key items found, of 40 | 20 | 3 |
 | Found items whose card opens within 2 min of a line the annotators linked | 13 | 1 |
 | Summary | the General sections over the whole day | "this kick-off meeting": the opening and the ending only |
 
-The excerpt was Hex's (`excerpt` in `src/meeting/notes.rs`, anomalyco/hex@95f2b8c9: the
-opening 30 %, six evenly spaced windows, the ending 20 %), at the same request size: it
-sent 932 of 3,236 passages, so what was said elsewhere could not be found. The key is
+The excerpt took the opening 30 %, six evenly spaced windows, and the ending 20 % at the
+same request size: it sent 932 of 3,236 passages, so what was said elsewhere could not be
+found. The key is
 the AMI annotators' own: each meeting's abstract lists its actions and decisions, and
 its extractive summary links each to the transcript lines that state it; 39 items for
 those seven meetings, one of which names two actions (40). Outcomes were matched to key
@@ -892,9 +886,8 @@ of those"; this is three of them. Built as the notes said, except where marked:
 - **Move to Trash…**: asks, then the library's thread moves the package whole
   (`MeetingStore::trash`, `Library::trash`), so the person gets it back with Finder's
   Put Back; nothing is deleted. The Trash is a function the app gives
-  (`store::Trash`): `/usr/bin/trash`, as Hex's media retention moves files
-  (`crates/capture/src/retention.rs`, anomalyco/hex@95f2b8c9), which needs no AppKit
-  bridge and keeps the move in the core; tests give a folder of their own. The window
+  (`store::Trash`): `/usr/bin/trash`, which needs no AppKit bridge and keeps the move in
+  the core; tests give a folder of their own. The window
   says why a meeting stays while it records, is continued or is being finished (the
   final pass runs or waits), and the store refuses the same (`StoreError::InUse`: the
   package's lock held, or its final pass still to run), so a race is told the same way.
@@ -977,11 +970,10 @@ choice of summary format." Built 2026-11-12 as the notes said, except where mark
   action item from its card's menu, or every open one not sent before from the button
   over the outcomes, each with its title, the owner, due words that name no date and
   the meeting's title and day in the notes, the due date as an all-day date, into the
-  default list. The EventKit bridge (`macos/reminders.rs`) follows Hex's
-  (`src/calendar.swift`, anomalyco/hex@a7548271: one store made when first wanted, the
-  request blocking a background thread, a grant in this process trusted over a stale
-  status) in `objc2`, as Attune's other macOS calls are, so the build compiles no second
-  language. It asks the first
+  default list. The EventKit bridge (`macos/reminders.rs`) makes one store when first
+  wanted, blocks a background thread on the access request, and trusts a grant in this
+  process over a stale status; it uses `objc2`, as Attune's other macOS calls do, so the
+  build compiles no second language. It asks the first
   time (`NSRemindersFullAccessUsageDescription`; under the hardened runtime EventKit
   also needs `com.apple.security.personal-information.calendars`, which
   `scripts/validate-app.sh` now checks), says plainly when access is refused and how
@@ -1121,8 +1113,8 @@ calendar access"). Built as the table's row said, with these choices:
   sits beside Add item in the new-meeting card's agenda (macOS only). Its thread,
   `attune-calendar` (`attune_app::events`), opens the calendar the first time it is
   pressed, so macOS asks then and never at launch. The EventKit bridge
-  (`macos/calendar.rs`) follows Hex's (`src/calendar.swift`, anomalyco/hex@a7548271)
-  as Send to Reminders' does, with a store of its own on its own thread. It asks for
+  (`macos/calendar.rs`) uses the same EventKit pattern as Send to Reminders' bridge,
+  with a store of its own on its own thread. It asks for
   full access to events (`requestFullAccessToEventsWithCompletion:`,
   `NSCalendarsFullAccessUsageDescription`): macOS has no read-only calendar access,
   and write-only access cannot read an event, so full access is the least that

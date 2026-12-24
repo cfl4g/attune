@@ -1,19 +1,16 @@
-//! Plain HTTP/1.1 over a `TcpStream` to a server on this machine, after Hex's
-//! `Service::request` in `src/desktop/opencode_service.rs`
-//! (anomalyco/hex@e8cbeb9): one connection per request (`Connection:
-//! close`), a deadline and a cancel flag checked while connecting, writing
-//! and reading, and a bounded reply.
+//! Plain HTTP/1.1 over a `TcpStream` to a server on this machine: one
+//! connection per request (`Connection: close`), a deadline and a cancel
+//! flag checked while connecting, writing and reading, and a bounded reply.
 //!
-//! Where it also differs: the deadline is on silence, not on the whole
-//! exchange. Every byte that arrives moves it on, so a reply the server is
-//! still streaming never times out, however slowly a busy GPU writes it,
-//! and a server that has stopped answering still does ([`Deadline`]).
+//! The deadline is on silence, not on the whole exchange. Every byte that
+//! arrives moves it on, so a reply the server is still streaming never
+//! times out, however slowly a busy GPU writes it, and a server that has
+//! stopped answering still does ([`Deadline`]).
 //!
-//! Where it differs from Hex: Hex polls a non-blocking socket with `libc::poll`;
-//! this crate has no `unsafe`, so the socket blocks for at most [`WAIT_SLICE`]
-//! at a time and the loop checks cancellation and the deadline between
-//! slices. And the body is handed to the caller as it arrives, so a streamed
-//! reply is read while the model writes it.
+//! This crate has no `unsafe`, so the socket blocks for at most
+//! [`WAIT_SLICE`] at a time and the loop checks cancellation and the
+//! deadline between slices. The body is handed to the caller as it arrives,
+//! so a streamed reply is read while the model writes it.
 
 use std::cell::Cell;
 use std::io::{ErrorKind, Read, Write};
@@ -27,8 +24,7 @@ use crate::error::ModelError;
 
 /// How often a stalled read or write checks cancellation and the deadline.
 pub(crate) const WAIT_SLICE: Duration = Duration::from_millis(50);
-/// Hex's `CONNECT_DEADLINE`: a loopback server either accepts at once or is
-/// not there.
+/// A loopback server either accepts at once or is not there.
 const CONNECT_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_HEAD_BYTES: usize = 64 * 1024;
 const READ_PIECE: usize = 64 * 1024;

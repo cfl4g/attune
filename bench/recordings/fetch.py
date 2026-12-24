@@ -24,8 +24,7 @@ the soundfile package (`uv run --no-project --with soundfile python -I ...`).
 Everything else is the standard library. Recordings and references keep their
 licences (ATTRIBUTION.md); none of it is committed.
 
-The manifest pins each file by SHA-256 with where it came from, as Hex pins
-its test clips (`tests/fixtures/vocabulary/manifest.json`, anomalyco/hex@e117dbe).
+The manifest pins each file by SHA-256 along with its source.
 """
 import argparse
 import csv

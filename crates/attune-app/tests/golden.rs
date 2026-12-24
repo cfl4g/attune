@@ -1,6 +1,5 @@
 //! Golden screenshots: the screen's scenes rendered offscreen and compared
-//! with the reference PNGs in `tests/golden/`, after Hex's goldens
-//! (`check_golden` in Hex's `src/rune_ui/tests.rs`).
+//! with the reference PNGs in `tests/golden/`.
 //!
 //! - `ATTUNE_UPDATE_GOLDENS=1` rewrites the references instead of comparing.
 //!   Any change to what the window draws updates them in the same PR, and
@@ -84,7 +83,7 @@ fn check_render<S: 'static>(name: &str, rt: &mut rune::Runtime<S>, size: (f32, f
         "{name}: size changed"
     );
     // GPU drivers differ in the last bits of blending and glyph coverage; a
-    // layout or colour change moves far more than this (Hex's tolerance).
+    // layout or colour change moves far more than this.
     let differing = pixels
         .chunks(4)
         .zip(golden.chunks(4))

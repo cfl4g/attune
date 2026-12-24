@@ -313,8 +313,8 @@ pub(crate) fn read(folder: &Path) -> Result<SwiftMeeting, String> {
     Ok(project(record))
 }
 
-/// Whether the Swift app holds the package now (Hex's read-only lock check,
-/// on Swift's lock file; never created).
+/// Whether the Swift app holds the package now (read-only lock check on
+/// Swift's lock file; never created).
 pub fn in_progress(folder: &Path) -> bool {
     let Ok(file) = fs::File::open(folder.join(LOCK)) else {
         return false;

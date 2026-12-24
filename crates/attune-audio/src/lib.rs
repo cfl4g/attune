@@ -5,7 +5,7 @@
 //! - [`capture`]: the [`Capture`] source. One supervisor thread per input
 //!   opens it, reopens it when it fails or the device changes, and resamples
 //!   it; a pacer thread lines the inputs up and sends each 10 ms window as a
-//!   packet per track. After Hex's `src/meeting/capture.rs`.
+//!   packet per track.
 //! - `timeline`: lines the tracks up by capture time and cuts the windows;
 //!   mixes them into one stream for a consumer that takes one.
 //! - [`microphone`]: cpal; the saved device, else the system default.

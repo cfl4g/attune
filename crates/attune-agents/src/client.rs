@@ -33,8 +33,8 @@ use crate::http::{self, Deadline};
 /// and the Live Map's last request at Stop twice. Between two prompt
 /// progress chunks of one 2,048-token batch it was silent 7 s at most.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
-/// The largest reply read, after Hex's `MAX_RESPONSE_BYTES`. A streamed reply
-/// of 8,192 tokens with logprobs stays far below it.
+/// The largest reply read. A streamed reply of 8,192 tokens with logprobs
+/// stays far below it.
 pub const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
 /// Above what any pass needs. A small model can loop
 /// inside a schema's array or string; this ends such a reply rather than

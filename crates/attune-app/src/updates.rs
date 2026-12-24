@@ -7,22 +7,17 @@
 //!
 //! The menu also offers Check for Updates…, which checks at once whatever
 //! the setting and opens Settings, where a line says how it went ("up to
-//! date", or why it could not check), as Hex's menu bar check opens its
-//! window to say so (`StatusItemAction::Update` in `src/macos_rune.rs`,
-//! the `update-status` line in `src/rune_ui/sidebar.rs`,
-//! anomalyco/hex@7f54733e). A waiting release shows its notes in the
+//! date", or why it could not check). A waiting release shows its notes in the
 //! menu, and Skip This Version keeps it quiet until a newer one.
 //! `settings.json` keeps the skipped version, when a check was last
 //! answered and the release it found, so
 //! a release found yesterday is offered at the next launch at once, and
 //! the next check waits out the day.
 //!
-//! The schedule copies Hex's updater (`src/updater.rs`, anomalyco/hex@69046d45):
-//! one worker thread checks shortly after launch rather than at it, then
+//! One worker thread checks shortly after launch rather than at it, then
 //! again after the interval, retries a failed check within the hour, and a
-//! build that names no release feed never checks. Hex asks its own release
-//! service; Attune reads a GitHub repository's releases, named when the
-//! app is built ([`RELEASES_REPO`]).
+//! build that names no release feed never checks. Attune reads a GitHub
+//! repository's releases, named when the app is built ([`RELEASES_REPO`]).
 //!
 //! The request carries no meeting data, no identifier and no version.
 
@@ -39,8 +34,8 @@ use crate::settings::Settings;
 
 /// The GitHub repository whose releases this build follows (`owner/name`),
 /// stamped when the app is built (`scripts/build-app.sh` passes
-/// `ATTUNE_RELEASES_REPO` from `scripts/app-identity.sh`), as Hex stamps its
-/// release channel (`HEX_BUILD_CHANNEL`). Unset, the app never checks.
+/// `ATTUNE_RELEASES_REPO` from `scripts/app-identity.sh`). Unset, the app
+/// never checks.
 pub const RELEASES_REPO: Option<&str> = option_env!("ATTUNE_RELEASES_REPO");
 
 /// This build's version: the workspace's, as the bundle's
@@ -216,8 +211,8 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    /// Ten seconds after launch (Hex's `STARTUP_DELAY`), then once a day;
-    /// a failed check again within the hour (Hex's `MAX_BACKOFF`).
+    /// Ten seconds after launch, then once a day;
+    /// a failed check again within the hour.
     pub const DAILY: Schedule = Schedule {
         first: Duration::from_secs(10),
         every: Duration::from_secs(24 * 60 * 60),

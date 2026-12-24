@@ -3,13 +3,11 @@
 //! asks for access and reads the events around now, and nothing else: it
 //! never adds, changes or removes an event.
 //!
-//! After Hex's EventKit bridge (`src/calendar.swift`,
-//! anomalyco/hex@a7548271), as Send to Reminders' bridge is
-//! (`reminders.rs`): one store, made only once access is wanted; the
-//! request blocks a background thread until the person answers; a grant in
-//! this process counts while EventKit's status still says "not
-//! determined". Its own store, not Reminders': each thread keeps the store
-//! it made, so no store is shared between threads.
+//! One store, made only once access is wanted (as Send to Reminders' bridge
+//! is in `reminders.rs`); the request blocks a background thread until the
+//! person answers; a grant in this process counts while EventKit's status
+//! still says "not determined". Its own store, not Reminders': each thread
+//! keeps the store it made, so no store is shared between threads.
 //!
 //! The access asked for is full access to events
 //! (`requestFullAccessToEventsWithCompletion:`, macOS 14, the bundle's
@@ -43,7 +41,7 @@ const DECLINED: isize = 3;
 #[derive(Default)]
 pub struct EventKit {
     store: Option<Retained<AnyObject>>,
-    /// This process's request was granted (Hex's `grantedHere`).
+    /// This process's request was granted.
     granted_here: bool,
 }
 

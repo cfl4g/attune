@@ -14,10 +14,9 @@
 //!
 //! Whisper does not stream; Parakeet v3 has no streaming shape here; the two
 //! streaming models are not run offline by the final pass. Nemotron takes
-//! the meeting's language as its prompt (`en-US`, `da-DK`, Hex's
-//! `NEMOTRON_3_5_LOCALES`, `src/transcription/artifacts.rs`,
-//! anomalyco/hex@e117dbe0). Parakeet v3 knows 25 European languages, Danish
-//! among them, and finds the language itself; Whisper is told it.
+//! the meeting's language as its prompt (`en-US`, `da-DK`). Parakeet v3
+//! knows 25 European languages, Danish among them, and finds the language
+//! itself; Whisper is told it.
 //!
 //! **Automatic** is the setup ADR 0005 chose and the project measures:
 //! Parakeet Unified live and Parakeet v3 final for English, Nemotron 3.5

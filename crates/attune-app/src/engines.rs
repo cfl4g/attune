@@ -8,13 +8,12 @@
 //! the person's choices decide as Record is pressed
 //! ([`crate::engine_choice`]); the package keeps what they decided.
 //!
-//! As Hex's meeting runtime starts a recording (`record` in `src/meeting.rs`,
-//! anomalyco/hex@e8cbeb9): check the permissions, then open capture writing
+//! Starting a recording checks permissions, then opens capture writing
 //! into the meeting's folder (here the session has already made its package,
-//! `attune_core::store`). Hex's model is loaded on its engine thread
-//! for the life of the app; so are Attune's ([`SpeechEngine`] and
-//! [`SpeakerEngine`]), and each meeting gets a recognizer and a diarizer of
-//! them. The session's workers call their `prepare` while the meeting is
+//! `attune_core::store`). [`SpeechEngine`] and [`SpeakerEngine`] stay loaded
+//! on their engine threads for the life of the app, and each meeting gets a
+//! recognizer and a diarizer of them. The session's workers call their
+//! `prepare` while the meeting is
 //! Preparing, which loads and warms the models, so capture starts only once
 //! the first words and speakers can come out at once.
 

@@ -1290,8 +1290,8 @@ pub(super) fn voice_menu(
         .build_moving(Placement::BottomStart, p, layer)
 }
 
-/// The name field with Save and Cancel, in the card's place (Hex's rename
-/// row): Return saves, Escape cancels.
+/// The name field with Save and Cancel, in the card's place: Return saves,
+/// Escape cancels.
 pub(super) fn rename_field(ui: &Ui, p: Paint) -> El {
     row()
         .key("rename")

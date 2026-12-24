@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Signed into the app with the hardened runtime (scripts/build-app.sh), as
-  Hex's .github/release/hex.entitlements. Not sandboxed, like Hex.
+  Signed into the app with the hardened runtime (scripts/build-app.sh). Not
+  sandboxed.
 -->
 <plist version="1.0">
 <dict>

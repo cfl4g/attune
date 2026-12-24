@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Builds the app bundle ad-hoc and checks it, then checks the checks: each
 # defect a release must not ship is planted in a copy and must be refused.
-# After Hex's scripts/test-app-identity.sh. macOS only; scripts/check runs it
-# there, and so CI does.
+# macOS only; scripts/check runs it there, and so CI does.
 #
 #   scripts/test-app-identity.sh
 #

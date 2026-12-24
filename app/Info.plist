@@ -4,7 +4,7 @@
   The app bundle's Info.plist. scripts/build-app.sh adds the identity
   (CFBundleIdentifier, CFBundleName, CFBundleDisplayName, CFBundleExecutable)
   from scripts/app-identity.sh and the version from Cargo.toml; the rest is
-  here. After Hex's app/Info.plist.
+  here.
 
   CFBundleIconFile names app/Attune.icns, which build-app.sh copies into
   Resources.

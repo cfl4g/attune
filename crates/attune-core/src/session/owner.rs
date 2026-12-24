@@ -1,8 +1,7 @@
 //! The session owner thread: it owns one [`Session`], carries out its
 //! effects (engine workers, capture) and publishes its state.
 //!
-//! Threads, as the plan lays them out and as Hex runs its engine and
-//! runtime (`src/transcription/engine.rs`, `run_runtime` in `src/macos_rune.rs`):
+//! Threads:
 //!
 //! - `attune-session` (this file): takes commands, engine events and worker
 //!   reports from one inbox, in arrival order, and publishes snapshots.

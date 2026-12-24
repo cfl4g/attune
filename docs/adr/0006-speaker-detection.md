@@ -28,11 +28,10 @@ below).
 
 ## Context
 
-Speaker detection is a product requirement that Hex does not meet ([0002](0002-hex-by-default.md)):
-Hex records two tracks, "You" and "Them", and detects no speakers. The reference was
-FluidAudio on Core ML: online labels every 2 s, re-runs over the whole meeting so far, and
-rules that let a shown name change for 15 s. Core ML exists only
-on Apple hardware ([0001](0001-rust-and-rune.md)).
+Multi-speaker detection is a core product requirement ([0002](0002-proven-defaults.md)).
+The reference was FluidAudio on Core ML: online labels every 2 s, re-runs over the whole
+meeting so far, and rules that let a shown name change for 15 s. Core ML exists only on
+Apple hardware ([0001](0001-rust-and-rune.md)).
 
 ## Decision
 
@@ -55,8 +54,7 @@ on Apple hardware ([0001](0001-rust-and-rune.md)).
   the recognizer's final word: its final times can put most of it on the other side.
 - **Echo held until checked.** On a call, a microphone turn spoken while the system audio
   was talking waits until the echo check has both tracks' levels for 1.5 s past it, then
-  shows unless it is echo (Hex's `src/meeting/echo.rs` and `suppress_echo`; "Tracks" in
-  `docs/architecture.md`).
+  shows unless it is echo (`attune_core::echo`; "Tracks" in `docs/architecture.md`).
 - **The final pass** transcribes the recording again and re-runs the speaker model over a
   room's recording (the very-high-latency preset, 30.4 s look-ahead), aligned to the live
   names. A call keeps its live speakers, and so does a room whose re-run hears one voice
@@ -366,7 +364,7 @@ the right person. "Assigned" fills gaps the way the transcript gives each word a
   if real recordings show it. (2026-11-09: a saved meeting's voices can now be renamed
   and merged by hand. A merge joins two labels that are one person; it cannot part two
   people Sortformer gave one label. That needs a split, which was left out: see
-  [0002](0002-hex-by-default.md), "Features the window leaves out".)
+  [0002](0002-proven-defaults.md), "Features the window leaves out".)
 - A meeting recorded with system audio is a call even when everyone is in the room and
   nothing plays: the microphone is "You" for all of them. A meeting in a room needs "Mic
   only" in the title bar's source menu. macOS records All apps by default.
@@ -426,8 +424,8 @@ hand it to `Finisher::finish`.
   script (glimpse-hq/transcribe.cpp@2877ec0, `src/arch/nemotron3_diar/` and
   `scripts/convert-nemotron3_diar.py`).
 
-- **FluidAudio on the Mac.** A Swift bridge (`attune-app`'s macOS modules, after Hex's
-  bridges) that runs FluidAudio's diarizer behind `attune_diar::SpeakerModel`, chosen by
+- **FluidAudio on the Mac.** A Swift bridge (`attune-app`'s macOS modules) that runs
+  FluidAudio's diarizer behind `attune_diar::SpeakerModel`, chosen by
   `app_model` (a third `Checkpoint` choice) on macOS. Its re-runs need the re-run API this decision removed: the
   policy's `reruns`, `rerun_due` and `rediarized` with `Rerun`, `SpeakerModel::same_voice`,
   and the engine's `diarize_later`, all in `crates/attune-diar` at commit `49c95f6`. The

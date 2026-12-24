@@ -8,8 +8,7 @@
 //! The store is a [`ReminderStore`]: EventKit in the app
 //! (`macos/reminders.rs`), a stand-in in tests, so no test reaches the
 //! person's Reminders. It is opened on the thread, the first time it is
-//! needed, as Hex creates its EventKit store only once calendar access is
-//! asked for (`src/calendar.swift`, anomalyco/hex@a7548271). Asking blocks
+//! needed. Asking blocks
 //! this thread, never the window's, until the person answers.
 //!
 //! The window learns what happened from [`Reminders::poll`] ([`Reply`]),

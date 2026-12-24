@@ -1,11 +1,8 @@
 //! Converts a device's sample rate to the 16 kHz the speech worker takes.
 //!
-//! Copied from Hex's `StreamingResampler` (`src/dictation.rs`) and `To16k`
-//! (`src/meeting/capture.rs`, anomalyco/hex@e8cbeb9): rubato's FFT resampler
-//! in fixed 1,024-sample input chunks, with its start-up delay trimmed so
-//! output sample `n` lines up with input sample `n` scaled. Hex resamples the
-//! whole recording at the end too; capture never ends, so this keeps only the
-//! streaming half.
+//! Uses rubato's FFT resampler in fixed 1,024-sample input chunks, with its
+//! start-up delay trimmed so output sample `n` lines up with input sample
+//! `n` scaled.
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler, WindowFunction};

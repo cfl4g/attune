@@ -1,6 +1,4 @@
-//! How a model takes a meeting's terms, after Hex's `VocabularySlot` and
-//! `with_vocabulary` (`src/transcription/gguf_session.rs`,
-//! `src/dictation/vocabulary.rs`, anomalyco/hex@c84998d):
+//! How a model takes a meeting's terms:
 //!
 //! - Parakeet (Parakeet Unified and Nemotron live, Parakeet v3 in the final
 //!   pass) is biased toward them: the terms go in the run's vocabulary with
@@ -11,20 +9,17 @@
 //! - Whisper (the Danish final pass) reads them as its context prompt, as
 //!   many as fit in 500 characters, in whole-clip runs only.
 //!
-//! A warm-up never takes them (Hex's `RunKind::takes_vocabulary`).
+//! A warm-up never takes them.
 //! Whatever the model does, the words are then spelled as the person spells
 //! the terms (`Terms::spell`).
 
 use attune_core::terms::Terms;
 
 /// How readily Parakeet swaps heard words for a term that sounds like them,
-/// in nats per piece of the term: Hex's default ("Normal",
-/// `VocabularyBoost::nats`), which Hex measured on real recordings
-/// (`docs/research/vocabulary-boost-results.md`).
+/// in nats per piece of the term.
 pub const BOOST: f32 = 2.5;
 /// The most of the terms Whisper's prompt carries, in characters: its slot
-/// holds 223 tokens and an overlong prompt loses its first terms (Hex's
-/// `prompt_chars`).
+/// holds 223 tokens and an overlong prompt loses its first terms.
 const WHISPER_PROMPT_CHARS: usize = 500;
 
 /// How a loaded model takes terms.
@@ -39,7 +34,7 @@ pub(crate) enum Slot {
 }
 
 impl Slot {
-    /// What `model` accepts (Hex's `VocabularySlot::of`).
+    /// What `model` accepts.
     pub(crate) fn of(model: &transcribe_cpp::Model) -> Slot {
         let architecture = model.arch();
         if architecture == "parakeet"
@@ -57,7 +52,7 @@ impl Slot {
     }
 
     /// `options` with `terms` added the way this model takes them. A
-    /// stream takes no prompt (Hex's `with_vocabulary`).
+    /// stream takes no prompt.
     pub(crate) fn options(
         self,
         options: transcribe_cpp::RunOptions,
@@ -89,8 +84,7 @@ impl Slot {
     }
 }
 
-/// The leading terms that fit in `max_chars`, joined by ", " (Hex's
-/// `prompt_for`).
+/// The leading terms that fit in `max_chars`, joined by ", ".
 fn prompt(terms: &Terms, max_chars: usize) -> String {
     let mut chars = 0;
     let mut kept = Vec::new();

@@ -1,24 +1,21 @@
 //! The Settings window: what the person sets once rather than per meeting,
-//! in four tabs, as Hex's settings are panes of cards of one-line rows with
-//! the rarer settings folded under Advanced (`card`, `setting_row` and
-//! `folding` in `src/rune_ui/controls.rs`, anomalyco/hex@fa9dff44); where a
-//! setting needs explaining, its help says it, never a line under it.
+//! in four tabs of cards of one-line rows with the rarer settings folded
+//! under Advanced; where a setting needs explaining, its help says it,
+//! never a line under it.
 //!
 //! - **Models.** Speech and speakers: each language's speech and the
 //!   speakers, Automatic unless the person picks another model, with the
 //!   six roles' menus ([`crate::engine_choice`]) under Advanced; a menu
 //!   item says what its model costs and can do, a pick downloads with
 //!   progress and Cancel before it takes effect, and a row says only what
-//!   needs the person (a download, a failure, a name that fell back), after
-//!   the rows of Hex's model picker (`src/rune_ui/picker/list.rs`,
-//!   anomalyco/hex@e117dbe0). The built-in language model, Automatic by
-//!   memory or one the person picks ([`crate::models::LanguageModels`]).
+//!   needs the person (a download, a failure, a name that fell back). The
+//!   built-in language model, Automatic by memory or one the person picks
+//!   ([`crate::models::LanguageModels`]).
 //!   Remove for a downloaded model nothing uses, armed by the first press.
 //!   A choice applies from the next meeting, which a tag says while one
 //!   records.
 //! - **Terms.** The names, products and jargon every meeting is recognized
-//!   with ([`crate::terms`]), one per row, edited in place as Hex edits its
-//!   vocabulary (`src/rune_ui/vocabulary.rs`, anomalyco/hex@7476ecf3):
+//!   with ([`crate::terms`]), one per row, edited in place:
 //!   typing is saved once it pauses for a quarter second, Add term and a
 //!   removal at once. A project's own are in its editor.
 //! - **Alert rules.** The person's own ([`crate::rules`]), each a name, a
@@ -28,17 +25,13 @@
 //!   a releases feed, whether to check
 //!   for updates, which [`Updates`] saves, and Check Now with a line that
 //!   says how the check went; the status item's Check for Updates… opens
-//!   this window on this tab to say it, as Hex's opens its window
-//!   (`src/macos_rune.rs`, anomalyco/hex@7f54733e).
+//!   this window on this tab to say it.
 //!
 //! The meeting language is not here: a meeting's language is chosen where
 //! it is recorded, on the new-meeting card, the title bar and Continue.
 //!
-//! Hex opens Settings from its status item
-//! (`Row::Settings`, `src/macos_rune/status_item.rs`, anomalyco/hex@e8cbeb9),
-//! as this window opens from the status item's Settings… entry, and from the
-//! app menu's Settings… (⌘,), as Hex's app menu opens it
-//! (`src/macos_rune/main_menu.rs`, anomalyco/hex@e8cbeb9). A second Rune
+//! This window opens from the status item's Settings… entry and from the
+//! app menu's Settings… (⌘,). A second Rune
 //! window (`App::window`), hidden until then; closing it hides it.
 
 use std::time::Duration;
@@ -70,11 +63,10 @@ use crate::updates::{Status, Updates, Version};
 /// The window's size, fixed; tall enough that General fits without scrolling.
 pub const SIZE: (f32, f32) = (760.0, 760.0);
 
-/// Width of the left navigation sidebar, after Hex's Settings rail.
+/// Width of the left navigation sidebar.
 const SIDEBAR_W: f32 = 192.0;
 
-/// How long typing pauses before a rule's or a term's text is saved: Hex's
-/// `DRAFT_DELAY`.
+/// How long typing pauses before a rule's or a term's text is saved.
 pub(crate) const DRAFT_DELAY: f64 = 0.25;
 
 /// The window's tabs, in the order they show.
@@ -201,7 +193,7 @@ pub mod keys {
 
 /// One rule as edited, with an identity that stays with the row as rows
 /// before it are removed, so a callback built for a removed row never
-/// reaches another one (Hex's `TermRow`).
+/// reaches another one.
 struct RuleRow {
     id: u64,
     name: TextEdit,
@@ -281,7 +273,7 @@ impl RuleEditor {
 }
 
 /// One term as edited, with an identity that stays with the row as rows
-/// before it are removed (Hex's `TermRow`).
+/// before it are removed.
 struct TermRow {
     id: u64,
     text: TextEdit,
@@ -866,7 +858,7 @@ fn engine_view(choices: &EngineChoices, downloads: Option<&Downloads>) -> Engine
     }
 }
 
-/// A 34x34 rounded-square tinted icon tile for Lab cards, after Hex's Labs cards.
+/// A 34x34 rounded-square tinted icon tile for Lab cards.
 fn icon_tile(p: Paint, ic: &'static Icon, scale_name: &'static str) -> El {
     let fill = rune_theme_opencode::scale(scale_name, p.dark, 3);
     let border = rune_theme_opencode::scale(scale_name, p.dark, 5);
@@ -903,7 +895,7 @@ fn icon_tile(p: Paint, ic: &'static Icon, scale_name: &'static str) -> El {
 }
 
 /// A leading 16px rounded icon inside a fixed-width slot so every setting row
-/// aligns cleanly on the left, after Hex's General settings rows.
+/// aligns cleanly on the left.
 fn row_icon(p: Paint, ic: &'static Icon) -> El {
     row()
         .w(22.0)
@@ -2017,7 +2009,7 @@ fn general(ui: &SettingsUi, p: Paint) -> El {
     page.child(updates(ui, p))
 }
 
-/// One elevated Lab card in the 2-column grid, after Hex's Labs cards:
+/// One elevated Lab card in the 2-column grid:
 /// a tinted 34x34 rounded-square icon tile, title, help button, and switch.
 #[allow(clippy::too_many_arguments)]
 fn lab_card(

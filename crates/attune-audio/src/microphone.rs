@@ -1,13 +1,11 @@
 //! The microphone, through cpal: the saved device when it is connected, else
 //! the system default, following either as it changes.
 //!
-//! After Hex's input handling (`src/audio.rs` and `src/audio/input_format.rs`,
-//! anomalyco/hex@e8cbeb9): devices are known by name (cpal's `Display` can
-//! fail, so the description is read directly), the device's default format
-//! is opened in whichever sample type it delivers, and each callback's
-//! channels are averaged to mono. Hex also tries alternative formats and
-//! buffer sizes, follows the input a call app records from, and works around
-//! lid and Bluetooth routes; Attune leaves those for later.
+//! Devices are known by name (cpal's `Display` can fail, so the description
+//! is read directly), the device's default format is opened in whichever
+//! sample type it delivers, and each callback's channels are averaged to
+//! mono. Alternative formats and buffer sizes, following a call app's input,
+//! and lid or Bluetooth route workarounds are left for later.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -190,7 +188,7 @@ fn build<T: SizedSample>(
         },
         move |error: cpal::Error| {
             // Overloads (common as a cold device starts) don't stop the
-            // stream; Hex carries on through them too.
+            // stream.
             if !matches!(
                 error.kind(),
                 cpal::ErrorKind::Xrun

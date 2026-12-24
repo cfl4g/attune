@@ -9,20 +9,18 @@
 //! picked up. Only call apps and browsers count, so dictation and voice
 //! assistants listening in the background don't.
 //!
-//! Which process belongs to which app is Hex's mapping
-//! (`canonical_bundle_id_for` in `src/microphone_activity.rs`,
-//! anomalyco/hex@e8cbeb9): helpers such as `com.google.Chrome.helper` and
-//! Zoom's `us.zoom.caphost` belong to their app, and Safari plays through a
-//! WebKit process told apart by its name. The tap is Hex's per-process tap
-//! (`BrowserTap` in `src/audio/browser_media.rs`): a mono mixdown of the
-//! app's processes. Attune asks Core Audio which processes have audio,
-//! rather than which apps run, since only those can be tapped.
+//! Each process is mapped to its owning app: helpers such as
+//! `com.google.Chrome.helper` and Zoom's `us.zoom.caphost` belong to their
+//! app, and Safari plays through a WebKit process told apart by its name.
+//! The per-process tap produces a mono mixdown of the app's processes.
+//! Attune asks Core Audio which processes have audio, rather than which apps
+//! run, since only those can be tapped.
 //!
 //! The track never waits on the app: until a call app is found, and while
 //! its tap delivers nothing (a tap of a few processes is silent while they
-//! play nothing, as Hex's `BrowserTap` notes), the track is silence, paced
-//! a little behind the clock. FaceTime is left out: its call audio runs in
-//! `avconferenced`, not in the app; "all system audio" records it.
+//! play nothing), the track is silence, paced a little behind the clock.
+//! FaceTime is left out: its call audio runs in `avconferenced`, not in the
+//! app; "all system audio" records it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -56,7 +54,7 @@ pub trait Processes: Send + 'static {
 }
 
 /// The call apps: a process of one of these recording from an input is a
-/// call (by Hex's canonical identifiers).
+/// call.
 const CALL_APPS: [&str; 5] = [
     "us.zoom.xos",
     "com.microsoft.teams2",
@@ -65,9 +63,9 @@ const CALL_APPS: [&str; 5] = [
     "com.hnc.Discord",
 ];
 
-/// Bundle identifiers (lowercase) and the app they belong to, they and
-/// anything under them (`<id>.helper`): Hex's table, for the call apps and
-/// the browsers a call can run in. Any other process is no call app.
+/// Bundle identifiers (lowercase) and the app they belong to, matching exact
+/// identifiers and anything under them (`<id>.helper`), for the call apps
+/// and browsers a call can run in. Any other process is no call app.
 const OWNERS: [(&str, &str); 26] = [
     ("us.zoom.xos", "us.zoom.xos"),
     ("us.zoom.cpthost", "us.zoom.xos"),
@@ -118,7 +116,7 @@ pub fn app_of(process: &AudioProcess) -> Option<&'static str> {
     })
 }
 
-/// The name a person knows `app` by (Hex's `canonical_application_name`).
+/// The name a person knows `app` by.
 pub fn app_name(app: &str) -> &str {
     match app {
         "us.zoom.xos" => "Zoom",

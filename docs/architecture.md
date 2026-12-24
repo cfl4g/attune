@@ -4,7 +4,6 @@
 
 Attune is one program. The window, the menu bar icon, audio capture, speech-to-text and
 speaker detection each run on their own thread, so the window never waits for heavy work.
-This copies Hex, the Rust and Rune dictation app from the team behind Rune.
 
 One part, the **session**, owns a meeting. It is a small state machine: it knows whether
 the meeting is idle, preparing, recording, paused, stopping, finishing, saved or failed. It
@@ -131,8 +130,7 @@ crate on Linux, where the macOS module is compiled out.
 
 ## Threads
 
-From the plan, as Hex runs its runtime and engines (Hex `src/macos_rune.rs`,
-`src/transcription/engine.rs`):
+Each subsystem owns its own thread:
 
 | Thread | Owns | Exists today |
 | --- | --- | --- |
@@ -207,7 +205,7 @@ paused and the next packet continues where the last ended. In JSON it is a numbe
 - `SpeakerId` and `SpeakerRemap { from, into }`: stable voice IDs and the later finding that
   two are one voice. `SpeakerMap`
   resolves chains of remaps. `SpeakerId::YOU` is the person at this computer on a call,
-  shown as "You", as Hex labels its microphone track; never a diarizer's ID.
+  shown as "You"; never a diarizer's ID.
 - `Passage`: consecutive turns by one speaker, split after a 3 s pause or at 30 s. Its ID
   is its first turn's ID. It carries final text and draft
   text separately, so the window can style the draft tail.
@@ -282,7 +280,7 @@ still shows and preserves its format after the format is edited or deleted.
   continues across stop and start.
 - `SpeechRecognizer`: `prepare()` (load and warm the model before Record completes),
   `feed(packet)` returning `SpeechEvent`s, `flush()` at the end. It takes 16 kHz audio and
-  refuses other rates; capture resamples, as Hex's capture does before its engine.
+  refuses other rates; capture resamples before feeding the engine.
   - `SpeechEvent::Partial(words)`: the live hypothesis; replaces the previous partial whole.
   - `SpeechEvent::Final(words)`: committed words; each replaces every earlier word, draft or
     final, whose time it overlaps. A correction is a final over the same time.
@@ -384,12 +382,11 @@ voices tie over shown words (`notsofar-32020-tie.jsonl`).
 
 What the session holds: the microphone's ledger and, from the system audio's first
 decision on, the system audio's (turn IDs after `SYSTEM_TURNS`), merged into one list of
-turns by start and grouped into passages as one ledger groups its own, after Hex's
-`rolling_view` (`src/meeting/transcript.rs`, anomalyco/hex@e8cbeb9). A meeting with one
+turns by start and grouped into passages as one ledger groups its own. A meeting with one
 track shows exactly its ledger's turns.
 
-- **Echo hold.** Every microphone turn passes the echo check (`attune_core::echo`, Hex's
-  `src/meeting/echo.rs` and `suppress_echo`) before it shows. While the system audio was
+- **Echo hold.** Every microphone turn passes the echo check (`attune_core::echo`) before
+  it shows. While the system audio was
   quiet over it (no 20 ms frame above −55 dB from 0.2 s before it to its end), it shows at
   once. While the system audio was talking, it waits until both tracks' levels reach
   1.5 s past its end, then shows unless the check calls it echo: the signal says bleed,
@@ -508,7 +505,6 @@ Rules:
 
 ### Publication — `attune_core::publish::Publisher`
 
-Hex's runtime publication (`run_runtime` and `RuntimeHandle` in Hex `src/macos_rune.rs`).
 `Publisher<T>` holds any `Snapshot`; `session::Publisher` is the session's, and the meeting
 library publishes `LibrarySnapshot`s the same way:
 
@@ -534,8 +530,8 @@ library publishes `LibrarySnapshot`s the same way:
 
 ## Speech — `attune_asr`
 
-transcribe.cpp (Hex's patched revision with Attune's patches, vendored in `vendor/`), Metal
-on macOS and the CPU elsewhere, with a model per language:
+transcribe.cpp (pinned revision `2778ae4b` with Attune's patches, vendored in `vendor/`),
+Metal on macOS and the CPU elsewhere, with a model per language:
 
 | Language | Live (`SpeechEngine`, `LiveRecognizer`) | Final pass (`FinalPass`) |
 | --- | --- | --- |
@@ -558,7 +554,7 @@ the speaker patch:
   padding that fills a short window to 30 s. The text is unchanged.
 
 - `SpeechEngine` is the `attune-speech-engine` thread. It owns the live model for the life
-  of the app, as Hex's engine thread does: it downloads the pinned model on first use (into
+  of the app: it downloads the pinned model on first use (into
   `Attune/Models` in the data directory, or `ATTUNE_MODELS_DIR`), loads and prewarms it on
   `prepare` (eight seconds of silence through a stream), opens a new native session for each
   stream, and unloads the model after 15 minutes with nothing to do. It holds one language's
@@ -568,7 +564,7 @@ the speaker patch:
   `SpeechEngine::recognizer(language)`. Both live models decode with greedy RNN-T, so
   what follows holds for either. It cuts the audio into windows, streams each window,
   and builds words with times from the stream's token rows. English windows end at pauses
-  (Hex's pause segmenter; at most 25 s). Danish windows end at the first pause after 60 s
+  (`segmenter.rs`; at most 25 s). Danish windows end at the first pause after 60 s
   (at most 120 s): Nemotron's cache carries what it heard across pauses and a new stream
   starts cold, so cutting at every pause cost 2.6 points of word errors on FLEURS Danish.
   Every word followed by another is sent as `Final`; the last word,
@@ -589,7 +585,7 @@ the speaker patch:
   next (the model's tokens sometimes did, and the ledger dropped the earlier word).
 - **Which model plays which role** (`SpeechModel`): live, Parakeet Unified English
   (English only) or Nemotron 3.5 (English or Danish, the language its prompt, `en-US` or
-  `da-DK`, Hex's locales); final, Parakeet v3 or Whisper large-v3 turbo (either language).
+  `da-DK`); final, Parakeet v3 or Whisper large-v3 turbo (either language).
   Whisper does not stream, Parakeet v3 has no streaming shape here, and the final pass
   does not run the streaming models offline, so those are no choices. Automatic
   (`automatic_live`, `automatic_final`) is ADR 0005's: Parakeet Unified and Parakeet v3
@@ -630,13 +626,12 @@ the speaker patch:
   for Silero, or no Whisper installed: refinement never downloads it mid-meeting) leaves
   the draft. `docs/danish.md` has the measurements; ADR 0005 the decision and how to bring
   back the Danish Whisper fine-tune.
-- **Terms** (`vocabulary.rs`, after Hex's `VocabularySlot` in
-  `src/transcription/gguf_session.rs`, anomalyco/hex@c84998d): `SpeechEngine::recognizer`
-  and `FinalPass` take the meeting's `Terms`. A Parakeet model (Parakeet Unified,
-  Nemotron, Parakeet v3) gets them as the run's vocabulary with Parakeet's vocabulary
-  extension at Hex's default boost (2.5 nats a piece), so a term replaces heard words
-  only where the audio supports it; Whisper gets as many as fit in 500 characters as its
-  context prompt; a warm-up gets none. Then every word is spelled with
+- **Terms** (`vocabulary.rs`): `SpeechEngine::recognizer` and `FinalPass` take the
+  meeting's `Terms`. A Parakeet model (Parakeet Unified, Nemotron, Parakeet v3) gets them
+  as the run's vocabulary with Parakeet's vocabulary extension at a 2.5-nat boost per
+  piece, so a term replaces heard words only where the audio supports it; Whisper gets as
+  many as fit in 500 characters as its context prompt; a warm-up gets none. Then every
+  word is spelled with
   `Terms::spell`. transcribe.cpp rescores a stream's words against its vocabulary only
   when the stream is finalized, at the window's end, and a two-word term needs both
   words, so the live recognizer spells each event's words as it sends them and, at the
@@ -657,16 +652,15 @@ the speaker patch:
 
 ## Speakers — `attune_diar`
 
-After Hex's engine thread (`src/transcription/engine.rs`, anomalyco/hex@e8cbeb9), as
-`attune_asr::SpeechEngine` is:
+Single-threaded model ownership, matching `attune_asr::SpeechEngine`:
 
 - `SpeakerEngine` is the `attune-speaker-engine` thread. It owns a `SpeakerModel` (the
   backend) for the life of the app. `SpeakerEngines` keeps one per speaker model asked
   for, started on first use, so the live meeting and the final pass each run the one
   chosen for them; with one model for both there is one engine. `prepare` loads and warms it while a meeting prepares,
   and it is freed after 15 minutes with nothing to do. It runs one command at a time: live
-  stream steps first, then offline runs (the final pass), which are background
-  work as Hex's `Command::Background` is. A run in progress is not interrupted.
+  stream steps first, then offline runs (the final pass) as background work. A run in
+  progress is not interrupted.
 - `LiveDiarizer` is one meeting's `Diarizer`. `feed` passes the packet to the engine
   without waiting and returns the decisions that came back since, so the speaker worker's
   queue never fills while the model runs; a missed packet reaches the model as silence, so
@@ -717,8 +711,8 @@ After Hex's engine thread (`src/transcription/engine.rs`, anomalyco/hex@e8cbeb9)
     Metal.
   - **Sortformer 4-speaker v2.1** (`Checkpoint::FourVoices`, `sortformer`), the app's on
     Linux and Windows: Q8_0, 139 MB, at most four voices, frames of 80 ms. The preset
-    follows the device, as Hex tells a GPU from the CPU (`local_transcriber.rs`): with a
-    GPU (Metal, Vulkan) low latency, chunks of 0.48 s with 0.56 s look-ahead; on the CPU
+    follows the device: with a GPU (Metal, Vulkan) low latency, chunks of 0.48 s with
+    0.56 s look-ahead; on the CPU
     only high latency, 9.92 s chunks, about 5 s after speech, because low latency needs
     about four cores there. The Linux build compiles transcribe.cpp for the CPU only, as
     the speech engine does, so Linux runs high latency until a Vulkan build lands.
@@ -738,8 +732,8 @@ After Hex's engine thread (`src/transcription/engine.rs`, anomalyco/hex@e8cbeb9)
 ## The live app — `attune_app::engines`
 
 `main.rs` starts the speech and speaker engine threads at launch (no model loads yet) and
-gives the session `engines::live`, which makes each meeting's engines as Hex's `record`
-starts one: ask for the permissions the source needs, open capture (the microphone, the
+gives the session `engines::live`, which starts each meeting's engines: ask for the
+permissions the source needs, open capture (the microphone, the
 system audio, or both; or the WAV fixtures) writing `MeetingStore::audio_path(id)` in the
 package the session has just made, a recognizer of the shared engine for the first track
 (the microphone's, or the system audio's recorded alone) with the meeting language's chosen
@@ -772,9 +766,8 @@ of the chosen live speaker model; and the names of every engine it chose
   language, since a meeting's is chosen where it is recorded. The session holds the
   choice and shows it in the snapshot. `main.rs` starts the session in the person's last
   choice, kept in `settings.json` in the app's support folder (`settings`, written whole
-  and renamed into place as Hex keeps its settings), else in the system's language
-  (`NSLocale.preferredLanguages` on macOS, the POSIX locale elsewhere, as Hex reads it),
-  and saves each change.
+  and renamed into place), else in the system's language (`NSLocale.preferredLanguages` on
+  macOS, the POSIX locale elsewhere), and saves each change.
 - **The new meeting's choices** (`next::NextMeeting`): the title, the project and the
   Live Map, as the new-meeting card sets them; the factory reads them as Record is
   pressed, as it reads the capture choice: the title and project go to the package, and
@@ -817,10 +810,9 @@ of the chosen live speaker model; and the names of every engine it chose
   language need with the choices in force and are not installed (`Choices::files`): the
   live model, the live speaker model, then the final pass's, one at a time through
   `catalog::ensure_reporting`. Choosing the other language queues its models. `cancel`
-  stops a download after its next read, keeping its bytes for the next one, as Hex does
-  (`canceled`, anomalyco/hex@e117dbe0), and records no failure; `remove` deletes a model,
-  its receipt and any partial, refused while it downloads (`catalog::remove`, after
-  Hex's `remove_installed_at`). A
+  stops a download after its next read, keeping its bytes for the next one, and records no
+  failure; `remove` deletes a model, its receipt and any partial, refused while it
+  downloads (`catalog::remove`). A
   band at the top of the live page shows the bytes on disk against the total, or why a download
   stopped, with Try again (`Downloads::want` again). An installed model never waits for
   the folder's download lock, so a meeting starts while another model downloads.
@@ -843,20 +835,17 @@ of the chosen live speaker model; and the names of every engine it chose
 - **Quitting** (the menu, ⌘Q, logout: Rune's `on_quit`) stops the meeting under way, so it
   is saved and its audio file complete, stops the final pass (recovery resumes it at the
   next launch), and frees the live models (`SpeechEngine::shut_down`,
-  `SpeakerEngine::shut_down`) before the process
-  exits, as Hex drains before exit (`src/desktop/process_exit.rs`): ggml's Metal
-  device aborts at `exit` while a model is still loaded.
+  `SpeakerEngine::shut_down`) before the process exits: ggml's Metal device aborts at
+  `exit` while a model is still loaded.
 - `tests/live.rs` plays a 17 s piece of the synthetic meeting through all of it, headless
   but for the window, and checks the words on screen and the saved audio: the fixture's
   samples at their places, or silence where a starved machine made capture fall behind.
 
 ## The window
 
-`attune-app` follows Hex's `src/macos_rune.rs`: Rune's `App` runs on the main thread; on
-macOS the status item (`src/macos.rs`, after Hex's `src/macos_rune/status_item.rs`) lives on
-the same AppKit run loop and is installed after the window's first frame. Hex drains status
-actions on a main-loop pump timer because it also drives a HUD; Attune has no HUD yet, so a
-status action goes to `main.rs`, which sends the session a command or calls `AppHandle`.
+Rune's `App` runs on the main thread; on macOS the status item (`src/macos.rs`) lives on
+the same AppKit run loop and is installed after the window's first frame. A status action
+goes straight to `main.rs`, which sends the session a command or calls `AppHandle`.
 
 The transcript is Rune's lazy `virtual_rows`: only rows near the viewport are built, laid
 out and drawn. Each row is keyed `passage-<id>` and memoised on the whole passage. A memo
@@ -876,8 +865,8 @@ speaking changes. Today the producer
 is `meters::Metered`, a wrapper around the meeting's speech recognizer in `engines.rs`, whose
 worker sees every packet in order; no engine contract changed for it.
 
-The look comes from rune-kit and `rune-theme-opencode`, following Hex's design system
-(`style.rs`): kit tokens, named springs with shorter exits, instant hover, light and dark.
+The look comes from rune-kit and `rune-theme-opencode` (`style.rs`): kit tokens, named
+springs with shorter exits, instant hover, light and dark.
 
 What changes around the transcript moves with Rune's own motion, so the view never runs per
 frame: transitions on what mounts and goes, layout springs on what moves, `Sequence`s and
@@ -892,8 +881,7 @@ what it shows. The side panel's selected tab and the sidebar's selected rows are
 placed where the view last saw the selection (`Cx::layout`, read into `Ui::marks`), so a
 marker springs to its new place under the labels. The strip's badges and the title bar's
 alert count roll their digits and swell once as they rise. Kit menus scale and fade in from
-their trigger (`MenuMotion::build_moving`), and the project dialog scales in as Hex's
-modals do.
+their trigger (`MenuMotion::build_moving`), and the project dialog scales in smoothly.
 
 The transcript moves the same way. A new passage rises a few points and fades in while its
 row grows open (`Paint::arrive_transition` on the live rows; the growth stack never replays
@@ -911,9 +899,8 @@ the final pass's bar beside "Transcribing · 42%" fills on `motion::PROGRESS`.
 
 ### The layout and the pages — `attune_app::screen`
 
-The window is drawn as Hex's (`view` in Hex's `src/rune_ui.rs`,
-anomalyco/hex@7093b03f): a title bar across the top, a 220 pt sidebar on the deep
-background beside one page in a raised panel, and a status bar along the bottom.
+The window has a title bar across the top, a 220 pt sidebar on the deep background beside
+one page in a raised panel, and a status bar along the bottom.
 
 - **Title bar** (`titlebar.rs`). The window draws its own (Rune's `App::titlebar`, 44 pt):
   on the empty live page (the new-meeting card), the title bar hides its own Record button
@@ -960,7 +947,7 @@ background beside one page in a raised panel, and a status bar along the bottom.
   per project with how many meetings it has, which a press opens to list them; the
   section's + (New project) shows a field over the list, Return makes the project
   (`Library::create_project`) and opens it, Escape does not. The secondary press opens
-  a native menu (`project.rs`, `Tx::popup_menu`, as Hex's thumbnail card's): on a
+  a native menu (`project.rs`, `Tx::popup_menu`): on a
   project, New meeting in it, Edit project… and Delete project…
   (Attune's only); on a meeting, Rename, Move to project (None, a project, or New
   Project…) and Move to Trash…, all greyed out for a read-only meeting. Rename shows the
@@ -969,8 +956,8 @@ background beside one page in a raised panel, and a status bar along the bottom.
   records or is being finished. New Project… shows New project's field and files the
   meeting in the project it makes (`Library::create_project`, then `Library::file`; the
   library takes requests in order). Move to Trash… asks, then the library's thread
-  moves the package (`Library::trash`, with the app's `shell::trash`: `/usr/bin/trash`,
-  as Hex's media retention runs it); the meeting leaves Recents, its project and search
+  moves the package (`Library::trash`, with the app's `shell::trash`: `/usr/bin/trash`);
+  the meeting leaves Recents, its project and search
   with the next publication, and its page, if open, gives way to New meeting. While the
   meeting records, is continued (the session's meeting, active) or is being finished
   (its final pass runs or waits), the dialog says why it stays instead; a refusal the
@@ -982,7 +969,7 @@ background beside one page in a raised panel, and a status bar along the bottom.
   (`Library::delete_project`); its meetings stay, in none. Recents lists every
   meeting under date headers (Today, Yesterday, Previous 7 Days, Previous 30
   Days, then months), each by title and local start time. Rows select on the pointer's
-  press, as Hex's do. Projects and Recents are one lazy list, worked out when the
+  press. Projects and Recents are one lazy list, worked out when the
   library publishes, the day changes or a project opens. While a meeting records, New meeting reads
   Recording (or Paused, Saving) with the live dot and leads back to it.
 - **Live meeting** (`live.rs`): the speaker beam (`beam.rs`: a card per voice with its
@@ -1049,8 +1036,7 @@ background beside one page in a raised panel, and a status bar along the bottom.
   for the next frame, which a still window never draws (issue #42).
 - **Meeting setup** (`setup.rs`):
   the new-meeting card on the empty live page, a raised card under "New meeting",
-  what a person decides for every meeting first and the rest under More, as Hex folds a
-  pane's rarer settings under Advanced: the title (optional), the project (a menu: None
+  putting the common choices first and the rarer settings under More: the title (optional), the project (a menu: None
   or a project), the type (a menu of the built-in types, then the person's own, then
   Edit Meeting Types…, which opens the Meeting Types window), the summary format (a menu
   of the built-in formats, then the person's own, then Edit Summary Formats…, which opens
@@ -1092,7 +1078,7 @@ background beside one page in a raised panel, and a status bar along the bottom.
 - **Imports** (`imports.rs`): two
   links under Record on the card. Import Recordings… opens the system's Open panel for several
   audio or video files at once in the app on macOS (`attune_app::files`: rfd's
-  `pick_files` on a thread, as Hex's `src/desktop/file_dialog.rs` asks rfd for one), and
+  `pick_files` on a thread), and
   Rune's Open dialog for one at a time elsewhere and in headless runs, which scripts
   answer; the chosen recordings list under the card in recording order, in their place
   (`attune_audio::import::in_recording_order`: the date the file carries, else when the
@@ -1118,8 +1104,8 @@ background beside one page in a raised panel, and a status bar along the bottom.
   minutes of talk, and a menu that renames it (inline, Return saves, Escape cancels),
   resets its name, or merges it into another voice; under its passages the alerts its
   `alerts.json` keeps; Copy (the text export), Export as text or Markdown (Rune's native
-  Save dialog, `Tx::save_file`, which needs Rune's `native-file-dialog` feature, as Hex
-  enables it) and Export Audio… (below, `audio.rs`), and an overflow menu (Hex's `overflow`) with Hide fillers and repeats and
+  Save dialog, `Tx::save_file`, which needs Rune's `native-file-dialog` feature) and
+  Export Audio… (below, `audio.rs`), and an overflow menu with Hide fillers and repeats and
   Show topic timeline, the live page's too (`meeting::view_items`); on a saved meeting of
   this app's not being recorded, after a separator, Transcribe Again in each other
   language…, which asks first (its outcomes and summary are written again, the ones the
@@ -1273,7 +1259,7 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   a line and a System Settings link for each refused permission, and Quit. Settings…
   opens the Settings window (`settings_window`), a second Rune window (`App::window`),
   hidden until then: four tabs (Models, Terms, Alert rules, General), each cards of
-  one-line rows as Hex lays out its panes, with no line under a control (a help button
+  one-line rows, with no line under a control (a help button
   where one needs explaining). **Models**: Speech and speakers folded to a row per kind
   of work (English, Danish, Speakers), "Automatic" or "Custom" with what it still needs
   to download; under Advanced a row per role with its menu (Automatic, naming what it
@@ -1289,10 +1275,9 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   as `language_model` in `settings.json` and sets the `attune_agents::ChosenModel` the
   Live Map, the alerts, Map Meeting and the outcomes read as each meeting or job
   starts). Then the downloaded models nothing uses, each with Remove and its size,
-  armed by the first press, after Hex's model picker (`src/rune_ui/picker`,
-  anomalyco/hex@e117dbe0). **Terms**: the terms for every meeting, a row each with Add
-  term and how many of the 30 there are, edited in place as Hex's vocabulary sheet is
-  (typing saved once it pauses a quarter second, a removal at once). **Alert rules**:
+  armed by the first press. **Terms**: the terms for every meeting, a row each with Add
+  term and how many of the 30 there are, edited in place (typing saved once it pauses a
+  quarter second, a removal at once). **Alert rules**:
   the person's own, a card each with its name, its condition, a switch and Fewer
   alerts, Normal or More alerts, Add rule and a remove button, edited the same way into
   `alert_rules` in `settings.json` through `attune_app::rules::OwnRules`, which the
@@ -1302,7 +1287,7 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   repository, Check for updates automatically, Check Now and a line that says this
   version or how the check
   the person asked for went. The
-  status item builds it again each time it opens (`menuNeedsUpdate:`, as in Hex), so it
+  status item builds it again each time it opens (`menuNeedsUpdate:`), so it
   always shows the latest phase and permissions. The item is the logo's mark, a
   template image AppKit tints for a light or dark menu bar (`crates/attune-app/assets`,
   cut from the app's icon); a symbol beside it, ● recording or ❚❚ paused,
@@ -1336,16 +1321,14 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   the bundle's name, as the Dock, the About panel and the menu's heading show it ("Attune
   RS"; "Attune" outside a bundle), by each item's action (`shell::app_menu_title`). The
   live app adds Settings… (⌘,) after About (`rune::MenuItem`), which opens the same
-  Settings window as the status item's, through `Ui::show_settings`. Hex builds its app
-  menu itself with the same items (`src/macos_rune/main_menu.rs`, anomalyco/hex@e8cbeb9).
+  Settings window as the status item's, through `Ui::show_settings`.
 - **Dock.** Closing the window hides it and the app keeps running (`App::keep_running`).
   A click on the Dock icon, or opening the app again while it runs, always shows the main
   window, restored and in front, whatever else shows (`screen::on_reopen`, given to
   `App::on_reopen`, opening it with `Ui::with_window`); Settings stays as it was and
   comes forward only from its own Settings…. Rune's default reopen would do nothing while
   any window shows and else show the window hidden last, which left Settings the only
-  window a Dock click brought back once it had opened. Hex's Dock reopen likewise always
-  shows its one window (`handle_reopen` in `src/macos_rune.rs`, anomalyco/hex@32934ac).
+  window a Dock click brought back once it had opened.
   `tests/reopen.rs` runs both windows on Rune's headless desktop and sends the reopen.
 - **Notifications and the Dock's signals** (`attune_app::notify`). The main window hands
   its `Notifier` the library's and the final pass's publications at each `poll`, with the
@@ -1373,12 +1356,12 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   `rune-notify` (silent; only a bundled app posts), and draws the bar as the Dock tile's
   content view (the icon with an `NSProgressIndicator` along its foot) and the badge as
   its badge label. `tests/notify.rs` drives the window with a stand-in that records what
-  was asked, posted and shown; Hex has neither notifications nor Dock progress.
+  was asked, posted and shown.
 - **Permissions.** A recording needs the microphone unless it records the other apps
   alone, and system audio unless it records the microphone only. The call app's tap is a Core Audio process tap like the one of
   every app and needs the same System Audio Recording consent, nothing more. `permissions`
-  models them as plain values. `macos/permissions.rs` reads and requests them as Hex
-  does: `AVCaptureDevice` for the microphone, and TCC's System Audio Recording consent,
+  models them as plain values. `macos/permissions.rs` reads and requests them via
+  `AVCaptureDevice` for the microphone, and TCC's System Audio Recording consent,
   or Screen Recording for the ScreenCaptureKit fallback. Nothing is asked at launch.
   The engine factory calls `shell::ensure_recording_allowed` before it opens capture.
   That call asks macOS about any permission not yet decided. If a permission is missing,
@@ -1390,8 +1373,7 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   launch brings the first copy
   forward and exits. The kernel releases the lock when the app exits, so a crash leaves
   no stale lock.
-- **Updates** (`updates.rs`, `macos/update.rs`; scheduled as Hex's `src/updater.rs`).
-  A build names the
+- **Updates** (`updates.rs`, `macos/update.rs`). A build names the
   GitHub repository whose releases it follows (`ATTUNE_RELEASES_REPO` in
   `scripts/app-identity.sh`, stamped by `build-app.sh` as `updates::RELEASES_REPO`);
   without one it never checks. The `attune-updates` thread reads the repository's
@@ -1404,8 +1386,7 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   and older releases quiet (`skipped_version` in `settings.json`) until a newer one, or
   until the person checks. Check for Updates… (the menu) and Check Now (Settings) check
   at once whatever the setting; the menu opens Settings, whose line says "Checking…",
-  then up to date, the release found, or why it could not check, as Hex's menu bar check
-  opens its window. Each answered check saves when it was and the release it found
+  then up to date, the release found, or why it could not check. Each answered check saves when it was and the release it found
   (`last_update_check`, `update_available`): the next launch offers that release at
   once and checks a day after the last answer, else ten seconds after launch. Installing
   downloads the DMG, copies its app beside the installed bundle, checks the copy's
@@ -1431,8 +1412,6 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
 
 ## Capture — `attune-audio`
 
-After Hex's meeting capture (`src/meeting/capture.rs`, `src/meeting/macos.rs`).
-
 - **Continuing a recording** (`Capture::continue_recording`, `AudioWriter::resume`): a
   continued meeting's `audio.wav` is opened for appending; new windows follow its
   samples and stream time continues where it ends. Windows of other tracks than its
@@ -1447,32 +1426,30 @@ After Hex's meeting capture (`src/meeting/capture.rs`, `src/meeting/macos.rs`).
   the engine factory reads. The microphone through cpal: the saved device
   (`CaptureOptions::microphone`, by name) while it is connected, else the system default;
   never opened for All apps only. The system audio on macOS
-  (`CaptureOptions::system_audio`) through a Core Audio process tap: of every app but
-  Attune (Hex's meeting tap),
-  or of the app the call runs in. Linux builds without system audio and says so if asked
+  (`CaptureOptions::system_audio`) through a Core Audio process tap: of every app except
+  Attune, or of the app the call runs in. Linux builds without system audio and says so if asked
   for it.
 - **The call app** (`call_app`). Zoom, Teams, Webex, Slack, Discord, or a browser with a
   call in it, chosen so: an app with a
   process recording from an input is in a call (a call app before a browser); before
   anyone joins, the one call app open is assumed. The app stays while it has audio unless
-  another app is in a call and it is not. Processes belong to apps by Hex's bundle
+  another app is in a call and it is not. Processes belong to apps by a bundle
   identifier table (helpers such as `com.google.Chrome.helper` and `us.zoom.caphost` are
   their app's; Safari's WebKit process is told apart by its name), and the tap is a mono
-  mixdown of the app's processes, as Hex's `BrowserTap`. Once a second the supervisor
+  mixdown of the app's processes. Once a second the supervisor
   asks whether the app or its processes changed (`Input::moved`) and opens the new tap
   before closing the old one. Until a call app is found, and while its tap delivers
   nothing, the track is silence, filled 100 ms behind the clock so the timeline never
   waits on it. The listing and the tap sit behind `call_app::Processes`, so tests run the
   real input and supervisor on a fake. FaceTime is not followed: its call audio runs in
   `avconferenced`; All apps records it.
-- **Supervisors.** Each input runs on its own thread, resampled to 16 kHz there (rubato, as
-  Hex). A device that fails or delivers nothing for 3 s is reopened with backoff from 0.5 s
+- **Supervisors.** Each input runs on its own thread, resampled to 16 kHz there with
+  rubato. A device that fails or delivers nothing for 3 s is reopened with backoff from 0.5 s
   to 5 s, for as long as capture runs; losing one input never stops the other. Once a
   second the supervisor asks whether the input would now choose another device (the
   default moved, the saved one came back) and opens it before dropping the old one.
 - **The capture contract: a packet per track.** Capture keeps the microphone and the
-  system audio apart, as Hex's meeting capture does (two tracks, `src/meeting/capture.rs`
-  at anomalyco/hex@e8cbeb9), so the speaker worker can treat the microphone as "you" and
+  system audio apart as two tracks, so the speaker worker can treat the microphone as "you" and
   the echo check can tell the call's sound in the microphone from the person talking
   over it. What a consumer of `Capture` can rely on:
   - Every 10 ms window goes out as one packet per track the capture has (its inputs'
@@ -1493,7 +1470,7 @@ After Hex's meeting capture (`src/meeting/capture.rs`, `src/meeting/macos.rs`).
   either input still lands in it. Packets are 10 ms (the worker queues are sized for
   10 ms).
 - **Echo.** On a call without headphones the far side's voices reach the microphone too.
-  `attune_core::echo` (Hex's `src/meeting/echo.rs`) compares the two tracks' loudness
+  `attune_core::echo` compares the two tracks' loudness
   over a stretch and says whether microphone speech there is the system audio's bleed
   or the person talking (`EchoEnvelope::hear` takes the packets as capture sends them).
   The session holds the microphone's words for it ("Tracks" above).
@@ -1514,7 +1491,7 @@ After Hex's meeting capture (`src/meeting/capture.rs`, `src/meeting/macos.rs`).
 - **The audio writer.** `CaptureOptions::recording` (or `Capture::record_to`) saves every
   window to a new 32-bit float WAV with a channel per track (channel 0 the microphone,
   channel 1 the system audio; a recording of one track, either, is that one channel), on its own thread, readable only by its owner, placed by
-  stream time (a missed window becomes silence). One stereo file rather than Hex's two
+  stream time (a missed window becomes silence). One stereo file rather than two separate
   files: the final pass's readers already average a file's channels to mono, so they
   read it unchanged, and a later per-track pass can take the channels apart. The header is
   brought up to date whenever the writer catches up, so the file is always a complete WAV;
@@ -1633,8 +1610,8 @@ from another meetings folder reads as it did there.
   citation as its passage's start), written whole by the Live Map that mapped the meeting
   (`MeetingStore::save_topics`) after each of its replies and once more after Stop. The
   lock does not cover it: the Live Map is its only writer, and a final pass holding the
-  lock for minutes never makes it wait. It cites the meeting by time, as Hex keeps its
-  chapters (`Chapter::start_ms`), so the final pass, which keeps the audio's times, leaves
+  lock for minutes never makes it wait. It cites the meeting by stream time, so the final
+  pass, which keeps the audio's times, leaves
   it true with no matcher to carry citations over. A missing or unreadable file (a newer
   version) reads as no topics; the meeting still opens. The rest of the map is in
   optional fields an older build passes over, so version 1 stayed: a file written before
@@ -1696,7 +1673,7 @@ from another meetings folder reads as it did there.
   lock, the recording was interrupted), `interrupted` (being recovered from its audio),
   `live` (saved at Stop; the final pass is to run), `final`, `failed {reason}` (the final
   pass could not run; the transcript stays as it was).
-- **Writes** (after Hex's `src/history.rs`): a temporary file, synced, renamed over the
+- **Writes**: a temporary file, synced, renamed over the
   document, and the folder synced, so after a crash the document is the old one or the new
   one, whole. Files and folders are readable only by their owner.
 - **One writer, no lost edits**: only the holder of the package's lock (`Claim`) saves, and
@@ -1704,8 +1681,8 @@ from another meetings folder reads as it did there.
   refused (`StoreError::Conflict`) and the newer document is kept. The folder is the
   meeting's ID, so a second save can only land in its own folder and a meeting is never
   made twice (`create` refuses a folder that has a document).
-- **In progress**: a reader tries a shared lock on `active.lock` opened read only (Hex's
-  `recorder_holds_lock`): held means recording or finishing; a lock file left behind by a
+- **In progress**: a reader tries a shared lock on `active.lock` opened read only: held
+  means recording or finishing; a lock file left behind by a
   finished owner does not count, and nothing is created. A claim made while a reader holds
   that shared lock waits the moment out; only an owner's lock refuses it (`StoreError::Busy`).
 
@@ -1724,8 +1701,8 @@ from another meetings folder reads as it did there.
   had live; the remaps then resolve the result, so two
   voices the person merged stay one even when the final pass tells them apart. Either failing fails
   the final pass.
-- **Priority** (after Hex's background jobs, `src/transcription/engine.rs`): the session
-  holds `Priority::live()` from Start until the meeting is saved; the final pass waits
+- **Priority**: the session holds `Priority::live()` from Start until the meeting is
+  saved; the final pass waits
   before loading its model and before each piece of audio while any live work holds it. A
   final pass delays the next meeting's live engine by at most one piece (15 to 30 s of
   audio, a fraction of a second on Metal).
@@ -1756,8 +1733,8 @@ from another meetings folder reads as it did there.
 
 ### Imports — `attune_core::import`, `attune_audio::import`, `attune_app::import`
 
-After Hex's audio import (`src/meeting/import.rs`, anomalyco/hex@6fa9f18b: decode on a
-worker, title from the file, then the meeting's usual final pass).
+Imported audio is decoded on a worker thread, titled from the file when no title is given,
+and run through the meeting's usual final pass.
 
 - **When a recording was made** (`Recording::read`): a WAV's
   Broadcast Wave origination (`bext`), else the date in its tags, else a QuickTime or
@@ -1765,8 +1742,8 @@ worker, title from the file, then the meeting's usual final pass).
   time of day; one without a zone is local time, at the offset in force then
   (`Calendar::utc_offset`). Symphonia reads the tags; `import/container.rs` reads `bext`
   and the `moov` box.
-- **Recordings** (`attune_audio::import::decode`): each file's first audio track, by
-  symphonia (MPL-2.0, pure Rust; Hex calls AVFoundation through a Swift bridge), less
+- **Recordings** (`attune_audio::import::decode`): each file's first audio track, decoded
+  with symphonia (MPL-2.0, pure Rust), less
   an AAC encoder's priming and padding (the track's one edit, `elst`, else Apple's
   `iTunSMPB`; symphonia applies neither), mixed to mono and resampled to 16 kHz, joined in the order given into an owner-only float
   WAV in the meetings folder (`.import-<id>.wav`; a leftover is removed when the thread
@@ -1884,8 +1861,7 @@ beside its sessions (`ProjectStore`), read only.
   menu its tooltip says which (a native popup, the sidebar row's, shows no tooltips).
   The CLI refuses a meeting still recording.
 - `Catalog` reads both folders into a `LibrarySnapshot` (newest first), rereading a folder
-  only when the sizes and times of its documents or its lock changed (Hex's meeting
-  `Library` fingerprints). Unreadable folders are listed as skipped, never repaired; two
+  only when the sizes and times of its documents or its lock changed. Unreadable folders are listed as skipped, never repaired; two
   packages with one ID keep the Attune one. A Swift meeting's outcomes that Attune
   wrote (above) take the place of the Swift app's, and their file is in its
   fingerprint. The snapshot lists every project, Attune's and the Swift app's.
@@ -1903,7 +1879,7 @@ beside its sessions (`ProjectStore`), read only.
   with a box that marks it done in that meeting (`Library::edit_outcome`).
 - **Search**: every query word must appear in one field (the
   title, the speakers, one of the person's notes, a section of the current summary, or
-  one passage), ignoring case and accents (Hex's `fold`); up to five hits per meeting,
+  one passage), ignoring case and accents; up to five hits per meeting,
   notes, then the summary, before passages, each with about 120 characters around the
   match. A note's hit (`Field::Note`) carries its time and the passage there (the first
   ending after it), or neither for a note added after the meeting; a summary's
@@ -2048,8 +2024,7 @@ One per app, shared as `Arc<ModelServer>`, keeping strictly one model resident a
   Attune does not yet catch SIGTERM to stop it, so a
   killed app leaves the server running until it is ended by hand.
 - **Output.** The child's stdout and stderr are read on their own threads and
-  written to the log the app chooses, up to 16 MiB per run (after Hex's
-  `read_bounded`); the previous run's log is kept as `*.previous.log`.
+  written to the log the app chooses, up to 16 MiB per run; the previous run's log is kept as `*.previous.log`.
 
 `ServerSettings::from_config` wires the real store and the server
 `find_llama_server` finds: the app bundle's `Contents/Helpers/llama/llama-server`,
@@ -2090,10 +2065,9 @@ Two endpoints over plain HTTP/1.1 on loopback:
 - **Loopback only.** `Endpoint::parse` accepts `localhost` and loopback
   addresses only, so a server the person runs (LM Studio, `llama-server`,
   Ollama) works when it is on this computer, and nothing is sent elsewhere.
-- **HTTP.** Plain HTTP/1.1 over `TcpStream`, after Hex's
-  `src/desktop/opencode_service.rs`: one connection per request, chunked and
-  length-delimited bodies. Hex polls a non-blocking socket with `libc::poll`;
-  this crate has no `unsafe`, so the socket blocks 50 ms at a time instead.
+- **HTTP.** Plain HTTP/1.1 over `TcpStream`: one connection per request, chunked and
+  length-delimited bodies. Because this crate forbids `unsafe`, the socket blocks 50 ms at
+  a time instead of calling `libc::poll`.
 - `check_schema_support` is a probe for servers that ignore the schema;
   `models` lists the server's model IDs.
 
@@ -2146,8 +2120,7 @@ What a meeting has been about so far, kept while it records.
   or at Stop. Every `Timing::summary_cadence` (3) new passages on a topic, and at Stop,
   grown topics refresh their summary and phrase-group title. At Stop: remaining passages
   drain, then one closing pass finishes summaries and titles.
-- **Never in the way.** One thread, `attune-live-map`, after Hex's live chapters worker
-  (`src/meeting/chapters.rs`, anomalyco/hex@8eb6dacc): it subscribes to the session's
+- **Never in the way.** One thread, `attune-live-map`, subscribes to the session's
   publisher, takes the latest snapshot, and calls `ModelServer::decide` on
   `DecisionModel::H2OLightning4B` at `Priority::Background`; the session's thread only
   stores the snapshot for it. It prewarms H2O when recording starts if installed. A failed
@@ -2184,7 +2157,7 @@ What a meeting has been about so far, kept while it records.
   another) are saved in the meeting's package as `topics.json`, so the saved
   meeting keeps them after the final pass, and a crash keeps those of the last reply.
   Stop's requests are the topics' refinement: the last passages get their topics and
-  every grown topic its summary rewritten. Hex's boundary pass after Stop is not needed:
+  every grown topic its summary rewritten. No separate boundary pass after Stop is needed:
   the map gives each passage its topic, so a boundary already falls between passages.
 - **Map Meeting** (`MeetingMapper`, `mapper/on_demand.rs`): a saved Attune meeting with
   passages, no topics, a settled transcript and outcomes not being written offers Map
@@ -2232,9 +2205,8 @@ After a meeting, the built-in model writes what it came to: the action items wit
 took them on and by when, the decisions, the open questions, the risks, and the kinds
 the meeting type looks for (a sales call's pain points, objections, budget and
 competitors), each citing the passages it came from; then a summary under the type's
-headings. The prompts were tuned against eval meetings. Run as Hex writes a meeting's
-notes after
-its final publication (`spawn_summary`, `src/meeting/notes.rs`, anomalyco/hex@c84998d).
+headings. The prompts were tuned against eval meetings and run after the meeting's final
+publication.
 
 - **When**:
   once the Live Map has finished the meeting (`LiveMapper` hands over the type, the
@@ -2426,8 +2398,8 @@ and a real `llama-server` when both are present, and skips otherwise.
 ## The quality check — `attune-quality`
 
 One way to measure the transcript and its speaker labels, the same for every engine and
-setting, so a design choice rests on numbers (the plan's rule: Hex by default, another
-way where it is required or measured better).
+setting, so a design choice rests on numbers (proven defaults first, changed where a
+product requirement or a measurement calls for it).
 
 - **Meetings.** Synthetic or public-dataset only: a folder with `microphone.wav`, for a
   call also `system.wav`, and `reference.tsv` (who said what, when).

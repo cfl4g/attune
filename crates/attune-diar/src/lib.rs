@@ -2,7 +2,7 @@
 //!
 //! - [`SpeakerEngine`] is the `attune-speaker-engine` thread. It owns a
 //!   [`SpeakerModel`] (the backend) for the life of the app and runs its
-//!   work in order, live work first, as Hex's engine thread does.
+//!   work in order, live work first.
 //!   [`SpeakerEngines`] keeps one per speaker model a meeting has used, so
 //!   the live meeting and the final pass can each run the one chosen for
 //!   them ([`Checkpoint::automatic`] unless the person picks another).

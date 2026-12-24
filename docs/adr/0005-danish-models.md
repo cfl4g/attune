@@ -3,8 +3,8 @@
 **In plain English.** Attune transcribes Danish with transcribe.cpp, the engine it
 already uses for English, on every system. Live words come from Nemotron, streamed in
 560 ms chunks. They appear about 0.6 s sooner than Nemotron on FluidAudio at 1,120 ms and
-make slightly fewer errors. The transcript that is kept comes from OpenAI's stock Whisper large-v3
-turbo, which Hex already ships. On Alvenir, the one test set no model here trained on, it
+make slightly fewer errors. The transcript that is kept comes from OpenAI's stock Whisper
+large-v3 turbo (Q8_0 GGUF). On Alvenir, the one test set no model here trained on, it
 gets 11.4 % of words wrong, inside the 12 % target. On FLEURS (13.8 %) and a parliament
 debate (16.2 %) it misses the target. A Danish fine-tune of the same
 model makes fewer errors (7.7 % on Alvenir, through the same code), but nobody hosts it in transcribe.cpp's
@@ -40,8 +40,8 @@ The agreed target for the kept transcript is under about 12 % word errors.
 
 | Role | Model | How |
 | --- | --- | --- |
-| Live draft | Nemotron 3.5 streaming 0.6B, Q8_0 (Hex's pin) | transcribe.cpp stream, `da-DK`, 560 ms chunks (`att_context_right = 6`), 80 ms feeds |
-| Live refinement | Whisper large-v3 turbo, Q8_0 (Hex's pin, `handy-computer/whisper-large-v3-turbo-gguf`) | Each utterance once 1.65 s of quiet or 12 s closes it: the final pass's Danish path over it (Silero, `da`, word times by alignment), its words replacing the draft over the utterance's time |
+| Live draft | Nemotron 3.5 streaming 0.6B, Q8_0 (`handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf` at `53ce288`) | transcribe.cpp stream, `da-DK`, 560 ms chunks (`att_context_right = 6`), 80 ms feeds |
+| Live refinement | Whisper large-v3 turbo, Q8_0 (`handy-computer/whisper-large-v3-turbo-gguf` at `d222c9f`) | Each utterance once 1.65 s of quiet or 12 s closes it: the final pass's Danish path over it (Silero, `da`, word times by alignment), its words replacing the draft over the utterance's time |
 | Final pass | The same Whisper | Silero VAD cuts the audio at pauses into chunks of at most 30 s; text only, `da`, word times by alignment |
 
 One Whisper serves both refinement and the final pass: every final pass loads its models
@@ -110,7 +110,7 @@ transcribe` on the same file. One run each, Apple M5, load average 4 to 11:
 Stock rather than the fine-tune: the fine-tune makes a third fewer word errors on the fair
 set (7.74 % against 11.43 %), but it exists in transcribe.cpp's format only as a file we
 converted, so shipping it means hosting an 886 MB model ourselves. Stock Whisper meets the
-target on the fair set and downloads from the same public repository Hex pins. The FLEURS
+target on the fair set and downloads directly from `handy-computer/whisper-large-v3-turbo-gguf`. The FLEURS
 number (13.58 % in the research) was in the report the decision was made from.
 
 ## Evidence
@@ -223,7 +223,7 @@ build/bin/transcribe-quantize whisper-large-v3-turbo-danish-BF16.gguf \
 
 This gives `whisper-large-v3-turbo-danish-Q8_0.gguf`, 886,381,920 bytes, SHA-256
 `4b216b8e1bf6738b5c67ff5ebd68d712ce36604d70199d493981f10a578e48ac`, byte for byte (checked
-2026-11-09). Hex converts its own fine-tunes the same way (`IVRIT_WHISPER_ARTIFACT`).
+2026-11-09).
 
 Then:
 

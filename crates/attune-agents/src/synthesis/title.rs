@@ -3,11 +3,8 @@
 //! say rather than the transcript, and answers with a title the window
 //! offers. It never sets the title: the person takes it or leaves it.
 //!
-//! Hex's notes writer titles a meeting after its final publication, from a
-//! bounded excerpt of its transcript, and shows that title in place of a
-//! default one; a named meeting keeps its name (`src/meeting/notes.rs`,
-//! anomalyco/hex@8752c0f7). Here the title reads the outcomes and summary
-//! already written, so it costs one short request, and it is only offered.
+//! Reading the outcomes and summary already written costs one short
+//! request, and the result is only offered; a named meeting keeps its name.
 
 use attune_core::outcomes::{Outcome, SectionBody, SummarySection, Written};
 use serde_json::{Value, json};

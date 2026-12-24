@@ -36,7 +36,7 @@ dirs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
-# `renamex_np`, which swaps in an update (as Hex does).
+# `renamex_np`, which swaps in an update.
 libc.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true

@@ -23,8 +23,7 @@
 //!
 //! Before loading the model and before each piece it asks whether to go
 //! on: the finisher waits there while a meeting is live, so the final pass
-//! gives way to the live engine within one piece (Hex's background jobs,
-//! `src/transcription/engine.rs`).
+//! gives way to the live engine within one piece.
 //!
 //! A Danish meeting's live refinement ([`crate::refine`]) runs a final pass
 //! of its own over each finished utterance. Every final pass gets its
@@ -53,8 +52,7 @@ const RATE: usize = SAMPLE_RATE as usize;
 const MIN_PIECE: usize = 15 * RATE;
 /// ...and at this length without one.
 const MAX_PIECE: usize = 30 * RATE;
-/// Parakeet needs this much audio; shorter pieces are padded with silence
-/// (Hex's `MINIMUM_PARAKEET_DURATION`).
+/// Parakeet needs this much audio; shorter pieces are padded with silence.
 const MIN_RUN: usize = RATE * 3 / 2;
 /// The longest Whisper chunk: one Whisper window.
 const MAX_CHUNK: usize = 30 * RATE;
@@ -206,8 +204,7 @@ impl FinalPass {
             }
             let mut piece = samples[start..end].to_vec();
             piece.resize(piece.len().max(MIN_RUN), 0.0);
-            // A new session per run, so one long run's scratch is not kept
-            // (Hex's `OfflineGgufSession::run`).
+            // A new session per run, so one long run's scratch is not kept.
             let mut session = new_session(&model)?;
             if let Some(stop) = stop {
                 session.set_cancel_token(stop);
@@ -322,7 +319,7 @@ impl FinalPass {
         let path = self.artifact(&catalog::SILERO_VAD)?;
         let vad = shared(&LOADED, &path, || {
             quiet_logging();
-            // Silero is small; the CPU runs it, as Hex's speech detector does.
+            // Silero is small; run it on the CPU.
             transcribe_cpp::Model::load_with(
                 &path,
                 &transcribe_cpp::ModelOptions {

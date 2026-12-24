@@ -3,8 +3,7 @@
 ## transcribe.cpp
 
 `transcribe.cpp/` is [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) at
-`2778ae4bf5ca5f394d129a39467f4ad9552dc34f`, the revision Hex pins
-(anomalyco/hex@e8cbeb9, `Cargo.toml` `[patch.crates-io]`), with the patches in
+`2778ae4bf5ca5f394d129a39467f4ad9552dc34f`, with the patches in
 `patches/transcribe.cpp/` applied. The workspace's `Cargo.toml` points both of its
 crates there (`[patch.crates-io]`), so the speech engine and the speaker engine build
 from this copy.
@@ -13,9 +12,8 @@ It holds exactly what transcribe.cpp's Rust crates publish: the `include` list o
 root `Cargo.toml` (the C++ library, ggml and the `-sys` crate) and the safe
 `transcribe-cpp` crate's sources. Its tests, models and reports stay upstream.
 
-Hex carries its transcribe.cpp patches on a branch of its own transcribe.cpp
-repository. Attune keeps no fork: it vendors the source and keeps each change as a
-patch file, written so it can be offered upstream as it is.
+Attune keeps no fork of transcribe.cpp: it vendors the source and keeps each
+change as a patch file, written so it can be offered upstream as it is.
 
 | Patch | What it adds |
 | --- | --- |

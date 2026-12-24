@@ -15,8 +15,7 @@ Accepted, 2026-11-08.
 
 The alternative was a Swift core and a SwiftUI window on FluidAudio (Parakeet and pyannote
 on Core ML and the Neural Engine), WhisperKit and Nemotron, all Apple-only. The question
-was whether Rune should take SwiftUI's place, and whether the core should be Rust, as in
-Hex, the Rust and Rune app by the Rune team.
+was whether Rune should take SwiftUI's place, and whether the core should be Rust.
 
 Two independent research runs answered it, each with a working prototype. A cross-check
 followed: each run judged the other's findings and reran its numbers. Their first verdict was
@@ -26,9 +25,9 @@ conversation, the user also judged the testability case compelling.
 
 ## Decision
 
-- One Rust program: domain core, capture, engines, and a Rune window, copying Hex (see
-  [0002](0002-hex-by-default.md)).
-- Speech runs on transcribe.cpp, Hex's engine, which runs on Metal, Vulkan, CUDA, ROCm and
+- One Rust program: domain core, capture, engines, and a Rune window (see
+  [0002](0002-proven-defaults.md)).
+- Speech runs on transcribe.cpp, which runs on Metal, Vulkan, CUDA, ROCm and
   the CPU.
 - The core is plain Rust. Only small platform bridges are macOS code ([`AGENTS.md`](../../AGENTS.md),
   "Rules the checks enforce"; [`docs/architecture.md`](../architecture.md), "Crates").
@@ -70,7 +69,7 @@ The first words arrive at the same time because the model's look-ahead sets the 
 the engine. No interface can show words sooner: from the end of a sentence to the new
 snapshot took 712 ms (median), 673 ms of it waiting for the recognizer.
 
-**Portability.** Hex builds one command tree on macOS, Linux and Windows. Rune has macOS,
+**Portability.** A single Rust workspace builds on macOS, Linux and Windows. Rune has macOS,
 Win32, X11, Wayland and web backends. Only macOS was measured.
 
 ## Consequences
@@ -93,10 +92,10 @@ Win32, X11, Wayland and web backends. Only macOS was measured.
 - **Rune is pre-release.** It changed fast, with about 50 commits in two days, and takes no
   pull requests. We pin one revision and bump it in its own PR ([`AGENTS.md`](../../AGENTS.md)). A fix we need
   waits on its maintainers or lives in a fork.
-- **Gaps in Rune:** no macOS status item (we bridge AppKit, as Hex does), no web view, and a
+- **Gaps in Rune:** no macOS status item (we bridge AppKit directly), no web view, and a
   text selection drops when the selected text is rewritten.
-- **Swift does not disappear.** Hex carries about 1,200 lines of Swift bridges. Attune needs
-  bridges for permissions, the status item and system audio.
+- **Platform bridges stay small.** Attune needs native macOS bridges for permissions, the
+  status item and system audio.
 - **Open risk:** Vulkan speed on typical Windows laptops with integrated graphics is not
   measured. It decides whether live transcription keeps up off the Mac.
 - **Each Apple-only engine needed a portable replacement:** for Danish

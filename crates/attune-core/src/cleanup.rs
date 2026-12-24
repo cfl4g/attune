@@ -7,10 +7,8 @@
 //! the language model reads after a meeting are cleaned; the saved
 //! transcript and the JSON export keep every word the model heard.
 //!
-//! Hex strips English fillers from a dictation (`src/dictation/filler_words.rs`,
-//! anomalyco/hex@3e69978e) and keeps "er" and "um" in other languages;
-//! this list differs because it covers Danish too and leaves out "er"
-//! (Danish for "is") itself.
+//! Covers both English and Danish fillers, leaving out "er" (Danish for
+//! "is").
 
 /// Hesitations dropped wherever they stand, English and Danish. Not "er":
 /// it is Danish for "is".

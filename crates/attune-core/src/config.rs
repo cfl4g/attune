@@ -4,9 +4,8 @@
 
 use std::path::PathBuf;
 
-/// Plays this WAV file at real-time pace instead of opening an audio device,
-/// as Hex's `HEX_AUDIO_FIXTURE` (`src/audio/fixture.rs`). Synthetic or public
-/// audio only: never a real meeting.
+/// Plays this WAV file at real-time pace instead of opening an audio device.
+/// Synthetic or public audio only: never a real meeting.
 pub const AUDIO_FIXTURE: &str = "ATTUNE_AUDIO_FIXTURE";
 /// With [`AUDIO_FIXTURE`], plays this second WAV file as the system audio, the
 /// other side of a call, so a call's two tracks are two files. Synthetic or
@@ -66,9 +65,8 @@ pub struct Config {
     pub swift_meetings_dir: Option<PathBuf>,
     /// [`SPEAKER_MODEL`]: the speaker backend to record with.
     pub speaker_model: Option<String>,
-    /// The POSIX locale (`LC_ALL`, else `LC_MESSAGES`, else `LANG`, as Hex
-    /// reads it in `system_language`, `src/desktop/i18n.rs`): the system's
-    /// language where the platform has no other way to say it.
+    /// The POSIX locale (`LC_ALL`, else `LC_MESSAGES`, else `LANG`): the
+    /// system's language where the platform has no other way to say it.
     pub locale: Option<String>,
 }
 

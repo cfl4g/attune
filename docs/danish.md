@@ -22,7 +22,7 @@ in the same language even after a restart.
   skipped, and the one being heard is cancelled, so the final pass starts at once and
   replaces every live word anyway.
 - **After Stop**, the Danish transcript that is kept comes from OpenAI's Whisper large-v3
-  turbo, the file Hex ships: 11.4 % of words wrong on Alvenir, inside the 12 % target,
+  turbo (Q8_0 GGUF): 11.4 % of words wrong on Alvenir, inside the 12 % target,
   but 13.8 % on FLEURS and 16.2 % on a 20-minute debate. A Danish
   fine-tune of Whisper makes fewer errors but would need hosting; ADR 0005 says how to
   bring it back.
@@ -37,9 +37,9 @@ in the same language even after a restart.
 
 | Role | Model | Pinned file |
 | --- | --- | --- |
-| Live | NVIDIA Nemotron 3.5 ASR Streaming 0.6B, Q8_0 (OpenMDW-1.1) | Hex's pin: `handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf` at `53ce288`, 751,094,240 bytes, SHA-256 `b94545b3…d988089c` |
-| Final pass | OpenAI Whisper large-v3 turbo, Q8_0 (MIT) | Hex's pin: `handy-computer/whisper-large-v3-turbo-gguf` at `d222c9f`, 886,381,824 bytes, SHA-256 `d5e65f2b…e6bd17448` |
-| Speech finder for the final pass | Silero VAD v6.2 | Hex's pin: `handy-computer/silero-vad-v6.2-gguf` at `a9b2d61`, 1,241,056 bytes |
+| Live | NVIDIA Nemotron 3.5 ASR Streaming 0.6B, Q8_0 (OpenMDW-1.1) | `handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf` at `53ce288`, 751,094,240 bytes, SHA-256 `b94545b3…d988089c` |
+| Final pass | OpenAI Whisper large-v3 turbo, Q8_0 (MIT) | `handy-computer/whisper-large-v3-turbo-gguf` at `d222c9f`, 886,381,824 bytes, SHA-256 `d5e65f2b…e6bd17448` |
+| Speech finder for the final pass | Silero VAD v6.2 | `handy-computer/silero-vad-v6.2-gguf` at `a9b2d61`, 1,241,056 bytes |
 
 `attune-asr`'s `catalog` holds the pins; each file downloads on first use into the models
 folder and is checked against its size and SHA-256.
@@ -57,17 +57,16 @@ times come from the stream's token rows, placed where the speech is, as for Engl
 - 560 ms chunks: 1,120 ms shows first words about 0.6 s
   later, past the 1.5 s target, and 320 ms makes more errors (30.9 % against 29.9 % on
   FLEURS) and slips into other languages more (53 sentences against 44), for 0.2 s.
-  Hex never sets it and streams at transcribe.cpp's default.
+  (transcribe.cpp's default chunk size is 1,040 ms.)
 - Long windows: a window ends at the first pause after 60 s, or at 120 s. Nemotron's
   cache carries what it heard across pauses, and every new stream starts cold. Cut at
   every pause, as the English model is, FLEURS came out at 32.5 % word errors and 60 of
   930 sentences with foreign words; streamed through, 29.9 % and 44. The limit keeps a
   stream's token list, which every
   update reads, from growing through a long meeting.
-- Hex's stream guards (a language switch inside a clip, a dropped phrase, trailing
-  silence) send a dictation clip to a whole-clip run instead. A meeting's live stream has
-  no such fallback, and the final pass replaces the live words anyway, so they are not
-  copied.
+- No dictation-style stream fallback: a meeting's live stream does not fall back to a
+  whole-clip run on language switches, dropped phrases, or trailing silence, because the
+  final pass replaces the live words anyway.
 
 **Final pass** (`FinalPass`, Danish): Silero finds the speech; its segments join into
 chunks of at most 30 s, cut only between segments; each chunk is one Whisper window,

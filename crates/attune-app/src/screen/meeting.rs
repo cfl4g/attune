@@ -13,11 +13,6 @@
 //! Attune meeting whose final pass has run takes edits: a Swift
 //! meeting is read only, and a live transcript is still to be replaced.
 //!
-//! The header, its actions and the dismissible notice follow Hex's meeting
-//! detail (`detail`, `copy_action` and `overflow` in
-//! `src/rune_ui/meetings.rs`, and `dismissible_error_panel` in
-//! `src/rune_ui/lists.rs`, anomalyco/hex@e8cbeb9).
-//!
 //! Opening a meeting reads nothing from disk: the library already holds it
 //! as read, and the list builds only the rows near the viewport.
 
@@ -402,8 +397,7 @@ fn gone(p: Paint) -> El {
         )
 }
 
-/// The title over when it was, then Copy and Export (Hex's
-/// `card_header`).
+/// The title over when it was, then Copy and Export.
 fn header(
     ui: &Ui,
     page: &MeetingPage,
@@ -473,7 +467,7 @@ fn header(
                 .key("export-button"),
         )
         .build_moving(Placement::BottomEnd, p, layer);
-    // Hex's `overflow`: what changes how the meeting reads.
+    // Overflow menu: what changes how the meeting reads.
     let more = KitMenu::new(keys::MORE)
         .gutter(4.0)
         .min_width(220.0)
@@ -818,8 +812,7 @@ fn voices_row(
         .child(el().pt(9.0).pr(10.0).child(toggle))
 }
 
-/// Why an edit or export did not happen, until dismissed (Hex's
-/// `dismissible_error_panel`).
+/// Why an edit or export did not happen, until dismissed.
 fn notice(p: Paint, title: &str, detail: &str) -> El {
     let d = &p.k.c.danger;
     row()

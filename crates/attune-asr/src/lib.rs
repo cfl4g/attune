@@ -6,19 +6,15 @@
 //! timings. Implements [`attune_core::engine::SpeechRecognizer`] and
 //! [`attune_core::finish::FinalTranscriber`].
 //!
-//! Built the way Hex runs transcribe.cpp (anomalyco/hex@e8cbeb9):
-//!
 //! - [`SpeechEngine`]: one thread owns the model, loads and prewarms it on
 //!   `prepare`, opens a new native session for each stream, and unloads it
-//!   when idle (`src/transcription/engine.rs`, `gguf_session.rs`,
-//!   `src/parakeet.rs`).
+//!   when idle.
 //! - [`LiveRecognizer`]: one meeting's recognizer, of its language's
 //!   [`LiveModel`]. It cuts the audio into windows at pauses, streams each
 //!   through the engine, and turns the stream's token rows into words with
-//!   start and end times (`src/transcription/stream.rs`, `pause_segmenter.rs`).
+//!   start and end times.
 //! - [`catalog`]: the models, pinned by revision and SHA-256, downloaded on
-//!   first use into the app's support directory (`artifacts.rs`, `models.rs`,
-//!   `src/net/download.rs`).
+//!   first use into the app's support directory.
 //! - [`FinalPass`]: the final transcript after Stop, from saved audio; the
 //!   core's finisher runs it as a `FinalTranscriber`. Danish live words are
 //!   refined with it too, utterance by utterance (`refine.rs`).

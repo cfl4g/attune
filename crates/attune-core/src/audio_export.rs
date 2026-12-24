@@ -29,8 +29,6 @@
 //! under a hidden name and renamed over it once complete, so a cancelled
 //! or failed export leaves nothing, and an existing file is replaced only
 //! by a finished one. The package is only read.
-//!
-//! Hex has no audio export (it exports Markdown); this is Attune's own.
 
 use std::fmt;
 use std::fs::{self, OpenOptions};

@@ -1,6 +1,4 @@
-//! The window, in Hex's design system (`view` and `sidebar`
-//! in Hex's `src/rune_ui.rs` and `src/rune_ui/sidebar.rs`,
-//! anomalyco/hex@7093b03f): the title bar across the top ([`titlebar`]),
+//! The window: the title bar across the top ([`titlebar`]),
 //! the sidebar (New meeting, Search and Recents) on the window's deep
 //! background beside a raised panel that shows one page, and the status bar
 //! along the bottom ([`statusbar`]). The pages:
@@ -21,9 +19,9 @@
 //! publishes them; the window shows what it published and sends speaker
 //! edits back, as it does with the session.
 //!
-//! The look follows Hex's design system (`style`).
+//! The look is defined in [`crate::style`].
 //!
-//! What keeps it smooth, after Hex and Rune's own rules:
+//! What keeps it smooth:
 //! - `poll` returns true only when the session published a new revision,
 //!   the filter changed, or the person scrolled to or from the latest words.
 //! - The level meter, the clock and the beam's shares are live values
@@ -658,8 +656,7 @@ pub struct Ui {
     /// partway up a meeting.
     reveal: Option<PassageId>,
     /// The paint the view was last built with, for rows built after it
-    /// (Rune builds lazy rows from state alone). Hex has no lazy list to
-    /// copy here.
+    /// (Rune builds lazy rows from state alone).
     paint: Cell<Option<Paint>>,
     /// Where the selected tab and sidebar rows were laid out, as the view
     /// last read them, for the markers that glide to them.
@@ -2307,7 +2304,7 @@ impl Ui {
 }
 
 /// `AppSpec::setup`: a published change wakes the window, whose `poll` then
-/// takes it (Hex's `RuntimeHandle::subscribe`).
+/// takes it.
 pub fn setup(ui: &mut Ui, waker: Waker) {
     if let Some(session) = &ui.session {
         let waker = waker.clone();
@@ -2469,7 +2466,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let p = Paint::new(cx.system_dark(), cx.env().scale, cx.is_reduced_motion());
     ui.paint.set(Some(p));
     ui.marks.set(Marks::read(ui, cx));
-    // Menus mount above the page (rune-kit overlays), as in Hex's `view`.
+    // Menus mount above the page (rune-kit overlays).
     let mut layer = Vec::new();
     let titlebar = titlebar::titlebar(ui, p, cx.chrome_insets(), &mut layer);
     project::dialog(ui, p, &mut layer);
@@ -2491,7 +2488,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         .transition(p.page_transition())
         .child(page);
     // The page in a raised panel beside the sidebar, on the window's deep
-    // background (Hex's `view`), between the title bar and the status bar.
+    // background, between the title bar and the status bar.
     // Keep this full-window frame free of multi-layer blurred shadows so live
     // transcript updates do not overdraw a window-sized shadow every frame.
     let panel = col()
@@ -2514,8 +2511,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         .w_full()
         .h_full()
         .fill(p.k.c.bg_deep)
-        // Hover is instant everywhere below, kit controls included (Hex's
-        // design system, rule 5).
+        // Hover is instant everywhere below, kit controls included.
         .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
         .child(titlebar)
         .child(
@@ -2554,10 +2550,7 @@ pub fn on_focus(ui: &mut Ui, focused: bool, _tx: &mut Tx) {
 /// front, whatever else of the app shows; the Settings window comes forward
 /// only from its own Settings… or ⌘,. Rune's default would instead do
 /// nothing while any window shows, and else show the window hidden last, so
-/// after Settings had opened the Dock brought only Settings back. Hex's Dock
-/// reopen likewise always shows its window (`handle_reopen` in
-/// `src/macos_rune.rs`, anomalyco/hex@32934ac); Hex has one window with
-/// Settings as a page of it, Attune a window of its own for Settings.
+/// after Settings had opened the Dock brought only Settings back.
 /// Without a window to open (a probe), Rune's default runs.
 pub fn on_reopen(ui: &mut Ui, _has_visible_windows: bool, _tx: &mut Tx) -> bool {
     let Some(open) = &ui.window else {

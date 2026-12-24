@@ -1,6 +1,6 @@
 # Danish speech-to-text benchmark
 
-Compares Danish transcription for Attune: transcribe.cpp models (the engine Hex uses, at the revision Hex pinned then) against a reference Danish path (FluidAudio Nemotron live draft, WhisperKit with a Danish Whisper fine-tune for refinement and the final pass).
+Compares Danish transcription for Attune: transcribe.cpp models (at pinned revision `2778ae4b`) against a reference Danish path (FluidAudio Nemotron live draft, WhisperKit with a Danish Whisper fine-tune for refinement and the final pass).
 
 This is a record, not a gate. It ran on 2026-11-08/09 and its conclusions are in [ADR 0005](../../docs/adr/0005-danish-models.md) and [`docs/danish.md`](../../docs/danish.md); nothing here runs in `scripts/check`, and the numbers in `results/` are not expected to reproduce on today's engines. `tcpp-bench` keeps its own `Cargo.lock` and is not a workspace member.
 

@@ -2,14 +2,13 @@
 //! Swift Attune's, read only), a catalog of them, and a search over their
 //! titles, speakers, notes, current summaries and transcripts.
 //!
-//! - [`Catalog`] reads the folders. After Hex's meeting `Library`
-//!   (`src/meeting/query.rs`, anomalyco/hex@e8cbeb9): a folder is read again
-//!   only when the sizes and times of the files it is read from, or whether
-//!   its lock is held, have changed; unreadable folders are listed as
-//!   skipped, never repaired.
+//! - [`Catalog`] reads the folders: a folder is read again only when the
+//!   sizes and times of the files it is read from, or whether its lock is
+//!   held, have changed; unreadable folders are listed as skipped, never
+//!   repaired.
 //! - The search: every query word must appear in one field, ignoring case
-//!   and accents
-//!   (Hex's `fold`); up to five hits per meeting, newest meeting first.
+//!   and accents (`fold`); up to five hits per meeting, newest meeting
+//!   first.
 //! - Projects ([`crate::projects`]): Attune's own, which the person
 //!   makes, renames, edits and deletes here ([`Library::create_project`],
 //!   [`Library::save_project`], [`Library::delete_project`]), and the Swift
@@ -366,7 +365,7 @@ impl LibrarySnapshot {
     }
 
     /// A meeting by its full ID or a unique prefix of at least six
-    /// characters (Hex's `Library::meeting`).
+    /// characters.
     pub fn find(&self, text: &str) -> Result<&MeetingSummary, String> {
         let text = text.trim().to_lowercase();
         if let Some(meeting) = self.meetings.iter().find(|m| m.id.0.to_string() == text) {
@@ -473,7 +472,7 @@ impl LibrarySnapshot {
     }
 }
 
-/// Lowercase, accents removed (NFKD without combining marks): Hex's `fold`.
+/// Lowercase, accents removed (NFKD without combining marks).
 pub fn fold(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for character in text.chars() {

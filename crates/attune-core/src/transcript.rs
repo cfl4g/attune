@@ -51,8 +51,7 @@ pub struct SpeakerId(pub u32);
 
 impl SpeakerId {
     /// The person at this computer: on a call, the microphone track's one
-    /// voice, as Hex labels it (`src/meeting/transcript.rs`,
-    /// anomalyco/hex@e8cbeb9). Never a diarizer's ID.
+    /// voice. Never a diarizer's ID.
     pub const YOU: SpeakerId = SpeakerId(u32::MAX);
 }
 

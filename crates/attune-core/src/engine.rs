@@ -2,7 +2,7 @@
 //! the speech recognizer and the diarizer.
 //!
 //! Each engine runs on a thread of its own that owns it and feeds it audio in
-//! order (Hex's `src/transcription/engine.rs` owns its model the same way).
+//! order.
 //! The traits are synchronous: `feed` takes one packet and returns what the
 //! engine decided, so an engine is a plain value that tests drive directly.
 //! The session's owner thread (`session::spawn`) does the threading.
@@ -19,8 +19,7 @@ use crate::transcript::{SpeakerRemap, SpeakerSegment, Word};
 
 /// Which track a packet belongs to.
 ///
-/// A call is two tracks, as Hex records one (`src/meeting/capture.rs`,
-/// anomalyco/hex@e8cbeb9): the microphone (the person at this computer) and
+/// A call is two tracks: the microphone (the person at this computer) and
 /// the system audio (the other side). Capture sends each 10 ms window as one
 /// packet per track, all with the same start and length, the microphone's
 /// first, in this order; a track whose device gave nothing for a stretch is
@@ -40,8 +39,8 @@ pub enum AudioKind {
 
 /// A run of mono PCM samples and where it starts in stream time.
 ///
-/// Sources mix to mono before sending, as Hex's capture does. Samples are
-/// shared, so one packet reaches every consumer without a copy.
+/// Sources mix to mono before sending. Samples are shared, so one packet
+/// reaches every consumer without a copy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioPacket {
     pub kind: AudioKind,

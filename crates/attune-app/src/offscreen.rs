@@ -1,6 +1,6 @@
 //! Renders drawn the way the window draws them, for golden screenshots and
-//! headless checks: sRGB blending into a non-sRGB target, as Hex's
-//! `src/rune_ui/offscreen.rs`. Text uses Rune's `FontSmoothing::Off`, which
+//! headless checks: sRGB blending into a non-sRGB target. Text uses Rune's
+//! `FontSmoothing::Off`, which
 //! is arithmetic on outlines and the same on every OS, so a golden made on a
 //! Mac matches a Linux render within the comparison's tolerance.
 
@@ -40,8 +40,7 @@ pub fn runtime_of<S: 'static>(
 }
 
 /// One GPU device for every render in this process, used one render at a
-/// time: Hex found parallel Vulkan devices crash Mesa (`gpu()` in Hex's
-/// `src/rune_ui/tests.rs`). `None` without an adapter.
+/// time: parallel Vulkan devices crash Mesa. `None` without an adapter.
 pub fn gpu() -> Option<std::sync::MutexGuard<'static, Gpu>> {
     static GPU: std::sync::OnceLock<Option<std::sync::Mutex<Gpu>>> = std::sync::OnceLock::new();
     GPU.get_or_init(|| {

@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 REPO="https://github.com/anomalyco/transcribe.cpp"
-# The revision Hex pins (anomalyco/hex@e8cbeb9, Cargo.toml [patch.crates-io]).
+# Pinned upstream transcribe.cpp revision.
 REV="2778ae4bf5ca5f394d129a39467f4ad9552dc34f"
 DEST="vendor/transcribe.cpp"
 PATCHES="vendor/patches/transcribe.cpp"

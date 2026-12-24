@@ -1,7 +1,6 @@
 //! A meeting's transcript from its tracks: the microphone's ledger and, on
 //! a call, the system audio's, merged into one list of turns and passages
-//! by time, as Hex merges its "You" and "Them" tracks (`rolling_view` in
-//! `src/meeting/transcript.rs`, anomalyco/hex@e8cbeb9).
+//! by time.
 //!
 //! On a call without headphones the microphone hears the other side too, and
 //! its recognizer writes those words a second time. Each microphone turn is
@@ -34,12 +33,11 @@ pub const SYSTEM_TURNS: TurnId = TurnId(1 << 40);
 
 /// How far past a microphone turn's end both tracks' levels must reach
 /// before the echo check judges it, and how far around it the other side's
-/// words are compared: Hex's echo window (`ECHO_WINDOW_MS`).
+/// words are compared.
 pub const ECHO_SETTLE: Duration = Duration::from_millis(1_500);
 
-/// Bleed lags the system audio that causes it and rings on after it (Hex's
-/// reverberation allowance, `REVERB_FRAMES`): the system audio counts as
-/// talking over a turn this long before it starts too.
+/// Bleed lags the system audio that causes it and rings on after it: the
+/// system audio counts as talking over a turn this long before it starts too.
 const BLEED_LAG: Duration = Duration::from_millis(200);
 
 /// What the echo check says about a stretch of microphone words.

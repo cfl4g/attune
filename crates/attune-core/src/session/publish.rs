@@ -1,5 +1,5 @@
 //! How the session hands its state to the UI: the shared
-//! [`crate::publish::Publisher`] (Hex's runtime publication) holding
+//! [`crate::publish::Publisher`] holding
 //! [`SessionSnapshot`]s. The owner thread builds a snapshot after each input
 //! and publishes it only when something a reader sees changed.
 

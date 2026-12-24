@@ -4,9 +4,7 @@
 //!
 //! It never holds up a meeting. The session saves the live transcript and
 //! is done; the finisher then works through its queue in the background,
-//! and yields to live work as Hex's engine makes background work yield to
-//! dictation (`Command::Background` in `src/transcription/engine.rs`,
-//! anomalyco/hex@e8cbeb9): before each piece of audio it waits while any
+//! and yields to live work: before each piece of audio it waits while any
 //! meeting is preparing, recording or stopping ([`Priority`]). So a final
 //! pass delays the next meeting's live engine by at most one piece.
 //!

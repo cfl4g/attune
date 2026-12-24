@@ -5,16 +5,13 @@
 //! (`attune_core::import`), and the final pass transcribes it.
 //!
 //! A recording is ordered by when it was made, the date the file itself
-//! gives (a WAV's
-//! `bext`, its tags, a QuickTime movie's `mvhd`; with a time of day, a time
-//! without a zone being local) or else when the file was created; files
-//! without either follow by name. And after Hex's audio import (`src/meeting/import.rs` and
-//! `src/meeting_import.swift`, anomalyco/hex@6fa9f18b): the file streams
-//! through in blocks to a 16 kHz mono float WAV, so a long recording is
-//! never held whole, and a quit stops it between blocks.
+//! gives (a WAV's `bext`, its tags, a QuickTime movie's `mvhd`; with a time
+//! of day, a time without a zone being local) or else when the file was
+//! created; files without either follow by name. The file streams through in
+//! blocks to a 16 kHz mono float WAV, so a long recording is never held
+//! whole, and a quit stops it between blocks.
 //!
-//! Where it differs: Hex decodes with AVFoundation; this
-//! decodes with symphonia, pure Rust and already in the app through Rune's
+//! Decoding uses symphonia, pure Rust and already in the app through Rune's
 //! audio, so it builds and is tested on Linux too and needs no Swift
 //! bridge. It reads the audio of AAC, ALAC, MP3, FLAC, Vorbis, Opus and PCM
 //! in M4A, MP4, MOV, MP3, WAV, AIFF, CAF, Ogg and WebM files; not a video's
@@ -452,8 +449,8 @@ impl Decoder {
         Ok(Decoder::Other(decoder, None))
     }
 
-    /// `packet`'s sound, every channel mixed down, as Hex's converter
-    /// downmixes; `None` for a damaged packet.
+    /// `packet`'s sound, every channel mixed down to mono; `None` for a
+    /// damaged packet.
     fn mono(
         &mut self,
         packet: &symphonia::core::formats::Packet,

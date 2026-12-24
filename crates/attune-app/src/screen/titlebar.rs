@@ -15,9 +15,7 @@
 //!   open, and the side panel's toggle.
 //!
 //! Rune draws no title bar of its own here (`App::titlebar`): the window's
-//! buttons sit over this one, and pressing its background moves the window
-//! (Hex's `title_bar` in `src/rune_ui/sidebar.rs`, anomalyco/hex@7093b03f,
-//! which does it for the sidebar and the pane header).
+//! buttons sit over this one, and pressing its background moves the window.
 
 use attune_core::meeting::{Origin, Status};
 use attune_core::session::{Command, Phase};
@@ -382,7 +380,7 @@ fn queue_badge(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
 
 /// Record; or, while a meeting runs, Pause or Resume and Stop beside the
 /// input level, in one tray. Record is the
-/// screen's one accent (Hex's design system, rule 3). When one set of
+/// screen's one accent. When one set of
 /// controls replaces another, each morphs into the next in place while the
 /// tray glides to its new width (`Paint::morph_transition`).
 fn transport(ui: &Ui, p: Paint) -> Option<El> {

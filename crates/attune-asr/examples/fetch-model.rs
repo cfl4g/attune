@@ -2,8 +2,8 @@
 //! (`ATTUNE_MODELS_DIR`, else the app's support directory) and prints their
 //! paths: each language's live model and final pass (Parakeet Unified and
 //! v3 for English; Nemotron 3.5, Whisper and Silero for Danish)
-//! and both speaker models (Nemotron 3 Diarization and Sortformer). CI runs it before the tests, as Hex's CI
-//! runs `hex model install`.
+//! and both speaker models (Nemotron 3 Diarization and Sortformer). CI runs
+//! it before the tests.
 
 use attune_asr::catalog;
 use attune_core::config::Config;

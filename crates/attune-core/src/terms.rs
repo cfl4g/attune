@@ -3,11 +3,9 @@
 //!
 //! Recognition takes them two ways. The speech engines that can are biased
 //! toward them (`attune_asr`: Parakeet's vocabulary rescoring, Whisper's
-//! context prompt, as Hex feeds its vocabulary in
-//! `src/transcription/gguf_session.rs`, anomalyco/hex@c84998d). Then every
-//! recognizer's words are spelled as the person spells them
-//! ([`Terms::spell`]), which catches what biasing
-//! leaves in another case, hyphenation or split into words.
+//! context prompt). Then every recognizer's words are spelled as the person
+//! spells them ([`Terms::spell`]), which catches what biasing leaves in
+//! another case, hyphenation or split into words.
 //!
 //! A meeting's package keeps the terms it was recorded with
 //! (`meeting.json`), so the final pass and a recovered meeting use them too.

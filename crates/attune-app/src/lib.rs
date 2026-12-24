@@ -27,8 +27,7 @@
 //! - [`updates`]: the daily check for a newer release, and installing it.
 //!
 //! `main.rs` wires them to the session: one process, with Rune and the status
-//! item on the main thread and the session and engines on their own threads,
-//! as Hex's `src/macos_rune.rs`.
+//! item on the main thread and the session and engines on their own threads.
 
 pub mod biometrics;
 pub mod call_prompt;
@@ -81,7 +80,7 @@ pub fn spec() -> AppSpec<Ui> {
         poll: Some(screen::poll),
         on_key: Some(screen::on_key),
         min_size: Some(MIN_SIZE),
-        // OpenCode's faces, as Hex's window loads them.
+        // OpenCode's faces.
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
         ..AppSpec::new("Attune", SIZE, scenes::initial, screen::view)

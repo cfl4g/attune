@@ -3,14 +3,12 @@
 //! access and adds reminders, and nothing else: it never fetches, changes
 //! or removes one.
 //!
-//! After Hex's EventKit bridge (`src/calendar.swift`,
-//! anomalyco/hex@a7548271): one store, made only once access is wanted;
-//! the request blocks a background thread until the person answers; and
-//! a grant in this process counts even while EventKit's status still says
-//! "not determined", which it can until the app relaunches. Attune sends
-//! the same messages with `objc2`, as its other macOS calls do, so the
-//! build compiles no second language. Hex asks for full access to
-//! events; this asks for full access to reminders
+//! One store, made only once access is wanted; the request blocks a
+//! background thread until the person answers; and a grant in this process
+//! counts even while EventKit's status still says "not determined", which it
+//! can until the app relaunches. Attune calls EventKit with `objc2`, as its
+//! other macOS calls do, so the build compiles no second language. This asks
+//! for full access to reminders
 //! (`requestFullAccessToRemindersWithCompletion:`, macOS 14, below the
 //! bundle's minimum of 15): reminders have no add-only access.
 
@@ -36,7 +34,7 @@ const ENTITY_REMINDER: usize = 1;
 #[derive(Default)]
 pub struct EventKit {
     store: Option<Retained<AnyObject>>,
-    /// This process's request was granted (Hex's `grantedHere`).
+    /// This process's request was granted.
     granted_here: bool,
 }
 

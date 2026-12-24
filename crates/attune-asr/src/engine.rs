@@ -1,28 +1,25 @@
 //! The thread that owns the loaded speech model and runs all of its
-//! inference, as Hex's `src/transcription/engine.rs` does
-//! (anomalyco/hex@e8cbeb9).
+//! inference.
 //!
 //! transcribe.cpp's `Stream` borrows its `Session`, so a stream lives inside
-//! a function on the thread that owns them. Hex runs each live stream that
-//! way (`with_stream` in `src/transcription/gguf_session.rs`): the engine
-//! thread takes a stream's input from a channel until it ends. Copied here:
+//! a function on the thread that owns them: the engine thread takes a
+//! stream's input from a channel until it ends.
 //!
 //! - One thread owns the model. A meeting's recognizer reaches it through a
 //!   [`SpeechEngine`] handle; the model stays loaded across meetings.
 //! - One live model at a time ([`LiveModel`]): by default Parakeet Unified
 //!   for English and Nemotron 3.5 for Danish, or the one the person picked
-//!   ([`crate::SpeechModel`]). The engine holds one, as Hex's engine holds
-//!   its one active model; a meeting with another unloads it and loads its
-//!   own while that meeting prepares.
+//!   ([`crate::SpeechModel`]). A meeting with another unloads the current
+//!   model and loads its own while that meeting prepares.
 //! - Load and prewarm on [`SpeechEngine::prepare`]: eight seconds of silence
 //!   through a stream of the live shape, so the GPU compiles every window
-//!   shape before the first word (Hex's `STREAM_PREWARM_SAMPLES`). Skipped
-//!   when the model ran within the last minute.
+//!   shape before the first word. Skipped when the model ran within the last
+//!   minute.
 //! - A new native session after every stream, so scheduler scratch sized by
 //!   one stream never outlives it.
-//! - Metal on macOS with one CPU thread for the decoder (Hex's
-//!   `session_options`); the CPU elsewhere. The patched transcribe.cpp keeps
-//!   the weights resident on Metal for three minutes after a run.
+//! - Metal on macOS with one CPU thread for the decoder; the CPU elsewhere.
+//!   The patched transcribe.cpp keeps the weights resident on Metal for three
+//!   minutes after a run.
 //! - Unload after a stretch with no work, and reload on the next request.
 
 use std::path::PathBuf;
@@ -44,19 +41,15 @@ use crate::vocabulary::Slot;
 use crate::words::Token;
 
 /// How the English model streams: 5.6 s of history, 560 ms chunks and 560 ms
-/// of look-ahead (`[70, 7, 7]` in 80 ms encoder frames).
-/// Hex streams at transcribe.cpp's default 1,040 ms, which showed first words
-/// about 0.9 s later.
+/// of look-ahead (`[70, 7, 7]` in 80 ms encoder frames). transcribe.cpp's
+/// default 1,040 ms chunks showed first words about 0.9 s later.
 pub const CHUNK_MS: i32 = 560;
 /// Nemotron's look-ahead in 80 ms encoder frames: 6 gives 560 ms chunks, so
 /// first words show about 1.0 s after speech starts, against 1.6 s at
 /// 1,120 ms (13), with no more errors (29.9 %
-/// against 31.8 % on FLEURS Danish). Hex never sets it, so it streams at
-/// transcribe.cpp's default.
+/// against 31.8 % on FLEURS Danish).
 pub const NEMOTRON_LOOKAHEAD_FRAMES: i32 = 6;
-/// The locales Nemotron's language prompt takes for English and Danish
-/// (Hex's `NEMOTRON_3_5_LOCALES`, `src/transcription/artifacts.rs`,
-/// anomalyco/hex@e117dbe0).
+/// The locales Nemotron's language prompt takes for English and Danish.
 const NEMOTRON_ENGLISH: &str = "en-US";
 const NEMOTRON_DANISH: &str = "da-DK";
 /// Whether Nemotron's decoder is held to the language by a forced prefix
@@ -190,16 +183,15 @@ impl LiveModel {
 }
 /// 8 s of audio reaches every window shape a stream uses (the left context
 /// grows to 5.6 s), so the kernels compile while preparing, not on the first
-/// words (Hex's `STREAM_PREWARM_SAMPLES`).
+/// words.
 const PREWARM_SAMPLES: usize = 8 * SAMPLE_RATE as usize;
 /// A run this recent left the weights resident, so a prewarm would only
-/// repeat work (Hex's `RECENT_RUN`).
+/// repeat work.
 const RECENT_RUN: Duration = Duration::from_secs(60);
-/// How long the model stays loaded with nothing to do, as Hex's default for
-/// Labs › Unload model when idle.
+/// How long the model stays loaded with nothing to do.
 pub const UNLOAD_AFTER: Duration = Duration::from_secs(3 * 60);
-/// How long dropping the engine waits for its thread to free the model
-/// (Hex's `SHUTDOWN_DEADLINE`). Only a wedged native run reaches it.
+/// How long dropping the engine waits for its thread to free the model.
+/// Only a wedged native run reaches it.
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Where the engine finds its models and how long it keeps one.
@@ -244,9 +236,8 @@ enum StreamInput {
 /// shares the thread. Dropping the last handle stops it and waits until the
 /// model is freed: ggml's Metal device aborts the process at exit
 /// (`GGML_ASSERT([rsets->data count] == 0)`) if a model is still loaded
-/// when `exit` runs its static destructors, as Hex's
-/// `src/desktop/process_exit.rs` explains. The app should still end with
-/// `_exit` as Hex does, for native threads it does not own.
+/// when `exit` runs its static destructors. The app should still end with
+/// `_exit` for native threads it does not own.
 #[derive(Clone)]
 pub struct SpeechEngine {
     shared: Arc<Shared>,
@@ -486,7 +477,7 @@ impl Worker {
             return Ok(());
         }
         let silence = vec![0.0; PREWARM_SAMPLES];
-        // A warm-up takes no terms (Hex's `RunKind::takes_vocabulary`).
+        // A warm-up takes no terms.
         self.with_stream(&Terms::default(), |stream| {
             stream.feed(&silence)?;
             stream.finalize().map(drop)
@@ -570,7 +561,7 @@ impl Worker {
     }
 
     /// Runs `drive` on a stream of the live shape, then replaces the session
-    /// so the stream's buffers and scratch are released (Hex's `with_stream`).
+    /// so the stream's buffers and scratch are released.
     fn with_stream<R>(
         &mut self,
         terms: &Terms,
@@ -605,8 +596,8 @@ fn stream_error(error: transcribe_cpp::Error) -> EngineError {
     EngineError(format!("speech recognition failed: {error}"))
 }
 
-/// Loads a model on Metal on macOS (and refuses a fallback, as Hex's
-/// `Parakeet::load_from` does) and on the CPU elsewhere.
+/// Loads a model on Metal on macOS (refusing a CPU fallback) and on the CPU
+/// elsewhere.
 pub(crate) fn load_model(path: &std::path::Path) -> Result<transcribe_cpp::Model, EngineError> {
     quiet_logging();
     let backend = if cfg!(target_os = "macos") {
@@ -642,8 +633,7 @@ pub(crate) fn load_model(path: &std::path::Path) -> Result<transcribe_cpp::Model
 }
 
 /// On a GPU only the per-token decoder runs on the CPU, and spinning ggml
-/// workers stall it under load, so it keeps to the calling thread (Hex's
-/// `session_options`).
+/// workers stall it under load, so it keeps to the calling thread.
 pub(crate) fn new_session(
     model: &transcribe_cpp::Model,
 ) -> Result<transcribe_cpp::Session, EngineError> {
@@ -666,8 +656,7 @@ pub(crate) fn new_session(
         .map_err(|e| EngineError(format!("could not open a speech session: {e}")))
 }
 
-/// transcribe.cpp logs every load and run to stderr; Hex turns it off unless
-/// diagnosing.
+/// transcribe.cpp logs every load and run to stderr; turned off by default.
 pub(crate) fn quiet_logging() {
     static QUIET: Once = Once::new();
     QUIET.call_once(transcribe_cpp::disable_logging);

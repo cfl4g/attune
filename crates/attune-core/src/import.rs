@@ -7,9 +7,8 @@
 //!   package's `audio.wav`, and the meeting is saved [`Stage::Live`] with no
 //!   words yet, so the final pass, which runs on saved audio, transcribes it
 //!   and tells its speakers apart, and recovery finishes it after a quit.
-//!   As Hex imports an audio file (`src/meeting/import.rs`,
-//!   anomalyco/hex@6fa9f18b): the meeting is written as a recording's would
-//!   be, and the existing final pass does the rest.
+//!   The meeting is written as a recording's would be, and the existing
+//!   final pass does the rest.
 //! - **Transcripts**: Attune Markdown and Attune JSON, which Attune's
 //!   own exports also are close enough to be read as; the meeting is saved
 //!   [`Stage::Final`],

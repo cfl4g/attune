@@ -1,10 +1,10 @@
-# 0003. How Hex gets smooth motion, and the UI rules we adopt
+# 0003. Smooth motion and Attune's UI rules
 
-**In plain English.** Hex feels smooth because its view code almost never runs while
+**In plain English.** A Rune window feels smooth when its view code almost never runs while
 something moves or scrolls, and when its data changes, the screen changes in one frame.
-Rune does the first part for every app; Hex adds the discipline. We copy that discipline
-and measure it the way the user experiences it: at the pace of a real meeting, with the
-real engines running, from inside the app.
+Rune provides the rendering foundation. Attune pairs it with strict UI rules and measures
+smoothness the way the user experiences it: at the pace of a real meeting, with the real
+engines running, from inside the app.
 
 ## Status
 
@@ -18,11 +18,7 @@ probe drove the window with bursts of updates far faster than any meeting. That 
 what people see, so the bar moved to meeting pace: a replayed meeting, new words about
 every half second, and the real engines running.
 
-Two independent research runs read Hex's source (at anomalyco/hex@24eb49c and @534b342)
-and Rune's, and one ran Hex's signed 3.3.0 release. Neither measured how much each
-mechanism contributes.
-
-## What Hex does
+## How smooth motion works
 
 **Rune gives every app the base:**
 
@@ -33,7 +29,7 @@ mechanism contributes.
 - Scrolling moves what is already built and does not run the view.
 - One draw call per frame.
 
-**Hex adds discipline:**
+**App-level UI discipline:**
 
 - Named springs per gesture, with shorter exits.
 - Hover is instant everywhere. A list row selects on the press.
@@ -43,8 +39,8 @@ mechanism contributes.
   (`wake_after`), not polled every frame.
 - All real work runs on named threads. The runtime publishes state only when it changed.
 - Reduced Motion is respected.
-- Benchmarks drive the real window through its accessibility tree and record p50 and p95,
-  dropped frames, CPU and GPU per gesture.
+- Benchmarks drive the real window and record p50 and p95, dropped frames, CPU and GPU per
+  gesture.
 
 ## Decision
 
@@ -57,7 +53,7 @@ The window follows these rules ([`docs/architecture.md`](../architecture.md), "T
    are Rune live values that a worker thread sets.
 3. **The transcript is lazy.** Rune's `virtual_rows` builds only rows near the viewport.
    Each row is keyed by passage and memoised on the whole passage.
-4. **Motion follows Hex's design system**: named springs, shorter exits, instant hover,
+4. **Motion follows Attune's design system**: named springs, shorter exits, instant hover,
    action on press, and Reduce Motion respected.
 5. **Heavy work never runs on the main thread.** Models are prewarmed before recording
    starts.
@@ -67,13 +63,12 @@ The window follows these rules ([`docs/architecture.md`](../architecture.md), "T
 
 **The bar:** no visible hitch during any animation (scrolling, the Jump to latest glide,
 rows appearing, drafts settling, panels, the meter), and movement starts on the next frame
-after input. Dropped-frame counts under bursts are not the gate.
+after input. Dropped-frame counts under synthetic bursts do not fail this bar.
 
 ## Evidence
 
 - **Screen capture cannot judge 120 Hz.** It saw about 98 distinct frames a second against
   120 display-link ticks on a smooth test layer. So the app measures its own frames.
-- **Hex at rest** used 1.5 % of one core and 296 MB with its settings window open.
 - **A memo keyed on less than the passage shows stale words.** A row memoised on text length
   kept the old word when a correction had the same length. `replay_same_turn_alpha_to_bravo`
   guards it.
@@ -93,7 +88,7 @@ after input. Dropped-frame counts under bursts are not the gate.
 
 In the same runs, 504 of 505 inputs moved the transcript in the first frame after them.
 Input to that frame's refresh: p50 18.9 ms, worst 36 ms. Words appeared 1.80 s after their
-speech began (median); the session and window add about 50 ms of that.
+speech began (median), and the session and window add about 50 ms of that.
 
 - **Busy Mac, same probe:** missed refreshes recur at the speech model's 560 ms chunk
   period. The main thread is waiting for a drawable while the model uses the GPU. With the
@@ -115,7 +110,7 @@ speech began (median); the session and window add about 50 ms of that.
   marker in each of its two lists (New meeting and Search, then the scrolling Recents), so
   it glides between rows of one list and fades from one list to the other. To bring back
   one glide across both, put a single marker in the sidebar's column placed with
-  `Cx::window_layout` of the selected row; that read runs the view again on every frame the
+  `Cx::window_layout` of the selected row. That read runs the view again on every frame the
   sidebar scrolls, so measure a sidebar scroll first. A shared-element flight
   (`El::matched`) draws above the rows while it flies and hides their labels, so it does
   not fit.

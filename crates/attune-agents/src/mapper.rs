@@ -4,11 +4,9 @@
 //! about each settled passage via [`decision::Mapper`], saves topics and map
 //! details in the meeting package, and publishes the map for the window.
 //!
-//! The thread follows Hex's live chapters worker (`LiveChapters` and
-//! `chapter_while_recording` in `src/meeting/chapters.rs`,
-//! anomalyco/hex@8eb6dacc): it owns its state, reads the published
-//! transcript rather than the recorder's, and hands the window a fresh copy
-//! when it changes. Each settled passage goes in its own `/v1/systemone`
+//! The thread owns its state, reads the published transcript rather than
+//! the recorder's, and hands the window a fresh copy when it changes. Each
+//! settled passage goes in its own `/v1/systemone`
 //! request with the small `map` state; at Stop it drains any remaining
 //! passages and asks for closing summaries and final topic titles. The
 //! passages read without fillers and repeats
@@ -19,9 +17,7 @@
 //! the meeting's topics and the rest of its map (the loops it closed, the
 //! themes, the agenda's progress) in its package (`topics.json`,
 //! `MeetingStore::save_topics`), by stream time, so the saved meeting keeps
-//! them once the final pass has replaced its transcript: Hex's recorder
-//! keeps its live chapters in the meeting's manifest the same way
-//! (`record_chapters` in `src/meeting.rs`, anomalyco/hex@8eb6dacc).
+//! them once the final pass has replaced its transcript.
 //!
 //! A saved meeting that is continued is mapped from where it was: its saved
 //! passages count as read, its saved topics stay first in what is saved and

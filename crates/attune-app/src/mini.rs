@@ -8,10 +8,8 @@
 //! the status item's Mini Window or the title bar's button opens it, a
 //! non-activating panel (`MacWindowOptions::nonactivating_panel`), so it
 //! floats on every Space and showing it never takes focus from the call.
-//! Hex opens its own floating panels the same way (`launcher_panel` in
-//! Rune's `windows.rs`, which Hex's HUD builds on). Opening it minimises the
-//! main window; Open Attune closes it and brings the main window back, and
-//! so does the main
+//! Opening it minimises the main window; Open Attune closes it and brings the
+//! main window back, and so does the main
 //! window coming back from the Dock (`screen::on_focus`).
 //!
 //! It reads the session's snapshot and the shared [`Meters`] clock, as the

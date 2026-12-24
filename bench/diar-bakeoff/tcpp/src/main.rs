@@ -5,8 +5,8 @@
 //!   tcpp-diar <sortformer-low|sortformer-high|sortformer-vhigh|multitalker>
 //!             <model.gguf> <meeting.wav> <metal|cpu> [--threads N] [--cuts S,S,..]
 //!
-//! Model loading follows Hex (src/transcription/local_transcriber.rs):
-//! explicit backend, memory-mapped weights, one session per run.
+//! Model loading uses an explicit backend, memory-mapped weights, and one
+//! session per run.
 use serde_json::{Value, json};
 use std::time::Instant;
 use transcribe_cpp::*;

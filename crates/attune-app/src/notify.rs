@@ -36,7 +36,7 @@
 //! Neither ever takes focus, bounces the icon or plays a sound. All of it
 //! goes through a [`Desktop`]: UserNotifications and the Dock tile in the
 //! app (`macos/desktop.rs`), a stand-in in tests, so no test posts a
-//! notification or touches the Dock. Hex has neither; the notifications
+//! notification or touches the Dock. The notifications
 //! are Rune's (`rune-notify`, which Rune's own apps post with).
 
 use std::collections::{HashMap, HashSet};

@@ -1,6 +1,5 @@
 //! One Attune at a time: two would share capture, and later the meetings
-//! folder. It takes an advisory lock on a file, as Hex does
-//! (`src/desktop/instance.rs`, anomalyco/hex@e8cbeb9); the kernel releases it
+//! folder. It takes an advisory lock on a file; the kernel releases it
 //! when the process exits or crashes, so a crash never leaves a stale lock.
 //! The file stays; only the lock matters.
 //!
