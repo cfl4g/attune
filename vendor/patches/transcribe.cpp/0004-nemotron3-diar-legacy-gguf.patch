@@ -1,31 +1,22 @@
-Subject: Support Attune's pinned nemotron-3-diarization-F16.gguf and mmap weight loading
+Subject: Support Attune's pinned nemotron-3-diarization-F16.gguf directly in graph with mmap weights
 
 Upstream transcribe.cpp 0.6.0's nemotron3_diar loader expects fused
 attn.qkv.weight, 3D diar.upsample.conv.weight, embedded frontend tensors,
 and stt.nemotron3_diar.aosc.* / encoder.* KV keys, and allocates an
 anonymous backend buffer instead of using load_common::load_weights (mmap).
 
-Add a load-time compatibility path for Attune's existing pinned
+Add a compatibility path for Attune's existing pinned
 nemotron-3-diarization-F16.gguf (split Q/K/V, 3-tap upsample weights,
-stream.* KVs) while keeping upstream's schema primary, and switch
+stream.* KVs) that executes split Q/K/V and 3-tap upsample directly in
+the ggml graph with zero extra weight buffer allocation, and switch
 Nemotron3DiarModel to load_common::load_weights (WeightStorage) like
-sortformer so weights memory-map on Metal instead of adding ~190 MiB to
-peak memory footprint.
+sortformer so weights memory-map on Metal.
 
 diff --git a/src/arch/nemotron3_diar/model.cpp b/src/arch/nemotron3_diar/model.cpp
-index 1984551..a0ab622 100644
+index 1984551..c6ca6df 100644
 --- a/src/arch/nemotron3_diar/model.cpp
 +++ b/src/arch/nemotron3_diar/model.cpp
-@@ -50,12 +50,16 @@ Nemotron3DiarModel::~Nemotron3DiarModel() {
-     if (f32_buffer != nullptr) {
-         transcribe::safe_buffer_free(f32_buffer);
-     }
-+    if (legacy_ctx != nullptr) {
-+        ggml_free(legacy_ctx);
-+    }
-+    if (legacy_buffer != nullptr) {
-+        transcribe::safe_buffer_free(legacy_buffer);
-+    }
+@@ -53,9 +53,7 @@ Nemotron3DiarModel::~Nemotron3DiarModel() {
      if (ctx_meta != nullptr) {
          ggml_free(ctx_meta);
      }
@@ -36,7 +27,132 @@ index 1984551..a0ab622 100644
      for (auto it = plan.scheduler_list.rbegin(); it != plan.scheduler_list.rend(); ++it) {
          transcribe::safe_backend_free(*it);
      }
-@@ -618,14 +622,16 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+@@ -148,42 +146,57 @@ ggml_tensor * build_block(ggml_context *               ctx,
+     const int64_t Bn = x->ne[2];
+ 
+     // ---- attention ----
+-    ggml_tensor * h   = layer_norm(ctx, x, b.norm1_w, b.norm1_b, hp.enc_ln_eps);
+-    ggml_tensor * qkv = ggml_mul_mat(ctx, b.attn_qkv_w, h);  // [3d, T, B], rows [q | k | v]
+-
+-    // NeMo: w_qkv(x).view(B, T, 3, H, D) -> q/k/v each head-major [D, H, T, B].
+-    // q and k are adjacent in every qkv row, so one strided view covers both
+-    // ([D, 2H, T, B]) and a single RoPE rotates them: rotate_half (NEOX) over
+-    // all D dims, positions 0..T-1 over the concat (t_q == t_k, no cache
+-    // offset), theta rope_base. Reading strided views instead of contiguous
+-    // copies is value-identical (same per-element math, same dot products).
+-    const size_t  es = ggml_element_size(qkv);
+-    ggml_tensor * qk = ggml_view_4d(ctx, qkv, D, 2 * H, T, Bn, D * es, qkv->nb[1], qkv->nb[2], 0);
+-    qk = ggml_rope_ext(ctx, qk, positions, nullptr, static_cast<int>(D), GGML_ROPE_TYPE_NEOX, 0, hp.enc_rope_base, 1.0f,
+-                       0.0f, 1.0f, 0.0f, 0.0f);  // contiguous [D, 2H, T, B]
+-    // [D, T, H, B] views into the rotated q|k (heads 0..H-1 = q, H..2H-1 = k).
+-    ggml_tensor * q = ggml_view_4d(ctx, qk, D, T, H, Bn, qk->nb[2], qk->nb[1], qk->nb[3], 0);
+-    ggml_tensor * k = ggml_view_4d(ctx, qk, D, T, H, Bn, qk->nb[2], qk->nb[1], qk->nb[3], H * qk->nb[1]);
+-
+-    // Full attention (sync batch 1: no padding mask), scale 1/sqrt(D).
++    ggml_tensor * h     = layer_norm(ctx, x, b.norm1_w, b.norm1_b, hp.enc_ln_eps);
+     const float   scale = 1.0f / std::sqrt(static_cast<float>(D));
+     ggml_tensor * o     = nullptr;
+-    if (use_flash) {
+-        // Flash path: F32 K/V, no mask; V [D, T, H, B] as a strided view.
+-        ggml_tensor * v =
+-            ggml_view_4d(ctx, qkv, D, T, H, Bn, qkv->nb[1], D * es, qkv->nb[2], static_cast<size_t>(2) * d * es);
+-        o = ggml_flash_attn_ext(ctx, q, k, v, nullptr, scale, 0.0f, 0.0f);  // [D, H, T, B]
+-        o = ggml_reshape_3d(ctx, o, d, T, Bn);
++    if (b.attn_qkv_w != nullptr) {
++        ggml_tensor * qkv = ggml_mul_mat(ctx, b.attn_qkv_w, h);  // [3d, T, B], rows [q | k | v]
++
++        // NeMo: w_qkv(x).view(B, T, 3, H, D) -> q/k/v each head-major [D, H, T, B].
++        const size_t  es = ggml_element_size(qkv);
++        ggml_tensor * qk = ggml_view_4d(ctx, qkv, D, 2 * H, T, Bn, D * es, qkv->nb[1], qkv->nb[2], 0);
++        qk = ggml_rope_ext(ctx, qk, positions, nullptr, static_cast<int>(D), GGML_ROPE_TYPE_NEOX, 0, hp.enc_rope_base,
++                           1.0f, 0.0f, 1.0f, 0.0f, 0.0f);  // contiguous [D, 2H, T, B]
++        ggml_tensor * q = ggml_view_4d(ctx, qk, D, T, H, Bn, qk->nb[2], qk->nb[1], qk->nb[3], 0);
++        ggml_tensor * k = ggml_view_4d(ctx, qk, D, T, H, Bn, qk->nb[2], qk->nb[1], qk->nb[3], H * qk->nb[1]);
++
++        if (use_flash) {
++            ggml_tensor * v =
++                ggml_view_4d(ctx, qkv, D, T, H, Bn, qkv->nb[1], D * es, qkv->nb[2], static_cast<size_t>(2) * d * es);
++            o = ggml_flash_attn_ext(ctx, q, k, v, nullptr, scale, 0.0f, 0.0f);  // [D, H, T, B]
++            o = ggml_reshape_3d(ctx, o, d, T, Bn);
++        } else {
++            ggml_tensor * kq = ggml_mul_mat(ctx, k, q);  // [T_k, T_q, H, B]
++            kq               = ggml_soft_max_ext(ctx, kq, nullptr, scale, 0.0f);
++            ggml_tensor * v =
++                ggml_view_4d(ctx, qkv, D, H, T, Bn, D * es, qkv->nb[1], qkv->nb[2], static_cast<size_t>(2) * d * es);
++            ggml_tensor * v_t = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));  // [T, D, H, B]
++            o                 = ggml_mul_mat(ctx, v_t, kq);                        // [D, T_q, H, B]
++            o                 = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));  // [D, H, T, B]
++            o                 = ggml_reshape_3d(ctx, o, d, T, Bn);
++        }
+     } else {
+-        ggml_tensor * kq = ggml_mul_mat(ctx, k, q);  // [T_k, T_q, H, B]
+-        kq               = ggml_soft_max_ext(ctx, kq, nullptr, scale, 0.0f);
+-        // v^T [T, D, H, B] straight from the qkv view in one copy.
+-        ggml_tensor * v =
+-            ggml_view_4d(ctx, qkv, D, H, T, Bn, D * es, qkv->nb[1], qkv->nb[2], static_cast<size_t>(2) * d * es);
+-        ggml_tensor * v_t = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));  // [T, D, H, B]
+-        o                 = ggml_mul_mat(ctx, v_t, kq);                        // [D, T_q, H, B]
+-        o                 = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));  // [D, H, T, B]
+-        o                 = ggml_reshape_3d(ctx, o, d, T, Bn);
++        ggml_tensor * q = ggml_reshape_4d(ctx, ggml_mul_mat(ctx, b.attn_q_w, h), D, H, T, Bn);
++        ggml_tensor * k = ggml_reshape_4d(ctx, ggml_mul_mat(ctx, b.attn_k_w, h), D, H, T, Bn);
++        ggml_tensor * v = ggml_reshape_4d(ctx, ggml_mul_mat(ctx, b.attn_v_w, h), D, H, T, Bn);
++        q = ggml_rope_ext(ctx, q, positions, nullptr, static_cast<int>(D), GGML_ROPE_TYPE_NEOX, 0, hp.enc_rope_base,
++                          1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
++        k = ggml_rope_ext(ctx, k, positions, nullptr, static_cast<int>(D), GGML_ROPE_TYPE_NEOX, 0, hp.enc_rope_base,
++                          1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
++        q = ggml_permute(ctx, q, 0, 2, 1, 3);  // [D, T, H, B]
++        k = ggml_permute(ctx, k, 0, 2, 1, 3);  // [D, T, H, B]
++        if (use_flash) {
++            v = ggml_permute(ctx, v, 0, 2, 1, 3);  // [D, T, H, B]
++            o = ggml_flash_attn_ext(ctx, q, k, v, nullptr, scale, 0.0f, 0.0f);
++            o = ggml_reshape_3d(ctx, o, d, T, Bn);
++        } else {
++            ggml_tensor * kq  = ggml_mul_mat(ctx, k, q);  // [T_k, T_q, H, B]
++            kq                = ggml_soft_max_ext(ctx, kq, nullptr, scale, 0.0f);
++            ggml_tensor * v_t = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));  // [T, D, H, B]
++            o                 = ggml_mul_mat(ctx, v_t, kq);                        // [D, T_q, H, B]
++            o                 = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));  // [D, H, T, B]
++            o                 = ggml_reshape_3d(ctx, o, d, T, Bn);
++        }
+     }
+     o = linear(ctx, b.attn_out_w, o, b.attn_out_b);
+     x = ggml_add(ctx, x, o);
+@@ -267,13 +280,26 @@ StepBuild build_step_graph(ggml_context *               ctx,
+     sb.enc_proj     = e;
+ 
+     // upsample_hidden: Conv1d(hd, hd*up, k=3, pad=1) over time, then
+-    // (T, up, hd) -> (up*T, hd). im2col (F32) + mul_mat keeps channels in ne0.
+-    ggml_tensor * e_t  = ggml_cont(ctx, ggml_permute(ctx, e, 1, 0, 2, 3));                             // [T_cat, hd, B]
+-    ggml_tensor * cols = ggml_im2col(ctx, w.upsample_w, e_t, 1, 0, 1, 0, 1, 0, false, GGML_TYPE_F32);  // [3*hd, T, B]
+-    ggml_tensor * kern =
+-        ggml_reshape_2d(ctx, w.upsample_w, w.upsample_w->ne[0] * w.upsample_w->ne[1], w.upsample_w->ne[2]);
+-    ggml_tensor * c = ggml_mul_mat(ctx, kern, cols);  // [hd*up, T_cat, B]
+-    c               = ggml_add(ctx, c, w.upsample_b);
++    // (T, up, hd) -> (up*T, hd).
++    ggml_tensor * c = nullptr;
++    if (w.upsample_w != nullptr) {
++        ggml_tensor * e_t  = ggml_cont(ctx, ggml_permute(ctx, e, 1, 0, 2, 3));  // [T_cat, hd, B]
++        ggml_tensor * cols =
++            ggml_im2col(ctx, w.upsample_w, e_t, 1, 0, 1, 0, 1, 0, false, GGML_TYPE_F32);  // [3*hd, T, B]
++        ggml_tensor * kern =
++            ggml_reshape_2d(ctx, w.upsample_w, w.upsample_w->ne[0] * w.upsample_w->ne[1], w.upsample_w->ne[2]);
++        c = ggml_add(ctx, ggml_mul_mat(ctx, kern, cols), w.upsample_b);  // [hd*up, T_cat, B]
++    } else {
++        ggml_tensor * a0   = ggml_mul_mat(ctx, w.upsample_tap0_w, e);  // [hd*up, T_cat, B]
++        ggml_tensor * a1   = ggml_mul_mat(ctx, w.upsample_tap1_w, e);
++        ggml_tensor * a2   = ggml_mul_mat(ctx, w.upsample_tap2_w, e);
++        ggml_tensor * prev = ggml_pad_ext(ctx, a0, 0, 0, 1, 0, 0, 0, 0, 0);
++        prev               = ggml_view_3d(ctx, prev, prev->ne[0], T_cat, Bn, prev->nb[1], prev->nb[2], 0);
++        ggml_tensor * next = ggml_pad_ext(ctx, a2, 0, 0, 0, 1, 0, 0, 0, 0);
++        next               = ggml_view_3d(ctx, next, next->ne[0], T_cat, Bn, next->nb[1], next->nb[2], next->nb[1]);
++        c                  = ggml_add(ctx, ggml_add(ctx, ggml_add(ctx, a1, prev), next), w.upsample_b);
++        c                  = ggml_cont(ctx, c);
++    }
+     sb.sub_conv     = c;
+     // Channel block j of frame t is output frame up*t + j: a pure reshape.
+     ggml_tensor * u = ggml_reshape_3d(ctx, c, hd, up * T_cat, Bn);
+@@ -618,14 +644,16 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
          cfg.normalize    = hp.fe_normalize;
          cfg.pad_mode     = "constant";
          cfg.window_type  = "hann_symmetric";
@@ -61,7 +177,7 @@ index 1984551..a0ab622 100644
          }
          m->mel.emplace(cfg);
      }
-@@ -647,18 +653,67 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+@@ -647,14 +675,8 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
      transcribe::flash::apply_env_overrides(enc_flash, dec_flash);
      m->use_flash = enc_flash;
  
@@ -78,67 +194,43 @@ index 1984551..a0ab622 100644
          st != TRANSCRIBE_OK) {
          return st;
      }
- 
-+    // Pack legacy split Q/K/V and 3-tap upsample weights into the fused tensors
-+    // expected by build_block / build_step_graph.
-+    if (m->weights.upsample_w == nullptr && m->weights.upsample_tap0_w != nullptr) {
-+        const size_t n_pack = m->weights.blocks.size() + 1;
-+        ggml_init_params ip{ n_pack * ggml_tensor_overhead() + 1024, nullptr, /*no_alloc=*/true };
-+        m->legacy_ctx = ggml_init(ip);
-+        if (m->legacy_ctx == nullptr) {
-+            return TRANSCRIBE_ERR_BACKEND;
-+        }
-+        const int64_t d  = hp.enc_d_model;
-+        const int64_t hd = hp.head_d_model;
-+        const int64_t up = hp.upsample_factor;
-+        for (size_t i = 0; i < m->weights.blocks.size(); ++i) {
-+            auto & b     = m->weights.blocks[i];
-+            b.attn_qkv_w = ggml_new_tensor_2d(m->legacy_ctx, b.attn_q_w->type, d, 3 * d);
-+        }
-+        m->weights.upsample_w =
-+            ggml_new_tensor_3d(m->legacy_ctx, m->weights.upsample_tap0_w->type, 3, hd, hd * up);
-+        m->legacy_buffer = ggml_backend_alloc_ctx_tensors(m->legacy_ctx, m->plan.primary);
-+        if (m->legacy_buffer == nullptr) {
-+            return TRANSCRIBE_ERR_BACKEND;
-+        }
-+        ggml_backend_buffer_set_usage(m->legacy_buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
-+        std::vector<uint8_t> buf_a;
-+        std::vector<uint8_t> buf_b;
-+        std::vector<uint8_t> buf_c;
-+        std::vector<uint8_t> packed;
-+        for (auto & b : m->weights.blocks) {
-+            const size_t nb = ggml_nbytes(b.attn_q_w);
-+            packed.resize(3 * nb);
-+            ggml_backend_tensor_get(b.attn_q_w, packed.data(), 0, nb);
-+            ggml_backend_tensor_get(b.attn_k_w, packed.data() + nb, 0, nb);
-+            ggml_backend_tensor_get(b.attn_v_w, packed.data() + 2 * nb, 0, nb);
-+            ggml_backend_tensor_set(b.attn_qkv_w, packed.data(), 0, packed.size());
-+        }
-+        {
-+            const size_t nb = ggml_nbytes(m->weights.upsample_tap0_w);
-+            const size_t es = ggml_type_size(m->weights.upsample_tap0_w->type);
-+            buf_a.resize(nb);
-+            buf_b.resize(nb);
-+            buf_c.resize(nb);
-+            ggml_backend_tensor_get(m->weights.upsample_tap0_w, buf_a.data(), 0, nb);
-+            ggml_backend_tensor_get(m->weights.upsample_tap1_w, buf_b.data(), 0, nb);
-+            ggml_backend_tensor_get(m->weights.upsample_tap2_w, buf_c.data(), 0, nb);
-+            packed.resize(3 * nb);
-+            const size_t n_elem = static_cast<size_t>(hd) * static_cast<size_t>(hd * up);
-+            for (size_t idx = 0; idx < n_elem; ++idx) {
-+                std::memcpy(packed.data() + (3 * idx + 0) * es, buf_a.data() + idx * es, es);
-+                std::memcpy(packed.data() + (3 * idx + 1) * es, buf_b.data() + idx * es, es);
-+                std::memcpy(packed.data() + (3 * idx + 2) * es, buf_c.data() + idx * es, es);
-+            }
-+            ggml_backend_tensor_set(m->weights.upsample_w, packed.data(), 0, packed.size());
-+        }
-+    }
-+
-     // Host copy of the learned AOSC silence embedding (compress runs on host).
-     m->sil_emb_host.resize(static_cast<size_t>(hp.enc_d_model));
-     ggml_backend_tensor_get(m->weights.sil_emb, m->sil_emb_host.data(), 0, m->sil_emb_host.size() * sizeof(float));
+@@ -682,11 +704,14 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+         const bool                  on_cpu  = m->plan.primary_kind == transcribe::BackendKind::Cpu;
+         const bool                  promote = env_set("TRANSCRIBE_NEMOTRON3_DIAR_F32_WEIGHTS") ||
+                                               (on_cpu && !env_set("TRANSCRIBE_NEMOTRON3_DIAR_NATIVE_BF16"));
+-        if (on_cpu && m->weights.upsample_w->type != GGML_TYPE_F32) {
++        if (on_cpu && m->weights.upsample_w != nullptr && m->weights.upsample_w->type != GGML_TYPE_F32) {
+             slots.push_back(&m->weights.upsample_w);  // F16 conv kernel: always on CPU
+         }
+         if (promote) {
+             auto add = [&](ggml_tensor ** t) {
++                if (*t == nullptr) {
++                    return;
++                }
+                 const bool half = (*t)->type == GGML_TYPE_BF16 || (*t)->type == GGML_TYPE_F16;
+                 if (half && std::find(slots.begin(), slots.end(), t) == slots.end()) {
+                     slots.push_back(t);
+@@ -695,12 +720,18 @@ transcribe_status load_weights(Loader & loader, const transcribe_model_load_para
+             add(&m->weights.pre_encode_proj_w);
+             for (auto & b : m->weights.blocks) {
+                 add(&b.attn_qkv_w);
++                add(&b.attn_q_w);
++                add(&b.attn_k_w);
++                add(&b.attn_v_w);
+                 add(&b.attn_out_w);
+                 add(&b.ff_in_w);
+                 add(&b.ff_out_w);
+             }
+             add(&m->weights.enc_proj_w);
+             add(&m->weights.upsample_w);
++            add(&m->weights.upsample_tap0_w);
++            add(&m->weights.upsample_tap1_w);
++            add(&m->weights.upsample_tap2_w);
+             add(&m->weights.fc1_w);
+             add(&m->weights.spk_head_w);
+         }
 diff --git a/src/arch/nemotron3_diar/nemotron3_diar.h b/src/arch/nemotron3_diar/nemotron3_diar.h
-index ef1342e..2ba4bd7 100644
+index ef1342e..2d2209e 100644
 --- a/src/arch/nemotron3_diar/nemotron3_diar.h
 +++ b/src/arch/nemotron3_diar/nemotron3_diar.h
 @@ -11,6 +11,7 @@
@@ -149,7 +241,7 @@ index ef1342e..2ba4bd7 100644
  #include "transcribe-diarize.h"
  #include "transcribe-mel.h"
  #include "transcribe-model.h"
-@@ -33,13 +34,15 @@ struct Nemotron3DiarModel final : public transcribe_model {
+@@ -33,7 +34,7 @@ struct Nemotron3DiarModel final : public transcribe_model {
  
      ggml_context *          ctx_meta = nullptr;
      transcribe::BackendPlan plan;
@@ -158,16 +250,6 @@ index ef1342e..2ba4bd7 100644
  
      // F32 copies of the BF16 / F16 matmul weights (CPU default; see load()),
      // so every matmul runs with F32 activations like the fp32-compute
-     // reference. The original tensors stay resident in backend_buffer.
--    ggml_context *        f32_ctx    = nullptr;
--    ggml_backend_buffer_t f32_buffer = nullptr;
-+    ggml_context *        f32_ctx       = nullptr;
-+    ggml_backend_buffer_t f32_buffer    = nullptr;
-+    ggml_context *        legacy_ctx    = nullptr;
-+    ggml_backend_buffer_t legacy_buffer = nullptr;
- 
-     // Host copy of the learned AOSC silence embedding (compress runs on host).
-     std::vector<float> sil_emb_host;
 diff --git a/src/arch/nemotron3_diar/weights.cpp b/src/arch/nemotron3_diar/weights.cpp
 index 2cf9b2b..3ab28d2 100644
 --- a/src/arch/nemotron3_diar/weights.cpp

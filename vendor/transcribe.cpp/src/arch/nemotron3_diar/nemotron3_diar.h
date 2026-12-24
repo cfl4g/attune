@@ -39,10 +39,8 @@ struct Nemotron3DiarModel final : public transcribe_model {
     // F32 copies of the BF16 / F16 matmul weights (CPU default; see load()),
     // so every matmul runs with F32 activations like the fp32-compute
     // reference. The original tensors stay resident in backend_buffer.
-    ggml_context *        f32_ctx       = nullptr;
-    ggml_backend_buffer_t f32_buffer    = nullptr;
-    ggml_context *        legacy_ctx    = nullptr;
-    ggml_backend_buffer_t legacy_buffer = nullptr;
+    ggml_context *        f32_ctx    = nullptr;
+    ggml_backend_buffer_t f32_buffer = nullptr;
 
     // Host copy of the learned AOSC silence embedding (compress runs on host).
     std::vector<float> sil_emb_host;
