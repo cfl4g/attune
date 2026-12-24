@@ -274,14 +274,30 @@ impl Paint {
             return self.reduced_fade();
         }
         let x = match placement {
-            Placement::TopStart | Placement::BottomStart | Placement::RightStart => 0.0,
-            Placement::TopEnd | Placement::BottomEnd | Placement::Left => 1.0,
-            Placement::Top | Placement::Bottom | Placement::Right => 0.5,
+            Placement::TopStart
+            | Placement::BottomStart
+            | Placement::Right
+            | Placement::RightStart
+            | Placement::RightEnd => 0.0,
+            Placement::TopEnd
+            | Placement::BottomEnd
+            | Placement::Left
+            | Placement::LeftStart
+            | Placement::LeftEnd => 1.0,
+            Placement::Top | Placement::Bottom => 0.5,
         };
         let y = match placement {
-            Placement::Top | Placement::TopStart | Placement::TopEnd => 1.0,
+            Placement::Top
+            | Placement::TopStart
+            | Placement::TopEnd
+            | Placement::LeftEnd
+            | Placement::RightEnd => 1.0,
             Placement::Left | Placement::Right => 0.5,
-            _ => 0.0,
+            Placement::Bottom
+            | Placement::BottomStart
+            | Placement::BottomEnd
+            | Placement::LeftStart
+            | Placement::RightStart => 0.0,
         };
         Transition::scale_anchor(0.96, Vec2::new(x, y))
             .springs(SpringPair::new(self.k.motion.overlay, motion::OVERLAY_OUT))

@@ -189,7 +189,7 @@ fn jump(p: Paint) -> El {
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Large)
         .icon(&icons::ARROW_DOWN_TO_LINE)
-        .on_press_tx(|ui: &mut Ui, tx| ui.jump_to_latest(tx))
+        .on_press(|ui: &mut Ui, tx: &mut Tx| ui.jump_to_latest(tx))
         .build(p.k)
         .pressable()
         .key(keys::JUMP);

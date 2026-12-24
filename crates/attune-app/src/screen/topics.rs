@@ -491,7 +491,7 @@ pub(super) fn follow_button(ui: &Ui, p: Paint) -> Option<El> {
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
             .help("Show the topic the meeting is on, and keep it in view")
-            .on_press_tx(|ui: &mut Ui, tx: &mut Tx| ui.follow_meeting(tx))
+            .on_press(|ui: &mut Ui, tx: &mut Tx| ui.follow_meeting(tx))
             .build(p.k)
             .pressable()
             .key(keys::FOLLOW_MEETING)
@@ -613,7 +613,7 @@ fn card(
                 } else {
                     "Open loop · show in transcript"
                 })
-                .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(at, tx))
                 .pressable()
                 .child(icon(glyph, 12.0).color(ink).mt(2.0).a11y_hidden())
                 .child(
@@ -662,7 +662,7 @@ fn card(
                 } else {
                     "Jump to this topic"
                 })
-                .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(start, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(start, tx))
                 .pressable(),
         );
     }
@@ -703,7 +703,7 @@ fn card(
             .cursor(Cursor::Pointer)
             .hover(p.k.c.hover)
             .press(p.k.c.pressed)
-            .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(begins, tx))
+            .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to(begins, tx))
             .pressable();
     }
     if current && shown.live {
@@ -813,7 +813,7 @@ fn lane(ui: &Ui, shown: &Shown, p: Paint, index: usize, topic: &Topic, length: f
             } else {
                 format!("Show {label} in the side panel")
             })
-            .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.show_topic(index, tx))
+            .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.show_topic(index, tx))
             .pressable()
             .child(el().size(8.0, 8.0).radius(2.0).fill(color).a11y_hidden());
         if !label.is_empty() {
@@ -860,7 +860,7 @@ fn lane(ui: &Ui, shown: &Shown, p: Paint, index: usize, topic: &Topic, length: f
                     .help(help.clone())
                     // The transcript rolls there, and the panel shows the
                     // topic's card.
-                    .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| {
+                    .on_press(move |ui: &mut Ui, tx: &mut Tx| {
                         ui.show_topic(index, tx);
                         ui.jump_to(jump, tx);
                     })
@@ -1065,7 +1065,7 @@ fn biometrics_lane(ui: &Ui, shown: &Shown, p: Paint, length: f64) -> Option<El> 
                 .h_full()
                 .cursor(Cursor::Pointer)
                 .help(tip)
-                .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to_share(share, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to_share(share, tx))
                 // Subtle translucent area fill under the sparkline.
                 .child(
                     el().absolute(0.0, y)
@@ -1185,7 +1185,7 @@ fn strip(ui: &Ui, shown: &Shown, p: Paint, length: f64) -> El {
                 .motion(rune::Spring::NONE)
                 .transition(rune::Transition::none())
                 .cursor(Cursor::Pointer)
-                .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to_share(share, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.jump_to_share(share, tx))
                 .pressable();
             if let Some(speaker) = speaker {
                 piece = piece

@@ -34,14 +34,14 @@ attune-agents = { path = "crates/attune-agents" }
 # Rune is pre-release and takes no pull requests: pin every rune crate to one
 # `dev` rev and bump it in its own PR, with the goldens and the frame probe
 # rerun. Native Save dialogs are enabled for exports.
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b", features = ["native-file-dialog"] }
-rune-mac = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512", features = ["native-file-dialog"] }
+rune-mac = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 # Notifications through UserNotifications, as Rune posts them: silent, asking
 # the first time one is posted.
-rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
+rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 # Components and OpenCode's design tokens.
-rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune.git", rev = "a7f276c3630f85a06a0230295da4d2bd172d8d3b" }
+rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 
 serde = { version = "1.0", features = ["derive"] }
 # preserve_order: the Live Map's reply schema lists its properties in the

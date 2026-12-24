@@ -144,20 +144,14 @@ pub fn spec() -> AppSpec<CallPromptUi> {
 
 /// Hidden until a call is detected, borderless with rounded corners, floating
 /// non-activating panel on every Space (macOS).
-pub fn window_options() -> rune::ConfiguredWindowOptions {
-    rune::WindowOptions {
-        visible: false,
-        resizable: false,
-        borderless: true,
-        transparent: true,
-        min_size: Some(SIZE),
-        ..rune::WindowOptions::default()
-    }
-    .macos(
-        rune::MacWindowOptions::default()
-            .nonactivating_panel(true)
-            .corner_radius(RADIUS),
-    )
+pub fn window_options() -> rune::WindowOptions {
+    rune::WindowOptions::default()
+        .visible(false)
+        .resizable(false)
+        .borderless(true)
+        .transparent(true)
+        .min_size(SIZE)
+        .macos(|m| m.nonactivating_panel(true).corner_radius(RADIUS))
 }
 
 pub fn setup(ui: &mut CallPromptUi, waker: Waker) {

@@ -506,9 +506,8 @@ fn main() -> ExitCode {
             }
             mini
         });
-        let (_, mini) = app.window(
-            rune::WindowSpec::from_app("mini", mini).configured_options(mini::window_options()),
-        );
+        let (_, mini) =
+            app.window(rune::WindowSpec::from_app("mini", mini).options(mini::window_options()));
         // The top right of the screen, under the menu bar.
         mini.place(
             rune::DisplayTarget::Primary,
@@ -548,7 +547,7 @@ fn main() -> ExitCode {
                     });
                     let (_, prompt_win) = app.window(
                         rune::WindowSpec::from_app("call-prompt", prompt_app)
-                            .configured_options(call_prompt::window_options()),
+                            .options(call_prompt::window_options()),
                     );
                     prompt_win.place(
                         rune::DisplayTarget::Primary,
@@ -613,11 +612,11 @@ fn main() -> ExitCode {
                     None => ui,
                 }
             })
-            .window_options(rune::WindowOptions {
-                visible: false,
-                resizable: false,
-                ..rune::WindowOptions::default()
-            });
+            .window_options(
+                rune::WindowOptions::default()
+                    .visible(false)
+                    .resizable(false),
+            );
         let (_, settings) = app.window(rune::WindowSpec::from_app("settings", settings));
         (settings, updates)
     });
@@ -626,11 +625,11 @@ fn main() -> ExitCode {
     if status_session.is_some() {
         let types = rune::App::new(types_window::spec())
             .init(move || TypesUi::new(meeting_types))
-            .window_options(rune::WindowOptions {
-                visible: false,
-                resizable: false,
-                ..rune::WindowOptions::default()
-            });
+            .window_options(
+                rune::WindowOptions::default()
+                    .visible(false)
+                    .resizable(false),
+            );
         let (_, types) = app.window(rune::WindowSpec::from_app("meeting-types", types));
         ui = ui.with_types_window(move || {
             types.open();
@@ -638,11 +637,11 @@ fn main() -> ExitCode {
         });
         let formats = rune::App::new(formats_window::spec())
             .init(move || FormatsUi::new(summary_formats))
-            .window_options(rune::WindowOptions {
-                visible: false,
-                resizable: false,
-                ..rune::WindowOptions::default()
-            });
+            .window_options(
+                rune::WindowOptions::default()
+                    .visible(false)
+                    .resizable(false),
+            );
         let (_, formats) = app.window(rune::WindowSpec::from_app("summary-formats", formats));
         ui = ui.with_formats_window(move || {
             formats.open();

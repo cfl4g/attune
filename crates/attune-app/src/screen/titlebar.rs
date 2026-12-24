@@ -182,7 +182,7 @@ fn alert_badge(ui: &Ui, p: Paint) -> Option<El> {
             .h(22.0)
             .px(8.0)
             .cursor(Cursor::Pointer)
-            .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.show_live_alert(latest, tx))
+            .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.show_live_alert(latest, tx))
             .pressable()
             .child(super::pop(p, keys::ALERTS, count, 11.0, info.bg))
             .child(
@@ -575,7 +575,7 @@ fn mini_button(ui: &Ui, p: Paint) -> El {
         "Mini window",
         "Mini window (⇧⌘M)",
     )
-    .on_press_tx(|ui: &mut Ui, tx| ui.toggle_mini(tx))
+    .on_press(|ui: &mut Ui, tx: &mut Tx| ui.toggle_mini(tx))
     .build(p.k)
     .pressable()
     .key(keys::MINI_WINDOW)
@@ -634,7 +634,7 @@ fn sidebar_toggle(ui: &Ui, p: Paint) -> El {
         "Show sidebar (⌃⌘S)"
     };
     toggle(&kit_icons::LAYOUT_LEFT, ui.sidebar, "Sidebar", help)
-        .on_press_tx(|ui: &mut Ui, tx: &mut Tx| {
+        .on_press(|ui: &mut Ui, tx: &mut Tx| {
             tx.motion(motion::PANEL);
             ui.toggle_sidebar();
         })
@@ -663,7 +663,7 @@ fn side_panel_toggle(ui: &Ui, p: Paint) -> El {
         "Show side panel (⌘I)"
     };
     toggle(&kit_icons::LAYOUT_RIGHT, ui.side_panel, "Side panel", help)
-        .on_press_tx(|ui: &mut Ui, tx: &mut Tx| {
+        .on_press(|ui: &mut Ui, tx: &mut Tx| {
             tx.motion(motion::PANEL);
             ui.side_panel = !ui.side_panel;
         })
