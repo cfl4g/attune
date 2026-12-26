@@ -65,6 +65,35 @@ licence = "OFL-1.1"
 rune_relative_license = "crates/rune/assets/IBMPlexMono-LICENSE.txt"
 note = "Embedded in the application binary through `rune` and `rune-theme-opencode` (`IBMPlexMono-Regular.ttf`, `IBMPlexMono-Medium.ttf`)."
 
+# Protocol XML notices for generated bindings inside Rune crates (e.g.
+# rune-wayland/src/proto/plasma.rs on Linux, which does not pull in
+# wayland-protocols-plasma from crates.io). scripts/third-party-notices fails
+# if blur.xml or appmenu.xml is missing while rune-wayland is in the Linux tree.
+[[rune_protocol_notices]]
+protocol = "blur.xml"
+crate = "rune-wayland"
+generated_file = "crates/rune-wayland/src/proto/plasma.rs"
+project = "https://invent.kde.org/libraries/plasma-wayland-protocols"
+licence = "LGPL-2.1-or-later"
+copyright = [
+    "SPDX-FileCopyrightText: 2015 Martin Gräßlin",
+    "SPDX-FileCopyrightText: 2015 Marco Martin",
+]
+license_file = "notices/LICENSE-LGPL-2.1.txt"
+note = "KDE plasma-wayland-protocols `src/protocols/blur.xml` (`SPDX-FileCopyrightText: 2015 Martin Gräßlin`; `SPDX-FileCopyrightText: 2015 Marco Martin`; `SPDX-License-Identifier: LGPL-2.1-or-later`), from which Rune's `rune-wayland/src/proto/plasma.rs` is generated on Linux. Attune's complete source code and build instructions are available at https://github.com/cfl4g/attune at the corresponding release tag so a user can modify this library and rebuild."
+
+[[rune_protocol_notices]]
+protocol = "appmenu.xml"
+crate = "rune-wayland"
+generated_file = "crates/rune-wayland/src/proto/plasma.rs"
+project = "https://invent.kde.org/libraries/plasma-wayland-protocols"
+licence = "MIT"
+copyright = [
+    "SPDX-FileCopyrightText: 2017 David Edmundson",
+]
+license_file = "notices/LICENSE-plasma-appmenu-MIT.txt"
+note = "KDE plasma-wayland-protocols `src/protocols/appmenu.xml` (`SPDX-FileCopyrightText: 2017 David Edmundson`; `SPDX-License-Identifier: MIT`), from which Rune's `rune-wayland/src/proto/plasma.rs` is generated on Linux. Attune's complete source code and build instructions are available at https://github.com/cfl4g/attune at the corresponding release tag so a user can modify this library and rebuild."
+
 [[llama_server_components]]
 name = "llama.cpp and ggml"
 project = "https://github.com/ggml-org/llama.cpp"
@@ -157,12 +186,6 @@ crate_relative_file = "LICENSE-LIBM-MIT"
 [[crate_license_overrides]]
 crate = "libm"
 version = "0.2.16"
-spdx = "MIT"
-crate_relative_file = "LICENSE.txt"
-
-[[crate_license_overrides]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
 spdx = "MIT"
 crate_relative_file = "LICENSE.txt"
 
@@ -262,60 +285,6 @@ note = "Upstream repository at commit 7b1abfd750a2 ships LICENSE.md linking to M
 
 [[nested_crate_licenses.include]]
 crate = "rfd"
-version = "0.17.2"
+version = "0.18.0"
 path = "src/backend/xdg_desktop_portal/window_identifier/LICENSE"
 note = "Embedded window_identifier helper used by rfd's XDG desktop portal backend on Linux."
-
-[[nested_crate_licenses.include]]
-crate = "tracing-core"
-version = "0.1.36"
-path = "src/spin/LICENSE"
-note = "Vendored spin-lock implementation inside tracing-core."
-
-[[nested_crate_licenses.include]]
-crate = "wayland-protocols"
-version = "0.32.13"
-path = "protocols/COPYING"
-note = "Copyright and MIT/Expat licence notice for bundled Wayland protocol XMLs used on Linux."
-
-[[nested_crate_licenses.include]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
-path = "plasma-wayland-protocols/COPYING.LIB"
-note = "LGPL-2.1 licence text for plasma-wayland-protocols/src/protocols/blur.xml (SPDX-FileCopyrightText: 2015 Martin Gräßlin; SPDX-FileCopyrightText: 2015 Marco Martin; SPDX-License-Identifier: LGPL-2.1-or-later), which winit uses on Linux. Attune's complete source code and build instructions are available at https://github.com/cfl4g/attune at the corresponding release tag so a user can modify this library and rebuild."
-
-[[nested_crate_licenses.exclude]]
-crate = "petgraph"
-version = "0.8.3"
-path = "assets/images/LICENSE.md"
-reason = "CC-BY-SA-4.0 licence for documentation logo image (Graphosaurus); not compiled or shipped in Attune binaries."
-
-[[nested_crate_licenses.exclude]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
-path = "plasma-wayland-protocols/LICENSES/LGPL-2.1-or-later.txt"
-reason = "Duplicate of plasma-wayland-protocols/COPYING.LIB, which is already included."
-
-[[nested_crate_licenses.exclude]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
-path = "plasma-wayland-protocols/LICENSES/BSD-3-Clause.txt"
-reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."
-
-[[nested_crate_licenses.exclude]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
-path = "plasma-wayland-protocols/LICENSES/CC0-1.0.txt"
-reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."
-
-[[nested_crate_licenses.exclude]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
-path = "plasma-wayland-protocols/LICENSES/MIT-CMU.txt"
-reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."
-
-[[nested_crate_licenses.exclude]]
-crate = "wayland-protocols-plasma"
-version = "0.3.12"
-path = "plasma-wayland-protocols/LICENSES/MIT.txt"
-reason = "Applies only to unused plasma-wayland-protocols XML modules; winit only uses blur.xml (LGPL-2.1-or-later)."

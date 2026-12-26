@@ -556,6 +556,56 @@ def generate(root: Path, cargo_about: str) -> str:
         out.append(fenced_block(extra_text))
         out.append("")
 
+    # Require KDE plasma-wayland-protocols notices (blur.xml and appmenu.xml)
+    # whenever rune-wayland is in the Linux dependency tree.
+    linux_has_rune_wayland = any(
+        name == "rune-wayland" and "x86_64-unknown-linux-gnu" in targets
+        for (name, _ver), targets in shipped_rune_crates.items()
+    )
+    rune_proto_notices = static_cfg.get("rune_protocol_notices", [])
+    if linux_has_rune_wayland:
+        by_proto = {entry["protocol"]: entry for entry in rune_proto_notices}
+        for required_proto, required_holders, require_lgpl in (
+            ("blur.xml", ("Martin Gräßlin", "Marco Martin"), True),
+            ("appmenu.xml", ("David Edmundson",), False),
+        ):
+            entry = by_proto.get(required_proto)
+            if entry is None:
+                raise RuntimeError(
+                    f"Missing [[rune_protocol_notices]] entry for {required_proto!r} in notices/static.toml "
+                    "while `rune-wayland` is in the Linux dependency tree."
+                )
+            lic_text = read_text_file(root / entry["license_file"])
+            if require_lgpl and (
+                "GNU LESSER GENERAL PUBLIC LICENSE" not in lic_text or "Version 2.1" not in lic_text
+            ):
+                raise RuntimeError(
+                    f"{entry['license_file']} for {required_proto} must carry the full LGPL-2.1 licence text."
+                )
+            copyright_blob = "\n".join(entry.get("copyright", []))
+            for holder in required_holders:
+                if holder not in copyright_blob:
+                    raise RuntimeError(
+                        f"[[rune_protocol_notices]] entry for {required_proto} is missing copyright holder {holder!r}."
+                    )
+            if "https://github.com/cfl4g/attune" not in entry.get("note", ""):
+                raise RuntimeError(
+                    f"[[rune_protocol_notices]] entry for {required_proto} must include the source/rebuild pointer "
+                    "https://github.com/cfl4g/attune."
+                )
+
+    for proto in rune_proto_notices:
+        out.append(f"#### Rune Wayland protocol (`{proto['protocol']}` via `{proto['generated_file']}`)")
+        out.append("")
+        out.append(f"- **Project:** <{proto['project']}>")
+        out.append(f"- **Licence:** {proto['licence']}")
+        for line in proto.get("copyright", []):
+            out.append(f"- **Copyright:** `{line}`")
+        out.append(f"- **Usage:** {proto['note']}")
+        out.append("")
+        out.append(fenced_block(read_text_file(root / proto["license_file"])))
+        out.append("")
+
     out.append("### Embedded Fonts")
     out.append("")
     for font in static_cfg["rune_fonts"]:
