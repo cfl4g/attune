@@ -1895,6 +1895,7 @@ fn format_menu(ui: &Ui, asked: &SummaryFormat, pending: bool, p: Paint, layer: &
     let mut menu = KitMenu::new(keys::SUMMARY_FORMAT)
         .gutter(4.0)
         .min_width(240.0)
+        .max_width(240.0)
         .open(ui.menu == Some(Menu::SummaryFormat))
         .on_close(|ui: &mut Ui| ui.menu = None);
     let item = |choice: SummaryFormat| {

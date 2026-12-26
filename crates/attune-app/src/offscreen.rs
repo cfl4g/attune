@@ -63,6 +63,9 @@ pub fn draw<S: 'static>(gpu: &Gpu, rt: &mut Runtime<S>, size: (f32, f32)) -> (u3
     renderer.set_srgb_blend(true);
     let target = Offscreen::with_format(&gpu.device, width, height, format);
     renderer.upload_images(&gpu.device, &gpu.queue, &mut rt.images);
+    renderer.set_fade_stops(rt.fade_stops());
+    renderer.set_effect_backdrops(rt.effect_backdrops());
+    renderer.set_spatial_nodes(rt.spatial_nodes());
     renderer.prepare(
         &gpu.device,
         &gpu.queue,

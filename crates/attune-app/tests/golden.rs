@@ -811,3 +811,163 @@ fn golden_call_prompt() {
         check_render(&name, &mut rt, call_prompt::SIZE);
     }
 }
+
+/// Returns the pixel at `(x, y)` in an RGBA buffer of width `width`.
+fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * width + x) * 4) as usize;
+    [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+}
+
+/// Regression test: the `topics` scene's live transcript is scrolled to the
+/// latest passages via a GPU spatial node; offscreen renders must apply
+/// spatial nodes so visible rows paint inside the transcript viewport rather
+/// than leaving it blank.
+#[test]
+fn topics_scene_renders_visible_transcript_rows() {
+    let Some(gpu) = offscreen::gpu() else {
+        assert!(
+            !config::flag(REQUIRE_GPU),
+            "topics_scene_renders_visible_transcript_rows: no GPU adapter, and {REQUIRE_GPU} is set"
+        );
+        return;
+    };
+    let mut rt = common::scene_in("topics", true);
+    let (width, height, pixels) = offscreen::draw(&gpu, &mut rt, SIZE);
+    let transcript = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(attune_app::screen::keys::TRANSCRIPT))
+        .expect("topics scene has transcript viewport");
+    let [x, y, w, h] = transcript.rect;
+    let x0 = ((x + 8.0) * offscreen::SCALE) as u32;
+    let y0 = ((y + 8.0) * offscreen::SCALE) as u32;
+    let x1 = (((x + w - 8.0) * offscreen::SCALE) as u32).min(width);
+    let y1 = (((y + h - 8.0) * offscreen::SCALE) as u32).min(height);
+    let bg = pixel_at(&pixels, width, x0, y0);
+    let mut painted = 0usize;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let c = pixel_at(&pixels, width, px, py);
+            if (0..3).any(|ch| c[ch].abs_diff(bg[ch]) > 20) {
+                painted += 1;
+            }
+        }
+    }
+    assert!(
+        painted > 500,
+        "topics transcript viewport [{x:.1}, {y:.1}, {w:.1}, {h:.1}] appears blank: only {painted} non-background pixels"
+    );
+}
+
+/// Regression test: scrolled transcript rows and side-panel cards must clip to
+/// their containers and never paint inside the bottom status bar's rectangle.
+#[test]
+fn transcript_and_side_panel_do_not_paint_over_status_bar() {
+    let Some(gpu) = offscreen::gpu() else {
+        assert!(
+            !config::flag(REQUIRE_GPU),
+            "transcript_and_side_panel_do_not_paint_over_status_bar: no GPU adapter, and {REQUIRE_GPU} is set"
+        );
+        return;
+    };
+    for scene in [
+        "meeting",
+        "passage-correct",
+        "summary-formats",
+        "meeting-topics",
+        "topics",
+    ] {
+        let mut rt = common::scene_in(scene, true);
+        let (width, height, pixels) = offscreen::draw(&gpu, &mut rt, SIZE);
+        let elements = rt.elements();
+        let bar = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(attune_app::screen::keys::STATUS_BAR))
+            .unwrap_or_else(|| panic!("{scene}: missing status-bar element"));
+        let [bx, by, bw, bh] = bar.rect;
+        // Collect leaf visual elements owned by the status bar (its path is a
+        // descendant of the status bar's path).
+        let bar_prefix = format!("{}/", bar.path);
+        let owned: Vec<[f32; 4]> = elements
+            .iter()
+            .filter(|el| {
+                el.path.starts_with(&bar_prefix)
+                    && (el.text.is_some() || el.rect[2] <= 24.0)
+                    && el.rect[2] > 0.0
+                    && el.rect[3] > 0.0
+            })
+            .map(|el| el.rect)
+            .collect();
+        // Sample the status bar background at its horizontal midpoint, which
+        // sits between the left status label and the right shortcut hints.
+        let bg = pixel_at(
+            &pixels,
+            width,
+            ((bx + 4.0) * offscreen::SCALE) as u32,
+            ((by + 4.0) * offscreen::SCALE) as u32,
+        );
+        // Check every pixel inside the status bar (below its 1 pt top border)
+        // that is outside all status-bar child elements (padded by 2 pt).
+        let x0 = (bx * offscreen::SCALE) as u32;
+        let y0 = ((by + 2.0) * offscreen::SCALE) as u32;
+        let x1 = (((bx + bw) * offscreen::SCALE) as u32).min(width);
+        let y1 = (((by + bh) * offscreen::SCALE) as u32).min(height);
+        let mut leaked = 0usize;
+        for py in y0..y1 {
+            let pt_y = py as f32 / offscreen::SCALE;
+            for px in x0..x1 {
+                let pt_x = px as f32 / offscreen::SCALE;
+                let inside_child = owned.iter().any(|r| {
+                    pt_x >= r[0] - 2.0
+                        && pt_x <= r[0] + r[2] + 2.0
+                        && pt_y >= r[1] - 2.0
+                        && pt_y <= r[1] + r[3] + 2.0
+                });
+                if inside_child {
+                    continue;
+                }
+                let c = pixel_at(&pixels, width, px, py);
+                if (0..3).any(|ch| c[ch].abs_diff(bg[ch]) > 8) {
+                    leaked += 1;
+                }
+            }
+        }
+        assert_eq!(
+            leaked, 0,
+            "{scene}: {leaked} unexpected pixels painted inside status-bar [{bx:.1}, {by:.1}, {bw:.1}, {bh:.1}] outside its own children"
+        );
+    }
+}
+
+/// Regression test: the Summary tab's format menu stays constrained to the side
+/// panel width under the Standard button instead of expanding leftwards over
+/// the transcript.
+#[test]
+fn summary_format_menu_stays_inside_side_panel() {
+    let rt = common::scene_in("summary-formats", true);
+    let elements = rt.elements();
+    let menu_key = format!("{}-menu", attune_app::screen::keys::SUMMARY_FORMAT);
+    let menu = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(menu_key.as_str()))
+        .expect("summary-formats scene has open format menu");
+    let transcript = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(attune_app::screen::keys::MEETING_TRANSCRIPT))
+        .expect("summary-formats scene has meeting transcript");
+    assert!(
+        menu.rect[2] <= 241.0,
+        "summary format menu width {:.1} exceeds 240 pt cap (rect {:?})",
+        menu.rect[2],
+        menu.rect
+    );
+    let transcript_right = transcript.rect[0] + transcript.rect[2];
+    assert!(
+        menu.rect[0] >= transcript_right - 1.0,
+        "summary format menu left edge {:.1} overlaps transcript right edge {:.1} (menu {:?}, transcript {:?})",
+        menu.rect[0],
+        transcript_right,
+        menu.rect,
+        transcript.rect
+    );
+}

@@ -1010,6 +1010,7 @@ fn summary_format_menu(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
     let mut menu = KitMenu::new(keys::SETUP_SUMMARY_FORMAT)
         .gutter(4.0)
         .min_width(240.0)
+        .max_width(240.0)
         .open(ui.menu == Some(Menu::SetupSummaryFormat))
         .on_close(|ui: &mut Ui| ui.menu = None);
     let item = |choice: SummaryFormat| {
