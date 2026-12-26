@@ -7,7 +7,7 @@
 //! comparison's tolerance.
 
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
-use rune::text::TextSystem;
+use rune::text::{FontConfig, TextSystem};
 use rune::{Cx, El, Env, FontSmoothing, Runtime};
 
 use crate::screen::{self, Ui};
@@ -31,8 +31,18 @@ pub fn runtime_of<S: 'static>(
     size: (f32, f32),
     dark: bool,
 ) -> Runtime<S> {
-    // The window's faces (`spec()`), so goldens show what the window shows.
-    let mut text = TextSystem::new(rune_theme_opencode::FONTS, rune_theme_opencode::FAMILIES);
+    // The window's bundled faces (`spec()`), with OS system-font discovery
+    // disabled so keyboard symbols (⇧, ⌘) resolve from the bundled Inter face
+    // rather than diverging OS fallback fonts.
+    let mut text = TextSystem::with_config(
+        FontConfig::new()
+            .fonts(rune_theme_opencode::FONTS)
+            .families(
+                rune_theme_opencode::FAMILIES.0,
+                rune_theme_opencode::FAMILIES.1,
+            )
+            .system_fonts(false),
+    );
     text.set_respect_user_font_smoothing(false);
     text.set_font_smoothing(FontSmoothing::On);
     let mut rt = Runtime::with_text(state, view, size, Env::new(dark, SCALE), text);

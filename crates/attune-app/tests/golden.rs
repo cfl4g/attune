@@ -971,3 +971,54 @@ fn summary_format_menu_stays_inside_side_panel() {
         transcript.rect
     );
 }
+
+/// Regression test: offscreen golden renders disable OS system-font discovery
+/// and resolve every text element (including the status bar's `⇧⌘` keyboard
+/// hints) from the bundled `Inter` / `IBM Plex Mono` faces so macOS and Linux
+/// produce identical glyph widths.
+#[test]
+fn offscreen_uses_only_bundled_fonts_for_golden_scenes() {
+    let allowed = [
+        rune_theme_opencode::FAMILIES.0,
+        rune_theme_opencode::FAMILIES.1,
+    ];
+    for scene in [
+        "idle",
+        "recording",
+        "meeting",
+        "audio-exported",
+        "audio-exporting",
+        "topics",
+        "summary-formats",
+    ] {
+        let rt = common::scene_in(scene, true);
+        assert!(
+            !rt.text.system_fonts_allowed(),
+            "{scene}: offscreen runtime must disable OS system fonts"
+        );
+        let mut saw_hints = false;
+        for el in rt.elements() {
+            let Some(style) = &el.text_style else {
+                continue;
+            };
+            if let Some(family) = style.family.as_deref() {
+                assert!(
+                    allowed.contains(&family),
+                    "{scene}: element {:?} ({:?}) resolved to non-bundled font family {family:?}",
+                    el.key,
+                    el.text
+                );
+                if el.key.as_deref() == Some(attune_app::screen::keys::HINTS) {
+                    assert!(
+                        el.text
+                            .as_deref()
+                            .is_some_and(|t| t.contains('⇧') && t.contains('⌘')),
+                        "{scene}: hints element should contain ⇧ and ⌘"
+                    );
+                    saw_hints = true;
+                }
+            }
+        }
+        assert!(saw_hints, "{scene}: expected status-bar hints element");
+    }
+}
