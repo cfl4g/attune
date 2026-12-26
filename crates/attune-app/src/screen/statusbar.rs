@@ -71,9 +71,9 @@ pub(super) fn statusbar(ui: &Ui, p: Paint) -> El {
                 .color(p.muted()),
         );
     }
-    bar.child(el().grow(1.0))
+    bar.children(super::audio::status(ui, p))
+        .child(el().grow(1.0))
         .children(biometrics_status(ui, p))
-        .children(super::audio::status(ui, p))
         .child(
             text(HINTS)
                 .key(keys::HINTS)

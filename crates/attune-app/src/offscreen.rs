@@ -1,8 +1,10 @@
 //! Renders drawn the way the window draws them, for golden screenshots and
 //! headless checks: sRGB blending into a non-sRGB target. Text uses Rune's
-//! `FontSmoothing::Off`, which
-//! is arithmetic on outlines and the same on every OS, so a golden made on a
-//! Mac matches a Linux render within the comparison's tolerance.
+//! `FontSmoothing::On` with host `AppleFontSmoothing` preference ignored, which
+//! is pure outline arithmetic with `coverage_exponent = 1.0` on every OS (unlike
+//! `FontSmoothing::Off`, which applies `LINUX_GAMMA` on Linux and `1.0` on
+//! macOS), so a golden made on a Mac matches a Linux render within the
+//! comparison's tolerance.
 
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::text::TextSystem;
@@ -31,7 +33,8 @@ pub fn runtime_of<S: 'static>(
 ) -> Runtime<S> {
     // The window's faces (`spec()`), so goldens show what the window shows.
     let mut text = TextSystem::new(rune_theme_opencode::FONTS, rune_theme_opencode::FAMILIES);
-    text.set_font_smoothing(FontSmoothing::Off);
+    text.set_respect_user_font_smoothing(false);
+    text.set_font_smoothing(FontSmoothing::On);
     let mut rt = Runtime::with_text(state, view, size, Env::new(dark, SCALE), text);
     rt.set_srgb_blend(true);
     rt.settle_all();
