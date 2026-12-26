@@ -261,7 +261,7 @@ checks (`crates/attune-app/tests/updates.rs` runs the check against a fake feed)
 Forgejo (`https://git.g0nz.com/cfl4g/attune`) is the source of truth for PRs and merges
 and push-mirrors to GitHub (`cfl4g/attune`), which runs `.github/workflows/ci.yml`
 (quick checks on mirrored branches; full sharded Linux, macOS and Windows matrix on
-`main`). Pushing a tag `v<version>` mirrors to GitHub and runs
+`main` or via manual `workflow_dispatch`). Pushing a tag `v<version>` mirrors to GitHub and runs
 `.github/workflows/release.yml` to build and publish the macOS DMG
 (`scripts/package-app.sh`), Linux x86_64 tarball (`scripts/package-linux.sh`), and
 Windows x86_64 MSI (`scripts/package-windows.ps1`). Dispatching `release.yml` manually
