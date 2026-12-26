@@ -44,12 +44,11 @@ license_file = "vendor/transcribe.cpp/src/third_party/silero_vad/LICENSE"
 note = "Offline voice-activity segmentation logic translated from `silero-vad` 6.2.3 in `vendor/transcribe.cpp/src/transcribe-vad.cpp`."
 
 [[transcribe_cpp_components]]
-name = "Nemotron-3 Diarization patch (glimpse-hq/transcribe.cpp)"
-project = "https://github.com/glimpse-hq/transcribe.cpp"
-revision = "2877ec028ff483b46d946d2bb326aad61a464cf8"
-licence = "MIT"
-license_file = "notices/LICENSE-glimpse-nemotron3-diarization.txt"
-note = "Streaming Sortformer v3 diarization graphs, embedder, speaker cache, and stream stages adapted in `vendor/patches/transcribe.cpp/0004-nemotron3-diarization.patch`."
+name = "SLEEF (scalar logf port in transcribe.cpp)"
+project = "https://github.com/shibatch/sleef"
+licence = "BSL-1.0"
+license_file = "notices/LICENSE-sleef-BSL-1.0.txt"
+note = "Scalar port of SLEEF's `xlogf_u1` used in `vendor/transcribe.cpp/src/arch/nemotron3_diar/torch_logf.h`."
 
 [[rune_fonts]]
 name = "Inter"
