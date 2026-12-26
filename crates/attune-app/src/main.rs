@@ -89,6 +89,10 @@ use rune::FrameOutcome;
 const LIBRARY_INTERVAL: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    if matches!(rune::extra_args(), [flag] if flag == "--version") {
+        println!("attune-app {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     rune::prewarm_gpu();
     if rune::is_headless() {
         rune::App::new(spec()).titlebar(TITLEBAR).run();

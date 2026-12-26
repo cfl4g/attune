@@ -44,7 +44,9 @@ mkdir -p "$out"
 if [[ ! -f "$out/meeting/meeting.wav" ]]; then
     python3 -I scripts/synthetic-meeting.py --minutes 2 --seed 7 --out "$out/meeting" >&2
 fi
-cargo build --locked --profile perf -p attune-app >&2
+build_features=()
+[[ -n "${TRACE:-}" ]] && build_features=(--features rune/tooling)
+cargo build --locked --profile perf -p attune-app ${build_features[@]+"${build_features[@]}"} >&2
 swiftc -O scripts/post-input.swift -o "$out/post-input" >&2
 
 # The person, about 40 s from the first live words. Points are in the

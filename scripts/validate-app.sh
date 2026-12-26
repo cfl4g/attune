@@ -178,8 +178,9 @@ if [[ "$(uname -m)" == arm64 ]]; then
     "$helper" --version >/dev/null 2>&1 || fail "the bundled llama-server does not run"
 fi
 
-# The signed, hardened executable runs: Rune lists the screens it can draw.
-scenes=$("$executable" --list-scenes) || fail "the executable does not run"
-grep -qx recording <<<"$scenes" || fail "the executable runs but lists no recording scene"
+# The signed, hardened executable runs and reports the bundle's version.
+ver=$("$executable" --version) || fail "the executable does not run"
+[[ "$ver" == "attune-app $(attune_version "$root")" ]] \
+    || fail "the executable reports unexpected version: $ver"
 
 echo "$bundle"

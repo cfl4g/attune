@@ -34,7 +34,7 @@ attune-agents = { path = "crates/attune-agents" }
 # Rune is pre-release and takes no pull requests: pin every rune crate to one
 # `dev` rev and bump it in its own PR, with the goldens and the frame probe
 # rerun. Native Save dialogs are enabled for exports.
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512", features = ["native-file-dialog", "tooling"] }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512", features = ["native-file-dialog"] }
 rune-mac = { git = "https://github.com/anomalyco/rune.git", rev = "e63ebe867d439027cacc81372c9931802c8ef512" }
 # Notifications through UserNotifications, as Rune posts them: silent, asking
 # the first time one is posted.
