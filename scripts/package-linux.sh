@@ -48,6 +48,11 @@ chmod 0755 "$stage/bin/attune-app"
     "$stage/llama.cpp-LICENSE" >/dev/null
 
 cp "$root/app/Attune.png" "$stage/attune.png"
+if [[ ! -s "$root/LICENSE" ]]; then
+    echo "LICENSE is missing or empty" >&2
+    exit 1
+fi
+cp "$root/LICENSE" "$stage/LICENSE"
 if [[ ! -s "$root/THIRD_PARTY_NOTICES.md" ]]; then
     echo "THIRD_PARTY_NOTICES.md is missing or empty" >&2
     exit 1
@@ -119,6 +124,10 @@ checksum_file="$archive.sha256"
 rm -f "$archive" "$checksum_file"
 tar -C "$work" -czf "$archive" attune
 listing=$(tar -tzf "$archive")
+if ! grep -qx "attune/LICENSE" <<<"$listing"; then
+    echo "LICENSE is missing from $archive" >&2
+    exit 1
+fi
 if ! grep -qx "attune/THIRD_PARTY_NOTICES.md" <<<"$listing"; then
     echo "THIRD_PARTY_NOTICES.md is missing from $archive" >&2
     exit 1

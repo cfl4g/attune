@@ -20,7 +20,7 @@ exclude = ["vendor", "bench"]
 [workspace.package]
 version = "0.0.9"
 edition = "2024"
-license = "UNLICENSED"
+license = "MIT"
 publish = false
 rust-version = "1.99"
 

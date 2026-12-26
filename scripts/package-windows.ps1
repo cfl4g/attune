@@ -52,6 +52,12 @@ try {
         -Destination (Join-Path $stage "Helpers\llama") `
         -Licence (Join-Path $stage "llama.cpp-LICENSE") | Out-Host
 
+    $licenseSrc = Join-Path $root "LICENSE"
+    if (-not (Test-Path -Path $licenseSrc -PathType Leaf) -or (Get-Item $licenseSrc).Length -eq 0) {
+        throw "LICENSE is missing or empty: $licenseSrc"
+    }
+    Copy-Item -Force $licenseSrc (Join-Path $stage "LICENSE")
+
     $noticesSrc = Join-Path $root "THIRD_PARTY_NOTICES.md"
     if (-not (Test-Path -Path $noticesSrc -PathType Leaf) -or (Get-Item $noticesSrc).Length -eq 0) {
         throw "THIRD_PARTY_NOTICES.md is missing or empty: $noticesSrc"

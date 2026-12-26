@@ -88,6 +88,10 @@ copy=$(fresh_copy broken-icon)
 printf 'not an icon' >"$copy/Contents/Resources/Attune.icns"
 expect_refused "$copy" "the icon is not an icon set"
 
+copy=$(fresh_copy no-license)
+rm "$copy/Contents/Resources/LICENSE"
+expect_refused "$copy" "LICENSE is missing from Resources"
+
 copy=$(fresh_copy no-third-party-notices)
 rm "$copy/Contents/Resources/THIRD_PARTY_NOTICES.md"
 expect_refused "$copy" "THIRD_PARTY_NOTICES.md is missing from Resources"

@@ -30,7 +30,7 @@ accepted = [
 ]
 
 [private]
-# Attune's own workspace crates are unpublished and UNLICENSED.
+# Attune's own workspace crates are unpublished (`publish = false`).
 # scripts/third-party-notices cross-checks every crate in `cargo tree` so no
 # third-party crate with `publish = false` (such as rune-motion or
 # rune-staging) is silently dropped.

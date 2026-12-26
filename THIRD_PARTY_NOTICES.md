@@ -1214,7 +1214,7 @@ The above is the version of the MIT "Expat" License used by X.org:
 
 #### `wayland-protocols-plasma 0.3.12` (`plasma-wayland-protocols/COPYING.LIB`)
 
-- **Usage:** LGPL-2.1 licence text for plasma-wayland-protocols/src/protocols/blur.xml (SPDX-FileCopyrightText: 2015 Martin Gräßlin; SPDX-FileCopyrightText: 2015 Marco Martin; SPDX-License-Identifier: LGPL-2.1-or-later), which winit uses on Linux.
+- **Usage:** LGPL-2.1 licence text for plasma-wayland-protocols/src/protocols/blur.xml (SPDX-FileCopyrightText: 2015 Martin Gräßlin; SPDX-FileCopyrightText: 2015 Marco Martin; SPDX-License-Identifier: LGPL-2.1-or-later), which winit uses on Linux. Attune's complete source code and build instructions are available at https://github.com/cfl4g/attune at the corresponding release tag so a user can modify this library and rebuild.
 
 ```text
                   GNU LESSER GENERAL PUBLIC LICENSE

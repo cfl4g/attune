@@ -282,7 +282,7 @@ note = "Copyright and MIT/Expat licence notice for bundled Wayland protocol XMLs
 crate = "wayland-protocols-plasma"
 version = "0.3.12"
 path = "plasma-wayland-protocols/COPYING.LIB"
-note = "LGPL-2.1 licence text for plasma-wayland-protocols/src/protocols/blur.xml (SPDX-FileCopyrightText: 2015 Martin Gräßlin; SPDX-FileCopyrightText: 2015 Marco Martin; SPDX-License-Identifier: LGPL-2.1-or-later), which winit uses on Linux."
+note = "LGPL-2.1 licence text for plasma-wayland-protocols/src/protocols/blur.xml (SPDX-FileCopyrightText: 2015 Martin Gräßlin; SPDX-FileCopyrightText: 2015 Marco Martin; SPDX-License-Identifier: LGPL-2.1-or-later), which winit uses on Linux. Attune's complete source code and build instructions are available at https://github.com/cfl4g/attune at the corresponding release tag so a user can modify this library and rebuild."
 
 [[nested_crate_licenses.exclude]]
 crate = "petgraph"

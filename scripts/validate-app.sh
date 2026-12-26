@@ -67,6 +67,8 @@ if ! iconutil --convert iconset --output "$icon_set/icon.iconset" "$icon" 2>/dev
 fi
 rm -rf "$icon_set"
 
+[[ -s "$bundle/Contents/Resources/LICENSE" ]] \
+    || fail "LICENSE is missing from Resources"
 [[ -s "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ]] \
     || fail "THIRD_PARTY_NOTICES.md is missing from Resources"
 

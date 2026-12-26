@@ -84,6 +84,7 @@ if [[ "$sign_only" != 1 ]]; then
     # The icon its Info.plist names (CFBundleIconFile): the Dock, the app
     # switcher and Finder show it.
     cp "$root/app/Attune.icns" "$contents/Resources/Attune.icns"
+    cp "$root/LICENSE" "$contents/Resources/LICENSE"
     cp "$root/THIRD_PARTY_NOTICES.md" "$contents/Resources/THIRD_PARTY_NOTICES.md"
     buddy() { /usr/libexec/PlistBuddy -c "$1" "$plist"; }
     buddy "Add :CFBundleIdentifier string $ATTUNE_BUNDLE_ID"

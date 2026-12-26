@@ -150,10 +150,18 @@ You need a Mac or Linux machine with [rustup](https://rustup.rs) (the Rust toolc
 cargo build --locked
 ```
 
-On Linux, install the libraries Rune builds against first:
+On Debian or Ubuntu Linux, install the native build tools and libraries first:
 
 ```sh
-sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libfontconfig1-dev
+sudo apt-get install -y \
+  build-essential cmake pkg-config \
+  libasound2-dev libfontconfig1-dev libssl-dev libwayland-dev libxkbcommon-dev
+```
+
+To build the Linux `x86_64` release tarball with a bundled Vulkan `llama-server` (`scripts/package-linux.sh`), also install:
+
+```sh
+sudo apt-get install -y ca-certificates curl git glslc patch libvulkan-dev spirv-headers
 ```
 
 ### Run
@@ -225,3 +233,7 @@ Add `--gate` to fail if any frame drops. CI runs the headless equivalent in `cra
 - [`docs/architecture.md`](docs/architecture.md): crate responsibilities, data flow, and contracts.
 - [`docs/danish.md`](docs/danish.md): Danish speech recognition measurements.
 - [`AGENTS.md`](AGENTS.md): engineering rules, checks, and testing conventions.
+
+## Licence
+
+Attune's own source code is released under the [MIT License](LICENSE). Bundled third-party components, fonts, helpers, and crates keep their own licences, listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Downloaded AI models are distributed under their own licences and are not covered by Attune's licence.
