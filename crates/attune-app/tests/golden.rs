@@ -90,6 +90,9 @@ fn check_render<S: 'static>(name: &str, rt: &mut rune::Runtime<S>, size: (f32, f
         .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 12))
         .count();
     let limit = (width * height) as usize / 500;
+    if matches!(name, "audio-exported-dark" | "idle-dark") {
+        eprintln!("GOLDEN_DIFF {name}: differing={differing} limit={limit}");
+    }
     if differing > limit {
         rune::render::write_png(&actual, width, height, &pixels).unwrap();
         panic!(
