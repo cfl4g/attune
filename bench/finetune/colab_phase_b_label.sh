@@ -67,15 +67,18 @@ if ! curl -sf http://127.0.0.1:8000/health >/dev/null; then
   pkill -9 llama-server || true
   sleep 1
   TEACHER_CTX=$((8192 * TEACHER_PARALLEL))
+  # -lv 4 (LOG_LEVEL_TRACE) is required in llama.cpp b12823 so LLAMA_LOG_INFO lines
+  # (including "offloaded X/Y layers to GPU") are emitted to teacher.log.
   "$WORK_DIR/llama.cpp/build/bin/llama-server" \
     -m "$WORK_DIR/gguf/$TEACHER_FILE" \
-    --port 8000 -ngl 99 -c "$TEACHER_CTX" --parallel "$TEACHER_PARALLEL" --kv-unified --flash-attn on -ctk q8_0 -ctv q8_0 --jinja \
+    --port 8000 -ngl 99 -c "$TEACHER_CTX" --parallel "$TEACHER_PARALLEL" --kv-unified --flash-attn on -ctk q8_0 -ctv q8_0 --jinja -lv 4 \
     > "$WORK_DIR/teacher.log" 2>&1 &
   for i in $(seq 1 90); do
     curl -sf http://127.0.0.1:8000/health >/dev/null && break
     sleep 2
   done
   curl -sf http://127.0.0.1:8000/health >/dev/null
+  nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader || true
   grep -E 'n_ctx_slot|kv_unified|offloaded .* layers to GPU' "$WORK_DIR/teacher.log" | head -n 10 || true
   # Verify 100% of model layers are offloaded to GPU (zero CPU fallback on 40 GB A100); fail fast otherwise.
   python3 - "$WORK_DIR/teacher.log" <<'PY'
@@ -85,6 +88,8 @@ log = Path(sys.argv[1]).read_text(errors="replace")
 m = re.findall(r"offloaded\s+(\d+)/(\d+)\s+layers to GPU", log)
 if not m:
     print("ERROR: Could not confirm full GPU layer offload in teacher.log", file=sys.stderr)
+    print("--- tail teacher.log ---", file=sys.stderr)
+    print("\n".join(log.splitlines()[-40:]), file=sys.stderr)
     raise SystemExit(3)
 off, tot = int(m[-1][0]), int(m[-1][1])
 print(f"Verified GPU offload: {off}/{tot} layers on GPU")
