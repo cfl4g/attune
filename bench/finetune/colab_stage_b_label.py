@@ -45,7 +45,9 @@ def main() -> int:
     ap.add_argument("--export-bin", type=Path, required=True, help="Local Mac export-prompts binary")
     ap.add_argument("--count", type=int, default=80, help="Stateful EN+DA meetings to generate")
     ap.add_argument("--skip-tasks", default="live_sentiment_stance,live_sentiment_role")
-    ap.add_argument("--dev-only", action="store_true", help="Stop and release GPU after scoring 31B on dev_en_da_v31.json")
+    ap.add_argument("--dev-only", action="store_true", help="Stop after scoring 31B on dev_en_da_v31.json")
+    ap.add_argument("--keep-session", action="store_true", help="With --dev-only, keep the warm VM alive (30m failsafe) instead of releasing immediately")
+    ap.add_argument("--reuse-vm", action="store_true", help="Reuse an already-booted warm 31B server on the active session")
     ap.add_argument("--min-dev-acc", type=float, default=0.75, help="Warn/print tasks below this teacher dev accuracy")
     args = ap.parse_args()
 
@@ -64,8 +66,40 @@ def main() -> int:
     subprocess.run(["colab", "upload", "-s", SESSION, str(dev_reqs), "/content/dev_en_da_v31_requests.jsonl"], env=env, check=True, timeout=180)
 
     # Setup VM, build llama-server CUDA, download 31B Q8_0, verify 61/61 GPU offload
-    cap_s = 28800  # 8h hard backstop
-    boot_cmd = f"""
+    cap_s = 1800 if (args.dev_only and args.keep_session) else 28800  # 30m dev-hold or 8h hard backstop
+    if args.reuse_vm:
+        reuse_cmd = f"""
+set -euo pipefail
+export ATTUNE_DIR=/content/attune-rs
+rm -rf "$ATTUNE_DIR"
+mkdir -p "$ATTUNE_DIR"
+unzip -q /content/finetune.zip -d "$ATTUNE_DIR"
+curl -sf http://127.0.0.1:8000/health >/dev/null
+if [ -f /content/vm_watchdog_stage_b.pid ]; then
+  kill -9 "$(cat /content/vm_watchdog_stage_b.pid)" 2>/dev/null || true
+fi
+self_unassign() {{
+  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
+    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
+  else
+    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
+  fi
+}}
+(
+  sleep {cap_s}
+  echo "[vm-watchdog] Stage B hard cap reached; releasing VM."
+  self_unassign
+) >/content/vm_watchdog_stage_b.log 2>&1 &
+echo $! > /content/vm_watchdog_stage_b.pid
+echo "REUSE_VM_OK"
+"""
+        rc = run_remote_bash(reuse_cmd, env)
+        if rc != 0:
+            print(f"[{utc_now()}] [stage-b] Warm VM reuse failed rc={rc}; releasing GPU.", flush=True)
+            stop_session("stage_b_reuse_failed")
+            return rc
+    else:
+        boot_cmd = f"""
 set -euo pipefail
 self_unassign() {{
   if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
@@ -79,6 +113,7 @@ self_unassign() {{
   echo "[vm-watchdog] Stage B hard cap reached; releasing VM."
   self_unassign
 ) >/content/vm_watchdog_stage_b.log 2>&1 &
+echo $! > /content/vm_watchdog_stage_b.pid
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -113,7 +148,7 @@ pkill -9 llama-server || true
 "$WORK_DIR/llama.cpp/build/bin/llama-server" \
   -m "$WORK_DIR/gguf/{TEACHER_FILE}" \
   --host 127.0.0.1 --port 8000 -ngl 99 -c 16384 --parallel 4 \
-  --flash-attn on --jinja -lv 4 > "$WORK_DIR/teacher_stage_b.log" 2>&1 &
+  --flash-attn on --jinja --reasoning-budget 0 -lv 4 > "$WORK_DIR/teacher_stage_b.log" 2>&1 &
 
 for i in $(seq 1 180); do
   if curl -sf http://127.0.0.1:8000/health >/dev/null; then break; fi
@@ -127,11 +162,11 @@ if ! grep -q "offloaded 61/61 layers to GPU" "$WORK_DIR/teacher_stage_b.log"; th
 fi
 echo "TEACHER_31B_READY_61_61"
 """
-    rc = run_remote_bash(boot_cmd, env)
-    if rc != 0:
-        print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
-        stop_session("stage_b_boot_failed")
-        return rc
+        rc = run_remote_bash(boot_cmd, env)
+        if rc != 0:
+            print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
+            stop_session("stage_b_boot_failed")
+            return rc
 
     # Step 1: Score 31B teacher on hand-labelled dev_en_da_v31.json FIRST!
     dev_cmd = """
@@ -158,7 +193,10 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
     weak = {k: v for k, v in dev_scores["summary"].items() if v["acc"] < args.min_dev_acc}
     print(f"[{utc_now()}] [stage-b] Teacher dev scores saved; tasks below {args.min_dev_acc}: {list(weak.keys())}", flush=True)
     if args.dev_only:
-        stop_session("stage_b_dev_only_done")
+        if args.keep_session:
+            print(f"[{utc_now()}] [stage-b] --dev-only --keep-session: holding warm 31B VM (30m failsafe).", flush=True)
+        else:
+            stop_session("stage_b_dev_only_done")
         return 0
 
     # Step 2: Generate 80 stateful EN+DA meetings on 31B, download to Mac, check overlap & export Rust requests locally!
