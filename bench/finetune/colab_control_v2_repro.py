@@ -104,6 +104,17 @@ if [ ! -x "$WORK_DIR/llama.cpp/build/bin/llama-quantize" ] || [ ! -x "$WORK_DIR/
   cmake --build llama.cpp/build --target llama-quantize llama-imatrix -j "$(nproc)"
 fi
 nvidia-smi --query-gpu=name,memory.used,memory.free --format=csv
+python3 - <<'PY'
+import importlib.metadata, json
+pkgs = {{}}
+for name in ("torch", "transformers", "peft", "accelerate", "huggingface-hub", "gguf", "sentencepiece", "protobuf"):
+    try:
+        pkgs[name] = importlib.metadata.version(name)
+    except Exception:
+        pkgs[name] = None
+print("CONTROL_PACKAGES:", json.dumps(pkgs))
+open("/content/work/v2_repro/packages.json", "w").write(json.dumps(pkgs, indent=2) + "\n")
+PY
 """
     rc = run_remote_bash(setup_cmd, env)
     if rc != 0:
@@ -173,7 +184,7 @@ rm -rf "$WORK_DIR/runs/lightning_v2_repro/merged_hf" "$WORK_DIR/gguf/attune-ligh
 
 mkdir -p "$WORK_DIR/lgt_v2_repro_bundle"
 cp -r "$WORK_DIR/runs/lightning_v2_repro" "$WORK_DIR/lgt_v2_repro_bundle/"
-cp "$WORK_DIR/runs/lightning_v2_repro_train.log" "$WORK_DIR/runs/lightning_v2_repro_export.log" "$WORK_DIR/lgt_v2_repro_bundle/"
+cp "$WORK_DIR/runs/lightning_v2_repro_train.log" "$WORK_DIR/runs/lightning_v2_repro_export.log" "$WORK_DIR/v2_repro/packages.json" "$WORK_DIR/lgt_v2_repro_bundle/"
 cp "$WORK_DIR/v2_repro/data/train.jsonl" "$WORK_DIR/v2_repro/data/val.jsonl" "$WORK_DIR/lgt_v2_repro_bundle/"
 cp "$WORK_DIR/gguf/calib.txt" "$WORK_DIR/gguf/imatrix.dat" "$WORK_DIR/lgt_v2_repro_bundle/"
 tar -czf "$WORK_DIR/lightning_v2_repro_bundle.tar.gz" -C "$WORK_DIR/lgt_v2_repro_bundle" .

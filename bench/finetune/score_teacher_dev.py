@@ -59,11 +59,17 @@ STAGE_B_TASK_RUBRICS: dict[str, str] = {
         "Mentioning related domain terms without meeting the actual trigger condition is 'false'."
     ),
     "live_coach:asked_you": (
-        "STRICT RULE for asked_you: Answer 'true' when the speaker directs a non-rhetorical question "
-        "at You (either by You's name, or via an unaddressed 'can you / could you / should we / kan du' "
-        "question expecting You to respond even if You has been quiet for several turns). "
-        "Answer 'false' when the question explicitly addresses another named participant, is purely "
-        "rhetorical, or is addressed solely to another colleague."
+        "STRICT RULE for asked_you: Answer 'true' ONLY when the conversation has a 'You' speaker "
+        "AND the question is directed at You by You's name, by turn order (directly replying to You), "
+        "or clearly as the sole addressee (e.g. an unaddressed 'can you / could you / kan du' expecting You). "
+        "Answer 'false' for open group questions ('should we...'), questions explicitly addressing another "
+        "named participant, rhetorical questions, or conversations where You is not present."
+    ),
+    "live_coach:dateless_commitment": (
+        "STRICT RULE for dateless_commitment: Answer 'true' ONLY when 'You' makes a clear first-person "
+        "commitment to perform a specific action or follow-up (e.g. 'I'll send...', 'Jeg tjekker...') "
+        "WITHOUT mentioning any date, time, or timeframe. Questions to others, expressing group needs, "
+        "status updates, completed actions, and group process proposals ('Let's decide...', 'Vi skal...') are 'false'."
     ),
 }
 

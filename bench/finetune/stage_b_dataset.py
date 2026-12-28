@@ -266,9 +266,10 @@ Write 14 to 17 natural passages in {lang_name} obeying EVERY rule below:
    - DO NOT use repetitive stock templates ("Hi, I'm X", "Over to X", "Thanks, X", "X, what do you think").
    - Instead use varied natural cues: mid-sentence attribution ("Wait—{n2} already tested that"), direct pushback ("No, {n1}, that won't hold"), casual intro ("{n1} here from the depot"), addressing You by name ({you_name} -> target "You"), and mentioning absent {tp_name} (-> target "none").
 7. Coach (`asked_you` and `dateless_commitment`):
-   - Include 1-2 natural turns where someone asks You a direct non-rhetorical question (`asked_you: true`), including at least ONE unaddressed "can you / could you / kan du" question directed at You when You has not spoken in the prior 3 turns.
-   - Include 1-2 questions explicitly naming another colleague ({n2} or {n3}) or rhetorical questions (`asked_you: false`).
-   - Include 1 `You` turn committing to a task WITHOUT a deadline (`dateless_commitment: true`) and 1 `You` turn committing WITH a clear deadline (`dateless_commitment: false`).
+   - Every meeting MUST include `You` speaking naturally in multiple turns.
+   - Include 2 natural turns where someone directs a non-rhetorical question at `You` (`asked_you: true`), including BOTH a named question AND a direct second-person question ("can you / could you / what do you think / kan du / hvad tænker du") addressed to `You` (by turn order or clearly as the sole addressee).
+   - Include 2-3 questions that are `asked_you: false`, including direct second-person questions ("can you / kan du / hvad tænker du") explicitly addressing another colleague ({n2} or {n3}) AND an open group question ("should we...") or rhetorical question, so the phrasing alone does not predict the label.
+   - Include 1-2 `You` turns making a clear first-person commitment to a specific follow-up action WITHOUT a due date (`dateless_commitment: true`), plus 1 `You` turn committing WITH a clear deadline AND 1 `You` turn making a group proposal or asking a question (`dateless_commitment: false`).
 8. Include 1 `recall_pairs` entry linking a passage alias to 1 truly relevant past document/meeting excerpt (`relevant: true`) and 2 keyword-overlapping irrelevant distractors (`relevant: false`).
 
 Return ONE JSON object with this exact schema:
@@ -430,6 +431,10 @@ def cmd_label(args: argparse.Namespace) -> int:
     for rec in exported:
         fix = by_id[rec["meeting_id"]]
         lang = fix.get("language", "en")
+        if rec["task"] == "live_coach":
+            has_you = any(str(p.get("speaker", "")).lower() == "you" for p in (fix.get("passages") or []))
+            if not has_you:
+                continue
         for qkey, qspec in rec["questions"].items():
             if rec["task"] == "live_map_loop" and qkey == "loop_sentence":
                 continue
@@ -444,7 +449,7 @@ def cmd_label(args: argparse.Namespace) -> int:
             if rec["task"] == "live_alerts":
                 qkind = "alert_window"
             elif rec["task"] == "live_speaker_names":
-                qkind = "speaker_name"
+                qkind = "live_speaker_names"
             elif rec["task"] == "live_recall":
                 qkind = "recall"
             work_items.append(

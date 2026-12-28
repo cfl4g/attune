@@ -138,9 +138,9 @@ def resolve_label_token_ids(tokenizer: Any) -> list[int]:
     return ids
 
 
-# Only upweight sparse/recall-limited binary event kinds. Leave asked_you
-# (precision-limited at 0.50), dateless_commitment, role, and speaker_name
-# unweighted so we do not inflate false positives or wrong speaker names.
+# Upweight sparse/recall-limited binary event kinds. Restore v2's "speaker_name"
+# for binary v2 rows (Stage B single-choice uses "live_speaker_names", unweighted).
+# Leave asked_you, dateless_commitment, role, and live_speaker_names unweighted.
 POSITIVE_WEIGHT_KINDS = {
     "loop",
     "live_map_loop",
@@ -154,6 +154,7 @@ POSITIVE_WEIGHT_KINDS = {
     "stance",
     "stance_window",
     "live_sentiment_stance",
+    "speaker_name",
     "recall",
     "live_recall",
 }
@@ -264,7 +265,7 @@ def summarize_metrics(preds: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
     # Alert precision/recall at Attune's exact thresholds (more=0.5, normal=0.75, fewer=0.9).
-    alert_preds = [p for p in preds if p["kind"] in ("alert", "alert_window")]
+    alert_preds = [p for p in preds if p["kind"] in ("alert", "alert_window", "live_alerts")]
     alert_metrics: dict[str, dict[str, float]] = {}
     if alert_preds:
         for name, thr in (("more_0.50", 0.50), ("normal_0.75", 0.75), ("fewer_0.90", 0.90)):
@@ -289,7 +290,36 @@ def summarize_metrics(preds: list[dict[str, Any]]) -> dict[str, Any]:
                 "f1": round(f1, 4),
             }
 
-    return {
+    # Coach precision/recall at Attune's exact COACH_THRESHOLD (0.72).
+    coach_metrics: dict[str, dict[str, float]] = {}
+    for ckind in ("asked_you", "dateless_commitment"):
+        cpreds = [p for p in preds if p["kind"] == ckind]
+        if not cpreds:
+            continue
+        tp = fp = fn = 0
+        for p in cpreds:
+            p_true = p["probs"][0]
+            is_pos = p["target"] == 0
+            fired = p_true >= 0.72
+            if fired and is_pos:
+                tp += 1
+            elif fired and not is_pos:
+                fp += 1
+            elif not fired and is_pos:
+                fn += 1
+        prec = tp / (tp + fp) if (tp + fp) else 1.0
+        rec = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+        coach_metrics[ckind] = {
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "f1": round(f1, 4),
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+        }
+
+    out = {
         "n": len(preds),
         "accuracy": round(acc, 4),
         "brier": round(brier, 4),
@@ -298,6 +328,9 @@ def summarize_metrics(preds: list[dict[str, Any]]) -> dict[str, Any]:
         "by_lang": lang_acc,
         "alerts": alert_metrics,
     }
+    if coach_metrics:
+        out["coach_0.72"] = coach_metrics
+    return out
 
 
 @torch.no_grad()
