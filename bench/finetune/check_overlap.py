@@ -15,6 +15,7 @@ Fails non-zero if any meeting ID, normalized sentence (>=25 chars), word
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -68,9 +69,10 @@ def _ngrams(text: str, n: int = 6) -> set[str]:
     return {" ".join(toks[i : i + n]) for i in range(len(toks) - n + 1)}
 
 
-def _extract_texts_from_obj(obj: Any) -> tuple[set[str], list[str]]:
+def _extract_texts_from_obj(obj: Any) -> tuple[set[str], list[str], set[str]]:
     mids: set[str] = set()
     texts: list[str] = []
+    transcript_hashes: set[str] = set()
 
     def _walk(x: Any) -> None:
         if isinstance(x, list):
@@ -82,9 +84,28 @@ def _extract_texts_from_obj(obj: Any) -> tuple[set[str], list[str]]:
         for k in ("id", "meeting_id"):
             if isinstance(x.get(k), str) and x[k].strip():
                 mids.add(x[k].strip())
+        if isinstance(x.get("meeting_ids"), list):
+            for mid in x["meeting_ids"]:
+                if isinstance(mid, str) and mid.strip():
+                    mids.add(mid.strip())
+        if isinstance(x.get("transcript_sha256"), list):
+            for h in x["transcript_sha256"]:
+                if isinstance(h, str) and h.strip():
+                    transcript_hashes.add(h.strip().lower())
         if isinstance(x.get("meeting"), dict) and isinstance(x["meeting"].get("id"), str):
             mids.add(x["meeting"]["id"].strip())
-        for list_k in ("passages", "turns", "cases", "notes", "outcomes", "recall_pairs", "ask_questions"):
+        # Compute normalized transcript hash for meeting-level records so eval_holdout.json hashes apply.
+        for turn_key in ("passages", "turns"):
+            if isinstance(x.get(turn_key), list) and x[turn_key]:
+                joined = "\n".join(
+                    str(it.get("text") or "").strip()
+                    for it in x[turn_key]
+                    if isinstance(it, dict) and str(it.get("text") or "").strip()
+                )
+                if joined:
+                    transcript_hashes.add(hashlib.sha256(_norm(joined).encode("utf-8")).hexdigest())
+                    transcript_hashes.add(hashlib.sha256(joined.encode("utf-8")).hexdigest())
+        for list_k in ("passages", "turns", "cases", "notes", "outcomes", "recall_pairs", "ask_questions", "alert_rules"):
             if isinstance(x.get(list_k), list):
                 for item in x[list_k]:
                     if isinstance(item, dict):
@@ -95,6 +116,8 @@ def _extract_texts_from_obj(obj: Any) -> tuple[set[str], list[str]]:
                             for c in item["candidates"]:
                                 if isinstance(c, dict) and isinstance(c.get("excerpt"), str):
                                     texts.append(c["excerpt"])
+                    elif isinstance(item, str) and item.strip():
+                        texts.append(item)
         # Labelled / exported record text fields
         for tk in ("state", "prompt", "user", "text"):
             if isinstance(x.get(tk), str) and x[tk].strip():
@@ -105,25 +128,27 @@ def _extract_texts_from_obj(obj: Any) -> tuple[set[str], list[str]]:
                     texts.append(m["content"])
 
     _walk(obj)
-    return mids, texts
+    return mids, texts, transcript_hashes
 
 
-def load_gate_index() -> tuple[set[str], set[str], dict[str, str]]:
+def load_gate_index() -> tuple[set[str], set[str], set[str], dict[str, str]]:
     gate_ids: set[str] = set()
+    gate_hashes: set[str] = set()
     gate_sents: set[str] = set()
     gate_ngrams: dict[str, str] = {}
     for gf in GATE_FILES:
         if not gf.exists():
             raise FileNotFoundError(f"Missing gate fixture: {gf}")
         obj = json.loads(gf.read_text(encoding="utf-8"))
-        mids, texts = _extract_texts_from_obj(obj)
+        mids, texts, hashes = _extract_texts_from_obj(obj)
         gate_ids.update(mids)
+        gate_hashes.update(hashes)
         for t in texts:
             for s in _sentences(t):
                 gate_sents.add(s)
             for ng in _ngrams(t, 6):
                 gate_ngrams.setdefault(ng, gf.name)
-    return gate_ids, gate_sents, gate_ngrams
+    return gate_ids, gate_hashes, gate_sents, gate_ngrams
 
 
 def iter_input_records(path: Path) -> list[tuple[str, Any]]:
@@ -143,16 +168,18 @@ def main() -> int:
     ap.add_argument("inputs", nargs="+", type=Path, help="JSON or JSONL files to check against all gate fixtures")
     args = ap.parse_args()
 
-    gate_ids, gate_sents, gate_ngrams = load_gate_index()
+    gate_ids, gate_hashes, gate_sents, gate_ngrams = load_gate_index()
     violations: list[str] = []
     total_records = 0
 
     for p in args.inputs:
         for loc, obj in iter_input_records(p):
             total_records += 1
-            mids, texts = _extract_texts_from_obj(obj)
+            mids, texts, hashes = _extract_texts_from_obj(obj)
             for mid in sorted(mids & gate_ids):
                 violations.append(f"{loc}: gate meeting_id collision: {mid}")
+            for h in sorted(hashes & gate_hashes):
+                violations.append(f"{loc}: gate transcript_sha256 collision: {h[:16]}...")
             for t in texts:
                 norm_t = _norm(t)
                 for phrase in BANNED_GATE_PHRASES:

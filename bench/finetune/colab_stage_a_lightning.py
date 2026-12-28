@@ -53,7 +53,7 @@ def main() -> int:
     gguf_names = [f"attune-lightning-4b-v3.1a-{q}.gguf" for q in quants]
     script_git_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=args.repo_root, text=True).strip()
 
-    mb_s = 8.0
+    mb_s: float | None = None
     if not args.skip_probe:
         mb_s = run_1gb_probe(args.repo_root, env)
         if mb_s < 3.0:
@@ -194,7 +194,7 @@ mkdir -p "$WORK_DIR/lgt_v31a_bundle"
 cp -r "$WORK_DIR/runs/lightning_v31a" "$WORK_DIR/lgt_v31a_bundle/"
 cp "$WORK_DIR/runs/lightning_v31a_train.log" "$WORK_DIR/runs/lightning_v31a_export.log" "$WORK_DIR/lgt_v31a_bundle/"
 cp "$WORK_DIR/train_lightning_v31a/train.jsonl" "$WORK_DIR/train_lightning_v31a/val.jsonl" "$WORK_DIR/lgt_v31a_bundle/"
-cp "$WORK_DIR/gguf/attune-lightning-4b-v3.1a-calib.txt" "$WORK_DIR/gguf/attune-lightning-4b-v3.1a-imatrix.dat" "$WORK_DIR/lgt_v31a_bundle/"
+cp "$WORK_DIR/gguf/calib.txt" "$WORK_DIR/gguf/imatrix.dat" "$WORK_DIR/lgt_v31a_bundle/"
 tar -czf "$WORK_DIR/lightning_v31a_bundle.tar.gz" -C "$WORK_DIR/lgt_v31a_bundle" .
 (
   cd "$WORK_DIR"
@@ -234,7 +234,7 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
         existing_meta = {k: v for k, v in loaded.items() if k not in ("generated_at_utc", "files")}
     existing_meta["stage_a_lightning_v31a"] = {
         "script_git_commit": script_git_sha,
-        "download_probe_mib_per_sec": round(mb_s, 2),
+        "download_probe_mib_per_sec": round(mb_s, 2) if mb_s is not None else None,
         "excluded_tasks": ["live_sentiment_role", "live_sentiment_stance", "live_topic_prose_*"],
         "command": "train_lora.py --base-model h2oai/h2o-lightning-4b --epochs 2 --batch-size 4 --grad-accum 8 --lr 6e-5 --lora-r 16 --lora-alpha 32 --pos-weight 1.0 --kl-alpha 0.0 --label-smoothing 0.05 --max-length 3072 --seed 42 --merge",
         "export": f"export_gguf.py --quants {' '.join(quants)} --name attune-lightning-4b-v3.1a",

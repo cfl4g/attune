@@ -265,13 +265,15 @@ def eval_lightning(
                 rev_map = {v: k for k, v in alias_map.items()}
                 raw_c = p_ann.get("closes_alias")
                 criteria = (rec.get("questions", {}).get("closes") or {}).get("criteria") or {}
-                if raw_c and raw_c in criteria:
-                    want = raw_c
-                elif raw_c and rev_map.get(raw_c) in criteria:
-                    want = rev_map[raw_c]
-                else:
+                want: str | None = None
+                if raw_c is None or str(raw_c).strip() in ("", "none"):
                     want = "none"
-                _record_lm("closes", want, pred)
+                elif raw_c in criteria:
+                    want = str(raw_c)
+                elif rev_map.get(str(raw_c)) in criteria:
+                    want = rev_map[str(raw_c)]
+                if want is not None:
+                    _record_lm("closes", want, pred)
 
             elif task == "live_map_agenda" and p_ann is not None:
                 if "agenda" in answers and "agenda" in p_ann:

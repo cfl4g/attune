@@ -18,12 +18,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-COMMON_DIR = Path(__file__).resolve().parent / "common"
-if str(COMMON_DIR) not in sys.path:
-    sys.path.insert(0, str(COMMON_DIR))
+HERE = Path(__file__).resolve().parent
+COMMON_DIR = HERE / "common"
+DECISIONS_FT_DIR = HERE.parent / "decisions" / "finetune"
+for d in (str(COMMON_DIR), str(DECISIONS_FT_DIR)):
+    if d not in sys.path:
+        sys.path.insert(0, d)
 
 from llm_client import chat_complete, extract_json  # noqa: E402
-from rust_prompts import export_for_meetings, normalize_options  # noqa: E402
+from prompt import normalize_options  # noqa: E402
+from rust_prompts import export_for_meetings  # noqa: E402
 
 # Task-specific Stage B disambiguation rubrics appended to the teacher system prompt
 # (never altering the student prompt text, which stays 100% Rust-exported).
@@ -102,13 +106,13 @@ def expected_answer(rec: dict[str, Any], qkey: str, fix: dict[str, Any]) -> tupl
         alias_map = meta.get("open_loop_aliases") or {}
         rev = {v: k for k, v in alias_map.items()}
         raw_c = p_ann.get("closes_alias")
-        if raw_c and raw_c in opt_keys:
-            want = raw_c
-        elif raw_c and rev.get(raw_c) in opt_keys:
-            want = rev[raw_c]
-        else:
-            want = "none"
-        return ("closes", want)
+        if raw_c is None or str(raw_c).strip() in ("", "none"):
+            return ("closes", "none")
+        if raw_c in opt_keys:
+            return ("closes", str(raw_c))
+        if rev.get(str(raw_c)) in opt_keys:
+            return ("closes", rev[str(raw_c)])
+        return None
 
     if task == "live_map_agenda" and p_ann is not None:
         if qkey == "agenda" and "agenda" in p_ann:
@@ -174,6 +178,68 @@ def expected_answer(rec: dict[str, Any], qkey: str, fix: dict[str, Any]) -> tupl
     return None
 
 
+def query_teacher_decision(
+    *,
+    base_url: str,
+    model: str,
+    api_key: str,
+    task: str,
+    qkey: str,
+    state: str,
+    qspec: dict[str, Any],
+    thinking: bool = False,
+    timeout: float = 180.0,
+) -> tuple[str, str]:
+    """Query teacher LLM for one decision question; returns (answer_key, reason)."""
+    _, opts = normalize_options(qspec)
+    opt_keys = [o["key"] for o in opts]
+    opt_lines = [
+        f"- {o['key']}: {o['description'] or ('the statement holds' if o['key'] == 'true' else 'it does not')}"
+        for o in opts
+    ]
+    rubric = rubric_for(task, qkey)
+    sys_prompt = (
+        "You are an expert meeting analyst creating high-precision training labels for a local meeting assistant. "
+        "Read the state, question, and options carefully and reply with JSON only: "
+        '{"reason": "brief 1-sentence justification", "answer": "<exact option key>"}.'
+    )
+    if rubric:
+        sys_prompt += "\n\n" + rubric
+    user_prompt = (
+        f"STATE:\n{state}\n\n"
+        f"QUESTION:\n{qspec.get('instructions', '')}\n\n"
+        f"OPTIONS:\n" + "\n".join(opt_lines)
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "reason": {"type": "string", "maxLength": 220},
+            "answer": {"type": "string", "enum": opt_keys},
+        },
+        "required": ["reason", "answer"],
+        "additionalProperties": False,
+    }
+    raw = chat_complete(
+        base_url,
+        model,
+        sys_prompt,
+        user_prompt,
+        api_key=api_key,
+        temperature=0.0,
+        max_tokens=1024 if thinking else 256,
+        schema=schema,
+        thinking=thinking,
+        timeout=timeout,
+    )
+    obj = extract_json(raw)
+    if not isinstance(obj, dict):
+        raise ValueError(f"non-dict JSON reply: {type(obj).__name__}")
+    ans = str(obj.get("answer", "")).strip()
+    if ans not in opt_keys:
+        raise ValueError(f"bad_answer:{ans}")
+    return ans, str(obj.get("reason", ""))[:220]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dev-file", type=Path, required=True)
@@ -216,50 +282,16 @@ def main() -> int:
 
     def _query(entry: tuple[dict[str, Any], str, str, str]) -> dict[str, Any]:
         rec, qkey, bucket, want = entry
-        qspec = rec["questions"][qkey]
-        _, opts = normalize_options(qspec)
-        opt_keys = [o["key"] for o in opts]
-        opt_lines = [
-            f"- {o['key']}: {o['description'] or ('the statement holds' if o['key'] == 'true' else 'it does not')}"
-            for o in opts
-        ]
-        rubric = rubric_for(rec["task"], qkey)
-        sys_prompt = (
-            "You are an expert meeting analyst creating high-precision training labels for a local meeting assistant. "
-            "Read the state, question, and options carefully and reply with JSON only: "
-            '{"reason": "brief 1-sentence justification", "answer": "<exact option key>"}.'
-        )
-        if rubric:
-            sys_prompt += "\n\n" + rubric
-        user_prompt = (
-            f"STATE:\n{rec['state']}\n\n"
-            f"QUESTION:\n{qspec.get('instructions', '')}\n\n"
-            f"OPTIONS:\n" + "\n".join(opt_lines)
-        )
-        schema = {
-            "type": "object",
-            "properties": {
-                "reason": {"type": "string", "maxLength": 220},
-                "answer": {"type": "string", "enum": opt_keys},
-            },
-            "required": ["reason", "answer"],
-            "additionalProperties": False,
-        }
-        raw = chat_complete(
-            args.base_url,
-            args.model,
-            sys_prompt,
-            user_prompt,
+        got, reason = query_teacher_decision(
+            base_url=args.base_url,
+            model=args.model,
             api_key=args.api_key,
-            temperature=0.0,
-            max_tokens=1024 if args.thinking else 256,
-            schema=schema,
+            task=rec["task"],
+            qkey=qkey,
+            state=rec["state"],
+            qspec=rec["questions"][qkey],
             thinking=bool(args.thinking),
-            timeout=180.0,
         )
-        cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
-        obj = extract_json(cleaned)
-        got = str(obj.get("answer", "")).strip()
         return {
             "meeting_id": rec["meeting_id"],
             "passage": (rec.get("meta") or {}).get("passage"),
@@ -269,7 +301,7 @@ def main() -> int:
             "want": want,
             "got": got,
             "ok": got == want,
-            "reason": str(obj.get("reason", ""))[:200],
+            "reason": reason[:200],
         }
 
     rows: list[dict[str, Any]] = []
@@ -296,8 +328,8 @@ def main() -> int:
 
     summary = {}
     for b, c in sorted(stats.items()):
-        p = c["tp"] / (c["tp"] + c["fp"]) if (c["tp"] + c["fp"]) else 1.0
-        rc = c["tp"] / (c["tp"] + c["fn"]) if (c["tp"] + c["fn"]) else 1.0
+        p = c["tp"] / (c["tp"] + c["fp"] + c["swap"]) if (c["tp"] + c["fp"] + c["swap"]) else 1.0
+        rc = c["tp"] / (c["tp"] + c["fn"] + c["swap"]) if (c["tp"] + c["fn"] + c["swap"]) else 1.0
         f1 = (2 * p * rc / (p + rc)) if (p + rc) else 0.0
         summary[b] = {
             "right": c["right"],
@@ -307,6 +339,8 @@ def main() -> int:
             "fp": c["fp"],
             "fn": c["fn"],
             "swap": c["swap"],
+            "precision": round(p, 3),
+            "recall": round(rc, 3),
             "f1": round(f1, 3),
         }
 

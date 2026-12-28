@@ -36,8 +36,8 @@ for d in (str(HERE), str(COMMON_DIR), str(DECISIONS_FT_DIR)):
 
 from llm_client import chat_complete, extract_json  # noqa: E402
 from prompt import render_systemone_prompt  # noqa: E402
-from rust_prompts import export_for_meetings, normalize_options  # noqa: E402
-from score_teacher_dev import expected_answer, rubric_for  # noqa: E402
+from rust_prompts import export_for_meetings  # noqa: E402
+from score_teacher_dev import expected_answer, query_teacher_decision  # noqa: E402
 
 # 16 diverse non-gate domains (EN + DA) with broad non-pricing alert rules.
 STAGE_B_DOMAINS: list[dict[str, Any]] = [
@@ -452,65 +452,38 @@ def cmd_label(args: argparse.Namespace) -> int:
             )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    # Resume from existing cache by (task, meeting_id, item_id, input_sha256, teacher_model)
-    seen: set[tuple[str, str, str, str]] = set()
+    # Resume from existing accepted/conflict cache by (task, meeting_id, item_id, input_sha256, teacher_model).
+    # Skip *.rejected.jsonl so transient HTTP/parse errors are retried on resume.
+    seen: set[tuple[str, str, str, str, str]] = set()
     for p in args.out_dir.glob("*.jsonl"):
+        if p.name.endswith(".rejected.jsonl"):
+            continue
         for ln in p.read_text(encoding="utf-8").splitlines():
             if not ln.strip():
                 continue
             r = json.loads(ln)
-            seen.add((r["task"], r["meeting_id"], r["item_id"], r.get("input_sha256", "")))
+            seen.add((r["task"], r["meeting_id"], r["item_id"], r.get("input_sha256", ""), r.get("teacher_model", "")))
 
-    todo = [w for w in work_items if (w["task"], w["meeting_id"], w["item_id"], w["input_sha256"]) not in seen]
+    todo = [
+        w
+        for w in work_items
+        if (w["task"], w["meeting_id"], w["item_id"], w["input_sha256"], args.teacher_name) not in seen
+    ]
     print(f"Total items={len(work_items)}, cached={len(work_items) - len(todo)}, todo={len(todo)}", flush=True)
 
     def _label_one(w: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        _, opts = normalize_options(w["qspec"])
         opt_keys = w["option_keys"]
-        opt_lines = [
-            f"- {o['key']}: {o['description'] or ('the statement holds' if o['key'] == 'true' else 'it does not')}"
-            for o in opts
-        ]
-        rubric = rubric_for(w["task"], w["qkey"])
-        sys_prompt = (
-            "You are an expert meeting analyst creating high-precision training labels for a local meeting assistant. "
-            "Read the state, question, and options carefully and reply with JSON only: "
-            '{"reason": "brief 1-sentence justification", "answer": "<exact option key>"}.'
-        )
-        if rubric:
-            sys_prompt += "\n\n" + rubric
-        user_prompt = (
-            f"STATE:\n{w['state']}\n\n"
-            f"QUESTION:\n{w['qspec'].get('instructions', '')}\n\n"
-            f"OPTIONS:\n" + "\n".join(opt_lines)
-        )
-        schema = {
-            "type": "object",
-            "properties": {
-                "reason": {"type": "string", "maxLength": 220},
-                "answer": {"type": "string", "enum": opt_keys},
-            },
-            "required": ["reason", "answer"],
-            "additionalProperties": False,
-        }
         try:
-            raw = chat_complete(
-                args.base_url,
-                args.model,
-                sys_prompt,
-                user_prompt,
+            ans, reason = query_teacher_decision(
+                base_url=args.base_url,
+                model=args.model,
                 api_key=args.api_key,
-                temperature=0.0,
-                max_tokens=1024 if args.thinking else 256,
-                schema=schema,
+                task=w["task"],
+                qkey=w["qkey"],
+                state=w["state"],
+                qspec=w["qspec"],
                 thinking=bool(args.thinking),
-                timeout=180.0,
             )
-            cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
-            obj = extract_json(cleaned)
-            ans = str(obj.get("answer", "")).strip()
-            if ans not in opt_keys:
-                raise ValueError(f"bad_answer:{ans}")
             rec_out = {
                 "meeting_id": w["meeting_id"],
                 "item_id": w["item_id"],
@@ -528,7 +501,7 @@ def cmd_label(args: argparse.Namespace) -> int:
                 "target_key": ans,
                 "gen_target_key": w["gen_want"],
                 "qtype": w["qtype"],
-                "reason": str(obj.get("reason", ""))[:220],
+                "reason": reason,
             }
             # Agreement check: when the generator supplied a structural label, require agreement!
             if w["gen_want"] is not None and ans != w["gen_want"]:
