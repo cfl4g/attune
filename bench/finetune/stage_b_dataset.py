@@ -321,7 +321,7 @@ Return ONE JSON object with this exact schema:
         user,
         api_key=api_key,
         temperature=0.75,
-        max_tokens=4096,
+        max_tokens=6144,
         thinking=False,
         timeout=240.0,
     )
@@ -388,30 +388,40 @@ def cmd_generate(args: argparse.Namespace) -> int:
     except Exception:
         gate_index = None
 
+    todo_specs = [
+        (i, STAGE_B_DOMAINS[i % len(STAGE_B_DOMAINS)], f"v31-{STAGE_B_DOMAINS[i % len(STAGE_B_DOMAINS)]['language']}-{i + 1:03d}")
+        for i in range(args.count)
+        if f"v31-{STAGE_B_DOMAINS[i % len(STAGE_B_DOMAINS)]['language']}-{i + 1:03d}" not in done_ids
+    ]
+
+    def _gen_task(item: tuple[int, dict[str, Any], str]) -> dict[str, Any] | None:
+        i, spec, mid = item
+        local_rng = random.Random(args.seed + i * 97 + 13)
+        for attempt in range(4):
+            try:
+                m = _gen_one_meeting(args.base_url, args.model, args.api_key, spec, i + 1, local_rng)
+                if gate_index is not None:
+                    import tempfile as _tf
+                    with _tf.TemporaryDirectory() as _td:
+                        _tp = Path(_td) / "one.json"
+                        _tp.write_text(json.dumps([m], ensure_ascii=False), encoding="utf-8")
+                        _ov = subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(_tp)], capture_output=True, text=True)
+                        if _ov.returncode != 0:
+                            raise ValueError(f"overlap violation on {mid}: {_ov.stdout.strip()[:200]}")
+                return m
+            except Exception as exc:
+                print(f"[warn] {mid} attempt {attempt + 1} failed: {exc}", file=sys.stderr, flush=True)
+        return None
+
     with args.out.open("a", encoding="utf-8") as fout:
-        for i in range(args.count):
-            spec = STAGE_B_DOMAINS[i % len(STAGE_B_DOMAINS)]
-            mid = f"v31-{spec['language']}-{i + 1:03d}"
-            if mid in done_ids:
-                continue
-            for attempt in range(4):
-                try:
-                    m = _gen_one_meeting(args.base_url, args.model, args.api_key, spec, i + 1, rng)
-                    if gate_index is not None:
-                        import tempfile as _tf
-                        with _tf.TemporaryDirectory() as _td:
-                            _tp = Path(_td) / "one.json"
-                            _tp.write_text(json.dumps([m], ensure_ascii=False), encoding="utf-8")
-                            _ov = subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(_tp)], capture_output=True, text=True)
-                            if _ov.returncode != 0:
-                                raise ValueError(f"overlap violation on {mid}: {_ov.stdout.strip()[:200]}")
-                    fout.write(json.dumps(m, ensure_ascii=False) + "\n")
-                    fout.flush()
-                    written += 1
-                    print(f"[{written}/{args.count}] {m['id']} ({len(m['passages'])} passages)", flush=True)
-                    break
-                except Exception as exc:
-                    print(f"[warn] {mid} attempt {attempt + 1} failed: {exc}", file=sys.stderr, flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, int(args.concurrency))) as ex:
+            for m in ex.map(_gen_task, todo_specs):
+                if m is None:
+                    continue
+                fout.write(json.dumps(m, ensure_ascii=False) + "\n")
+                fout.flush()
+                written += 1
+                print(f"[{written}/{args.count}] {m['id']} ({len(m['passages'])} passages)", flush=True)
 
     # Mandatory overlap check against all 5 gate fixtures
     rc = subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(args.out)]).returncode
@@ -653,6 +663,7 @@ def main() -> int:
     p_gen.add_argument("--api-key", default="EMPTY")
     p_gen.add_argument("--count", type=int, default=80)
     p_gen.add_argument("--seed", type=int, default=1042)
+    p_gen.add_argument("--concurrency", type=int, default=4)
     p_gen.add_argument("--out", type=Path, required=True)
     p_gen.set_defaults(func=cmd_generate)
 

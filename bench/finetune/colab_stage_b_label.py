@@ -73,10 +73,27 @@ def main() -> int:
         reuse_cmd = f"""
 set -euo pipefail
 export ATTUNE_DIR=/content/attune-rs
+export WORK_DIR=/content/work
+pkill -9 -f stage_b_dataset.py || true
 rm -rf "$ATTUNE_DIR"
-mkdir -p "$ATTUNE_DIR"
+mkdir -p "$ATTUNE_DIR" "$WORK_DIR/stage_b"
 unzip -q /content/finetune.zip -d "$ATTUNE_DIR"
+pkill -9 llama-server || true
+sleep 2
+"$WORK_DIR/llama.cpp/build/bin/llama-server" \
+  -m "$WORK_DIR/gguf/{TEACHER_FILE}" \
+  --host 127.0.0.1 --port 8000 -ngl 99 -c 32768 --parallel 4 \
+  --flash-attn on --jinja --reasoning-budget 0 -lv 4 > "$WORK_DIR/teacher_stage_b.log" 2>&1 &
+for i in $(seq 1 180); do
+  if curl -sf http://127.0.0.1:8000/health >/dev/null; then break; fi
+  sleep 2
+done
 curl -sf http://127.0.0.1:8000/health >/dev/null
+grep -E "offloaded [0-9]+/[0-9]+ layers to GPU" "$WORK_DIR/teacher_stage_b.log" | tail -n 3
+if ! grep -q "offloaded 61/61 layers to GPU" "$WORK_DIR/teacher_stage_b.log"; then
+  echo "FATAL: 31B did not offload 61/61 layers to GPU!"
+  exit 7
+fi
 if [ -f /content/vm_watchdog_stage_b.pid ]; then
   kill -9 "$(cat /content/vm_watchdog_stage_b.pid)" 2>/dev/null || true
 fi
@@ -149,7 +166,7 @@ PY
 pkill -9 llama-server || true
 "$WORK_DIR/llama.cpp/build/bin/llama-server" \
   -m "$WORK_DIR/gguf/{TEACHER_FILE}" \
-  --host 127.0.0.1 --port 8000 -ngl 99 -c 16384 --parallel 4 \
+  --host 127.0.0.1 --port 8000 -ngl 99 -c 32768 --parallel 4 \
   --flash-attn on --jinja --reasoning-budget 0 -lv 4 > "$WORK_DIR/teacher_stage_b.log" 2>&1 &
 
 for i in $(seq 1 180); do
@@ -211,6 +228,7 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-statefu
   --base-url http://127.0.0.1:8000/v1 \
   --model gemma-4-31b-it \
   --count {args.count} \
+  --concurrency 4 \
   --seed 1042 \
   --out /content/work/stage_b/v31-stateful-corpus.jsonl
 """
