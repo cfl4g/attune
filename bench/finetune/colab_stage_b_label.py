@@ -45,6 +45,8 @@ def main() -> int:
     ap.add_argument("--export-bin", type=Path, required=True, help="Local Mac export-prompts binary")
     ap.add_argument("--count", type=int, default=80, help="Stateful EN+DA meetings to generate")
     ap.add_argument("--skip-tasks", default="live_sentiment_stance,live_sentiment_role")
+    ap.add_argument("--skip-qkeys", default="", help="Comma-separated task:qkey pairs to skip (e.g. live_coach:asked_you)")
+    ap.add_argument("--v2-relabel-queue", type=Path, default=None, help="Optional v2_relabel_31b_queue.jsonl to verify on the same 31B server")
     ap.add_argument("--dev-only", action="store_true", help="Stop after scoring 31B on dev_en_da_v31.json")
     ap.add_argument("--keep-session", action="store_true", help="With --dev-only, keep the warm VM alive (30m failsafe) instead of releasing immediately")
     ap.add_argument("--reuse-vm", action="store_true", help="Reuse an already-booted warm 31B server on the active session")
@@ -265,6 +267,7 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py label-stateful \
   --corpus /content/work/stage_b/v31-stateful-corpus.jsonl \
   --pre-exported /content/work/stage_b/v31-stateful-requests.jsonl \
   --skip-tasks "{args.skip_tasks}" \
+  --skip-qkeys "{args.skip_qkeys}" \
   --base-url http://127.0.0.1:8000/v1 \
   --model gemma-4-31b-it \
   --teacher-name "google/gemma-4-31B-it@Q8_0" \
@@ -279,6 +282,31 @@ tar -czf /content/work/stage_b_labels_final.tar.gz -C /content/work/stage_b/labe
     if rc != 0:
         stop_session("stage_b_label_failed")
         return rc
+
+    if args.v2_relabel_queue and args.v2_relabel_queue.exists():
+        subprocess.run(["colab", "upload", "-s", SESSION, str(args.v2_relabel_queue), "/content/work/stage_b/v2_relabel_31b_queue.jsonl"], env=env, check=True, timeout=300)
+        v2_cmd = """
+set -euo pipefail
+mkdir -p /content/work/stage_b/v2_verified
+python3 -u /content/attune-rs/bench/finetune/rerender_v2_rows.py verify-31b \
+  --queue /content/work/stage_b/v2_relabel_31b_queue.jsonl \
+  --out-dir /content/work/stage_b/v2_verified \
+  --base-url http://127.0.0.1:8000/v1 \
+  --model gemma-4-31b-it \
+  --teacher-name "google/gemma-4-31B-it@Q8_0" \
+  --concurrency 4
+tar -czf /content/work/stage_b_v2_verified.tar.gz -C /content/work/stage_b/v2_verified .
+"""
+        v2_rc = run_remote_bash(v2_cmd, env)
+        if v2_rc != 0:
+            stop_session("stage_b_v2_verify_failed")
+            return v2_rc
+        v2_tar = args.out_dir / "stage_b_v2_verified.tar.gz"
+        subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_v2_verified.tar.gz", str(v2_tar)], env=env, check=True, timeout=300)
+        v2_out = args.out_dir / "v2-verified"
+        v2_out.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-xzf", str(v2_tar), "-C", str(v2_out)], check=True)
+        v2_tar.unlink(missing_ok=True)
 
     # Download final labels + sanitized teacher log, verify overlap locally, then RELEASE GPU & STOP for review!
     final_tar = args.out_dir / "stage_b_labels_final.tar.gz"

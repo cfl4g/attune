@@ -1,0 +1,250 @@
+[
+  {
+    "id": "dev-coach-en-01-vet-clinic",
+    "language": "en",
+    "meeting_type": "Team sync",
+    "title": "Veterinary clinic intake rota and X-ray room refit",
+    "agenda": [
+      {"id": "A1", "topic": "Evening triage rota", "done_when": "clinic confirms weekend on-call coverage"},
+      {"id": "A2", "topic": "Digital X-ray lead shielding", "done_when": "contractor inspection window is locked"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Morning team, Priya here from clinic operations. Let us run through the evening triage rota and the X-ray shielding refit quickly.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "Hi Priya, Sam here on the nursing desk. Our Saturday triage backlog dropped by a third once we split feline intake into Room Two.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "Good to hear, Sam. Can you check whether two locum nurses are still free for the late Friday shift?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "I'll call the agency and verify both locum nurses for Friday.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 2",
+        "text": "Wait, before we move on—could you also confirm if the oxygen concentrators passed their pressure test yesterday?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "You",
+        "text": "Yes, both concentrators passed yesterday. I will send the signed calibration log over by three o'clock today.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 1",
+        "text": "Devon, can you check if the shielding contractor delivered the barium plasterboard to the rear bay?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 2",
+        "text": "Half the pallets arrived at seven and the rest come tomorrow morning. Should we move dental cleanings to Bay Three while they work?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "You",
+        "text": "We should definitely move dental cleanings out of the noise zone. Devon, can you post the room swap on the booking whiteboard?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "Speaker 2",
+        "text": "Sure thing. What do you think about keeping the ultrasound cart in Room Four until the shielding inspection clears?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p11",
+        "speaker": "You",
+        "text": "Room Four works well. Let me draft the updated room map and share it with the reception team.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p12",
+        "speaker": "Speaker 1",
+        "text": "Who wouldn't want fewer noisy drills next to recovery kennels, right? Devon, what do you think about asking the radiation inspector to come Thursday instead of Friday?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p13",
+        "speaker": "Speaker 2",
+        "text": "Thursday morning gives us buffer if anything needs re-sealing. Sam, can you pull the clinic's old radiation safety certificate from the archive binder?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p14",
+        "speaker": "You",
+        "text": "I'll handle pulling the certificate and scanning a clean copy for the inspector.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p15",
+        "speaker": "You",
+        "text": "I will also email the weekend triage rota out to every vet before Friday noon.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p16",
+        "speaker": "Speaker 1",
+        "text": "Does anyone else have blockers before we open the waiting room?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-da-02-arkitekt-tegnestue",
+    "language": "da",
+    "meeting_type": "Team sync",
+    "title": "Tegnestuens konkurrenceforslag og facadeprøver i Odense",
+    "agenda": [
+      {"id": "A1", "topic": "Teglprøver til gårdhaven", "done_when": "tegnestuen vælger mørtelfarve til modellen"},
+      {"id": "A2", "topic": "Dagslysberegning til aflevering", "done_when": "ingeniørens PDF er tjekket mod kravene"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Godmorgen, det er Freja her. Vi skal lige vende teglprøverne til Odense-konkurrencen og vores dagslysberegning.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "Hej Freja, det er Kasper. Jeg har stillet de tre gule teglprøver op ved vinduet, så vi kan se dem i rigtigt dagslys.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "Fedt, Kasper. Hvad tænker du om den mørkere kalkmørtel på prøve nummer to?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Den mørke mørtel giver mere ro i facaden. Jeg tjekker prisforskellen hos teglværket og følger op med dem.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 2",
+        "text": "Kan du også dobbelttjekke om de har nok genbrugstegl på lager til hele stueetagen?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "You",
+        "text": "Jeg sender en mail til teglværket inden frokost i dag og beder om deres aktuelle lagerliste.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 1",
+        "text": "Mille, kan du bekræfte om dagslysberegningen for hjørnelejlighederne overholder bygningsreglementet?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 2",
+        "text": "Hjørnelejlighederne mod nord ligger helt på grænsen. Skal vi overveje at løfte vindueshøjden ti centimeter på første sal?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "You",
+        "text": "Lad os beslutte i fællesskab, at vi holder fast i modulmålet på stueetagen, men vi skal have kigget på vinduerne på første sal.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "Speaker 2",
+        "text": "God pointe. Kan du trække snittegningen af sydfacaden frem, så vi kan sammenligne brystningshøjden?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p11",
+        "speaker": "You",
+        "text": "Ja, jeg tager mig af at opdatere snittegningen og lægge den i projektmappen.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p12",
+        "speaker": "Speaker 1",
+        "text": "Hvem drømmer ikke om lidt mere lys i november, ikke? Mille, hvad tænker du om at printe plancherne i A1 til bygherrens gennemgang?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p13",
+        "speaker": "Speaker 2",
+        "text": "A1 fungerer rigtig godt på bordet. Kasper, kan du forresten gennemgå tekstboksen på planche tre for slåfejl?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p14",
+        "speaker": "You",
+        "text": "Jeg følger op på tekstboksen og retter formuleringerne til planche tre.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p15",
+        "speaker": "You",
+        "text": "Jeg sender hele sæt af reviderede facadetegninger ud til ingeniøren torsdag eftermiddag.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p16",
+        "speaker": "Speaker 1",
+        "text": "Er der andet vi mangler at vende inden vi lukker dagens gennemgang?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  }
+]

@@ -427,6 +427,7 @@ def cmd_label(args: argparse.Namespace) -> int:
     print(f"Exported {len(exported)} stateful requests across {len(meetings)} meetings (tasks={tasks}).", flush=True)
 
     # Flatten to individual question items
+    skip_qkeys = {x.strip() for x in (getattr(args, "skip_qkeys", "") or "").split(",") if x.strip()}
     work_items: list[dict[str, Any]] = []
     for rec in exported:
         fix = by_id[rec["meeting_id"]]
@@ -437,6 +438,8 @@ def cmd_label(args: argparse.Namespace) -> int:
                 continue
         for qkey, qspec in rec["questions"].items():
             if rec["task"] == "live_map_loop" and qkey == "loop_sentence":
+                continue
+            if f"{rec['task']}:{qkey}" in skip_qkeys or qkey in skip_qkeys:
                 continue
             if rec["task"] == "live_coach" and qkey == "asked_you":
                 # Leave out ambiguous named-You questions where you_name is addressed in the
@@ -627,6 +630,7 @@ def main() -> int:
     p_lbl.add_argument("--corpus", type=Path, required=True)
     p_lbl.add_argument("--pre-exported", type=Path, default=None, help="Pre-exported Rust requests JSONL (avoids Cargo on Colab)")
     p_lbl.add_argument("--skip-tasks", default="live_sentiment_stance,live_sentiment_role", help="Comma-separated tasks to exclude from labelling")
+    p_lbl.add_argument("--skip-qkeys", default="", help="Comma-separated task:qkey pairs to skip (e.g. live_coach:asked_you)")
     p_lbl.add_argument("--out-dir", type=Path, required=True)
     p_lbl.add_argument("--base-url", required=True)
     p_lbl.add_argument("--model", required=True)
