@@ -381,15 +381,30 @@ def cmd_generate(args: argparse.Namespace) -> int:
     print(f"Generating up to {args.count} stateful meetings ({len(existing)} already present)...", flush=True)
 
     written = len(existing)
+    gate_index = None
+    try:
+        import check_overlap as _co
+        gate_index = _co.load_gate_index()
+    except Exception:
+        gate_index = None
+
     with args.out.open("a", encoding="utf-8") as fout:
         for i in range(args.count):
             spec = STAGE_B_DOMAINS[i % len(STAGE_B_DOMAINS)]
             mid = f"v31-{spec['language']}-{i + 1:03d}"
             if mid in done_ids:
                 continue
-            for attempt in range(3):
+            for attempt in range(4):
                 try:
                     m = _gen_one_meeting(args.base_url, args.model, args.api_key, spec, i + 1, rng)
+                    if gate_index is not None:
+                        import tempfile as _tf
+                        with _tf.TemporaryDirectory() as _td:
+                            _tp = Path(_td) / "one.json"
+                            _tp.write_text(json.dumps([m], ensure_ascii=False), encoding="utf-8")
+                            _ov = subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(_tp)], capture_output=True, text=True)
+                            if _ov.returncode != 0:
+                                raise ValueError(f"overlap violation on {mid}: {_ov.stdout.strip()[:200]}")
                     fout.write(json.dumps(m, ensure_ascii=False) + "\n")
                     fout.flush()
                     written += 1

@@ -55,7 +55,7 @@ def main() -> int:
 
     env = env_with_path()
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    dev_file = args.repo_root / "bench/finetune/dev/dev_en_da_v31.json"
+    dev_file = args.repo_root / "bench/finetune/dev/dev_en_da_v31_v2.json"
 
     # Pre-export dev set locally with exact Rust export-prompts so Colab needs no Cargo.
     dev_reqs = args.out_dir / "dev_en_da_v31_requests.jsonl"
@@ -173,11 +173,11 @@ echo "TEACHER_31B_READY_61_61"
                 stop_session("stage_b_boot_failed")
             return rc
 
-    # Step 1: Score 31B teacher on hand-labelled dev_en_da_v31.json FIRST!
+    # Step 1: Score 31B teacher on hand-labelled dev_en_da_v31_v2.json FIRST!
     dev_cmd = """
 set -euo pipefail
 python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
-  --dev-file /content/attune-rs/bench/finetune/dev/dev_en_da_v31.json \
+  --dev-file /content/attune-rs/bench/finetune/dev/dev_en_da_v31_v2.json \
   --pre-exported /content/dev_en_da_v31_requests.jsonl \
   --base-url http://127.0.0.1:8000/v1 \
   --model gemma-4-31b-it \
@@ -223,15 +223,18 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-statefu
     subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b/v31-stateful-corpus.jsonl", str(local_corpus)], env=env, check=True, timeout=120)
 
     # Local gate-fixture overlap check + exact Rust stateful export on Mac
-    subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(local_corpus)], check=True)
-    local_reqs = args.out_dir / "v31-stateful-requests.jsonl"
-    # Export meeting-by-meeting via Rust export-prompts
-    meetings_list = [json.loads(l) for l in local_corpus.read_text(encoding="utf-8").splitlines() if l.strip()]
-    corpus_json = args.out_dir / "v31-stateful-corpus.json"
-    corpus_json.write_text(json.dumps(meetings_list, ensure_ascii=False), encoding="utf-8")
-    subprocess.run([str(args.export_bin), str(corpus_json), f"--out={local_reqs}"], check=True)
-    corpus_json.unlink(missing_ok=True)
-    subprocess.run(["colab", "upload", "-s", SESSION, str(local_reqs), "/content/work/stage_b/v31-stateful-requests.jsonl"], env=env, check=True, timeout=300)
+    try:
+        subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(local_corpus)], check=True)
+        local_reqs = args.out_dir / "v31-stateful-requests.jsonl"
+        meetings_list = [json.loads(l) for l in local_corpus.read_text(encoding="utf-8").splitlines() if l.strip()]
+        corpus_json = args.out_dir / "v31-stateful-corpus.json"
+        corpus_json.write_text(json.dumps(meetings_list, ensure_ascii=False), encoding="utf-8")
+        subprocess.run([str(args.export_bin), str(corpus_json), f"--out={local_reqs}"], check=True)
+        corpus_json.unlink(missing_ok=True)
+        subprocess.run(["colab", "upload", "-s", SESSION, str(local_reqs), "/content/work/stage_b/v31-stateful-requests.jsonl"], env=env, check=True, timeout=300)
+    except Exception:
+        stop_session("stage_b_local_export_or_overlap_failed")
+        raise
 
     # Step 3: Label with 31B + agreement check + 5-min sync to Mac
     stop_sync = threading.Event()
