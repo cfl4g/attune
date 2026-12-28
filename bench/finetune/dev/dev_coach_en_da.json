@@ -246,5 +246,169 @@
         "dateless_commitment": false
       }
     ]
+  },
+  {
+    "id": "dev-coach-en-03-user-name-ab",
+    "language": "en",
+    "meeting_type": "Team sync",
+    "user_name": "Rachel Brennan",
+    "title": "Botanical greenhouse misting controller and roof vents",
+    "agenda": [
+      {"id": "A1", "topic": "Misting manifold pressure", "done_when": "valve replacement window is picked"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Morning everyone, let us check the tropical house misting pressure and roof vent actuators.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "The east bench humidity sensor held at seventy-eight percent overnight after we swapped the nozzle filter.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 2",
+        "text": "Rachel, can you confirm whether the brass solenoid spares arrived at the potting shed?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Yes, six brass solenoids are on the shelf. I'll tag them for the tropical house crew.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 1",
+        "text": "Owen, can you test the north ridge vent motor before the noon sun heats up the glass?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "Speaker 2",
+        "text": "Will do. Rachael, what do you think about dropping the night mist cycle from four minutes to three?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "You",
+        "text": "Three minutes should keep fungal spots down. I will update the controller schedule by four o'clock today.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 1",
+        "text": "Should we schedule a full roof-glass wash before the autumn school tours begin?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 2",
+        "text": "Owen, what do you think about booking the cherry picker for next Wednesday?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "Speaker 1",
+        "text": "Rachel, could you send the updated greenhouse frost checklist over to the weekend duty botanist?",
+        "asked_you": true,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-da-04-user-name-ab",
+    "language": "da",
+    "meeting_type": "Team sync",
+    "user_name": "Mads Nørgaard",
+    "title": "Færgelejets rampehydraulik og billetscannere i havnen",
+    "agenda": [
+      {"id": "A1", "topic": "Rampehydraulik ved leje to", "done_when": "tidspunkt for olieskift er aftalt"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Godmorgen alle sammen, vi tager en hurtig runde på rampehydraulikken og billetscannerne ved kajen.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "Trykket på cylinderen i leje to holdt sig stabilt under hele morgenafgangen uden udsving.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 2",
+        "text": "Mads, kan du bekræfte om vi har nok hydraulikolie på reservedelslageret til hele ugen?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Ja, der står fire tromler klar. Jeg følger op med smeden om pakningerne.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 1",
+        "text": "Signe, kan du tjekke om scanneren i bane tre stadig mister netværket i regnvejr?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "Speaker 2",
+        "text": "Det ser ud til at antennen er løs. Mats, hvad tænker du om at flytte den håndholdte backup-scanner ud til bommen?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "You",
+        "text": "God idé, jeg sender den opdaterede vagtinstruks ud til terminalpersonalet inden klokken femten i dag.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 1",
+        "text": "Skal vi overveje at sætte ekstra skiltning op ved cyklistbanen i næste måned?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 2",
+        "text": "Signe, hvad tænker du om at bestille nye batterier til de to gamle terminaler?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "Speaker 1",
+        "text": "Mads, kan du forresten trække fejlstatistikken for leje to fra sidste kvartal?",
+        "asked_you": true,
+        "dateless_commitment": false
+      }
+    ]
   }
 ]

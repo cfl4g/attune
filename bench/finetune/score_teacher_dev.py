@@ -62,6 +62,9 @@ STAGE_B_TASK_RUBRICS: dict[str, str] = {
         "STRICT RULE for asked_you: Answer 'true' ONLY when the conversation has a 'You' speaker "
         "AND the question is directed at You by You's name, by turn order (directly replying to You), "
         "or clearly as the sole addressee (e.g. an unaddressed 'can you / could you / kan du' expecting You). "
+        "If the question begins with 'You are <Name>.', a question addressing <Name> (including first name "
+        "when <Name> is a full name, or minor ASR spelling variants like Casper/Kasper or Hanna/Hannah) is "
+        "directed at You ('true'), whereas a question addressing a different named colleague is 'false'. "
         "Answer 'false' for open group questions ('should we...'), questions explicitly addressing another "
         "named participant, rhetorical questions, or conversations where You is not present."
     ),

@@ -266,8 +266,8 @@ Write 14 to 17 natural passages in {lang_name} obeying EVERY rule below:
    - DO NOT use repetitive stock templates ("Hi, I'm X", "Over to X", "Thanks, X", "X, what do you think").
    - Instead use varied natural cues: mid-sentence attribution ("Wait—{n2} already tested that"), direct pushback ("No, {n1}, that won't hold"), casual intro ("{n1} here from the depot"), addressing You by name ({you_name} -> target "You"), and mentioning absent {tp_name} (-> target "none").
 7. Coach (`asked_you` and `dateless_commitment`):
-   - Every meeting MUST include `You` speaking naturally in multiple turns. In roughly half of meetings, `You` is clearly identified as `{you_name}` within the recent 10-turn window; in the other half, leave `You` unnamed in the transcript (natural mix).
-   - Include 2 natural turns where someone directs a non-rhetorical question at `You` (`asked_you: true`): direct second-person questions ("can you / could you / what do you think / kan du / hvad tænker du") addressed to `You` by turn order or clearly as sole addressee, plus a named question using `{you_name}` ONLY when `{you_name}` was already established as `You` within the preceding 10 turns.
+   - Every meeting MUST include `You` speaking naturally in multiple turns. Do NOT always have `You` introduce themselves by name—leave `You` unnamed in the transcript in about half the meetings so the `user_name` setting is genuinely needed to resolve `{you_name}`.
+   - Include 2 natural turns where someone directs a non-rhetorical question at `You` (`asked_you: true`): e.g. one direct second-person question ("can you / could you / what do you think / kan du / hvad tænker du") addressed to `You` by turn order, and one question addressing `{you_name}` by first name (occasionally with a minor realistic speech-recognition spelling variant like missing/extra letter, e.g. Hanna/Hannah or Casper/Kasper).
    - Include 2-3 questions that are `asked_you: false`, including direct second-person questions ("can you / kan du / hvad tænker du") explicitly addressing another colleague ({n2} or {n3}) AND an open group question ("should we...") or rhetorical question, so the phrasing alone does not predict the label.
    - Include 1-2 `You` turns making a clear first-person commitment to a specific follow-up action WITHOUT a due date (`dateless_commitment: true`), plus 1 `You` turn committing WITH a clear deadline AND 1 `You` turn making a group proposal or asking a question (`dateless_commitment: false`).
 8. Include 1 `recall_pairs` entry linking a passage alias to 1 truly relevant past document/meeting excerpt (`relevant: true`) and 2 keyword-overlapping irrelevant distractors (`relevant: false`).
@@ -334,13 +334,24 @@ Return ONE JSON object with this exact schema:
         p["alias"] = f"p{idx + 1}"
         p["turn"] = idx + 1
         p["start_s"] = round(2.0 + idx * 12.0, 1)
-    return {
+    # Stage B asked_you user_name mix: ~65% set (varying first-name vs full-name, EN & DA), ~35% unset.
+    user_name_setting: str | None = None
+    if (meeting_num % 3) != 0:
+        surnames_en = ["Patel", "Mercer", "Hollis", "Brennan", "Kowalski", "Okafor", "Sato", "Vargas"]
+        surnames_da = ["Holm", "Nørgaard", "Vestergaard", "Lind", "Krogh", "Møller", "Dahl", "Bjerre"]
+        if (meeting_num % 2) == 0:
+            sn = (surnames_da if lang == "da" else surnames_en)[meeting_num % 8]
+            user_name_setting = f"{you_name} {sn}"
+        else:
+            user_name_setting = you_name
+    out: dict[str, Any] = {
         "id": mid,
         "language": lang,
         "type": spec["type"],
         "title": str(obj.get("title") or spec["domain"][:60]),
         "location": str(obj.get("location") or ""),
         "context": str(obj.get("context") or spec["domain"]),
+        "you_name": you_name,
         "speakers": {
             "You": you_name,
             "Speaker 1": n1,
@@ -355,6 +366,9 @@ Return ONE JSON object with this exact schema:
         "passages": passages,
         "recall_pairs": obj.get("recall_pairs") or [],
     }
+    if user_name_setting:
+        out["user_name"] = user_name_setting
+    return out
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
@@ -442,10 +456,11 @@ def cmd_label(args: argparse.Namespace) -> int:
             if f"{rec['task']}:{qkey}" in skip_qkeys or qkey in skip_qkeys:
                 continue
             if rec["task"] == "live_coach" and qkey == "asked_you":
-                # Leave out ambiguous named-You questions where you_name is addressed in the
-                # question turn without being established earlier in the CONVERSATION window.
+                # Only drop unresolvable named-You rows when user_name is NOT set on the request.
+                # When meta.user_name IS set, the prompt explicitly states "You are {user_name}."
+                has_user_name_setting = bool(str((rec.get("meta") or {}).get("user_name") or "").strip())
                 you_name = str(fix.get("you_name") or "").strip()
-                if you_name:
+                if not has_user_name_setting and you_name:
                     lines = [ln for ln in rec["state"].splitlines() if not ln.startswith("CONVERSATION:")]
                     if lines:
                         last_ln = lines[-1]
