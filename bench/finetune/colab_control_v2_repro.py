@@ -113,7 +113,7 @@ for name in ("torch", "transformers", "peft", "accelerate", "huggingface-hub", "
     except Exception:
         pkgs[name] = None
 print("CONTROL_PACKAGES:", json.dumps(pkgs))
-open("/content/work/v2_repro/packages.json", "w").write(json.dumps(pkgs, indent=2) + "\n")
+open("/content/work/v2_repro/packages.json", "w").write(json.dumps(pkgs, indent=2) + "\\n")
 PY
 """
     rc = run_remote_bash(setup_cmd, env)
