@@ -381,6 +381,45 @@ fn settings_labs_toggles_recall_and_sentiment_and_saves_them() {
 }
 
 #[test]
+fn settings_labs_coach_user_name_is_typed_saved_and_cleared() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let labs = attune_app::settings::LabsPrefs::saved_in(path.clone());
+    let coach_handle = labs.coach_config_handle();
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_labs(labs.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+
+    show(&mut rt, Tab::Labs);
+    press(&mut rt, keys::LABS_COACH);
+    press(&mut rt, keys::TAB_LABS_COACH);
+    assert!(rt.find(keys::LABS_COACH_USER_NAME).is_some());
+
+    press(&mut rt, keys::LABS_COACH_USER_NAME);
+    type_text(&mut rt, "  Anna  ");
+    frames(&mut rt);
+    frames(&mut rt);
+
+    assert_eq!(labs.user_name().as_deref(), Some("Anna"));
+    assert_eq!(
+        coach_handle.lock().unwrap().user_name.as_deref(),
+        Some("Anna")
+    );
+    assert_eq!(
+        attune_app::settings::Settings::load(&path)
+            .user_name
+            .as_deref(),
+        Some("Anna")
+    );
+}
+
+#[test]
 fn settings_check_now_says_up_to_date_after_github_answers() {
     use std::io::{BufRead, BufReader, Write};
     // A releases feed on this machine listing only this version, which

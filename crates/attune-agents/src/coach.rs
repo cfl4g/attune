@@ -253,7 +253,7 @@ impl Worker {
         let Some(candidate) = watch.next_candidate().cloned() else {
             return false;
         };
-        let request = build_request(&watch.candidates, &candidate);
+        let request = build_request(&watch.candidates, &candidate, config.user_name.as_deref());
         let decided = match &self.batcher {
             Some(batcher) => batcher.decide(candidate.id, &request, &self.shared.cancel),
             None => self.server.decide(
@@ -438,7 +438,11 @@ fn has_commitment_phrase(text: &str) -> bool {
     COMMITMENT_CUES.iter().any(|cue| lower.contains(cue))
 }
 
-pub(crate) fn build_request(history: &[Candidate], target: &Candidate) -> DecisionRequest {
+pub(crate) fn build_request(
+    history: &[Candidate],
+    target: &Candidate,
+    user_name: Option<&str>,
+) -> DecisionRequest {
     let start = history.len().saturating_sub(12);
     let lines: Vec<String> = history[start..]
         .iter()
@@ -453,16 +457,24 @@ pub(crate) fn build_request(history: &[Candidate], target: &Candidate) -> Decisi
         .collect();
     let state = format!("CONVERSATION:\n{}", lines.join("\n"));
     let snippet = excerpt(&target.text, 120);
+    let user_name = user_name.and_then(coach::normalize_user_name);
     let mut asked = Map::new();
     if target.check_ask {
+        let instructions = match user_name.as_deref() {
+            Some(name) => format!(
+                "You are {name}. In the conversation above, is {} asking You a direct, non-rhetorical question (\"{}\") that expects You to respond?",
+                target.speaker_label, snippet
+            ),
+            None => format!(
+                "In the conversation above, is {} asking You a direct, non-rhetorical question (\"{}\") that expects You to respond?",
+                target.speaker_label, snippet
+            ),
+        };
         asked.insert(
             "asked_you".into(),
             json!({
                 "type": "noul",
-                "instructions": format!(
-                    "In the conversation above, is {} asking You a direct, non-rhetorical question (\"{}\") that expects You to respond?",
-                    target.speaker_label, snippet
-                ),
+                "instructions": instructions,
             }),
         );
     }
@@ -498,11 +510,99 @@ fn excerpt(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use attune_core::transcript::TurnId;
+
+    fn sample_history_and_target(
+        check_ask: bool,
+        check_commitment: bool,
+    ) -> (Vec<Candidate>, Candidate) {
+        let history = vec![
+            Candidate {
+                id: PassageId(TurnId(1)),
+                end: StreamTime::from_secs_f64(5.0),
+                speaker_label: "You".into(),
+                text: "Let us review the launch checklist.".into(),
+                is_you: true,
+                check_ask: false,
+                check_commitment: false,
+            },
+            Candidate {
+                id: PassageId(TurnId(2)),
+                end: StreamTime::from_secs_f64(10.0),
+                speaker_label: "Speaker 1".into(),
+                text: "Anna, can you send the deck?".into(),
+                is_you: false,
+                check_ask,
+                check_commitment,
+            },
+        ];
+        let target = history[1].clone();
+        (history, target)
+    }
 
     #[test]
     fn commitment_phrase_filter_matches_english_and_danish() {
         assert!(has_commitment_phrase("I'll send the updated deck over."));
         assert!(has_commitment_phrase("Jeg sender den nye plan."));
         assert!(!has_commitment_phrase("That sounds really good to me."));
+    }
+
+    #[test]
+    fn build_request_without_name_is_byte_for_byte_identical_to_baseline() {
+        let (history, target) = sample_history_and_target(true, true);
+        let req = build_request(&history, &target, None);
+        let serialized = serde_json::to_vec(&json!({
+            "state": req.state,
+            "questions": req.questions,
+        }))
+        .unwrap();
+
+        let baseline = serde_json::to_vec(&json!({
+            "state": "CONVERSATION:\nYou: Let us review the launch checklist.\nSpeaker 1: Anna, can you send the deck?",
+            "questions": {
+                "asked_you": {
+                    "type": "noul",
+                    "instructions": "In the conversation above, is Speaker 1 asking You a direct, non-rhetorical question (\"Anna, can you send the deck?\") that expects You to respond?",
+                },
+                "dateless_commitment": {
+                    "type": "noul",
+                    "instructions": "In the conversation above, did You commit to doing an action or follow-up (\"Anna, can you send the deck?\") without mentioning when or a due date?",
+                },
+            },
+        }))
+        .unwrap();
+        assert_eq!(serialized, baseline);
+
+        // Blank / whitespace-only names behave identically to None.
+        let blank_req = build_request(&history, &target, Some("   \n\t "));
+        let blank_serialized = serde_json::to_vec(&json!({
+            "state": blank_req.state,
+            "questions": blank_req.questions,
+        }))
+        .unwrap();
+        assert_eq!(blank_serialized, baseline);
+    }
+
+    #[test]
+    fn build_request_with_name_updates_only_asked_you_instruction() {
+        let (history, target) = sample_history_and_target(true, true);
+        let without = build_request(&history, &target, None);
+        let with = build_request(&history, &target, Some("  Anna\n "));
+
+        assert_eq!(
+            with.state, without.state,
+            "conversation state stays unchanged"
+        );
+        assert_eq!(
+            with.questions["dateless_commitment"], without.questions["dateless_commitment"],
+            "dateless_commitment instruction stays unchanged"
+        );
+        assert_eq!(
+            with.questions["asked_you"],
+            json!({
+                "type": "noul",
+                "instructions": "You are Anna. In the conversation above, is Speaker 1 asking You a direct, non-rhetorical question (\"Anna, can you send the deck?\") that expects You to respond?",
+            })
+        );
     }
 }

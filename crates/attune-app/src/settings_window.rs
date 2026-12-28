@@ -166,6 +166,8 @@ pub mod keys {
     pub const LABS_CONTEXT_ADD: &str = "settings-labs-context-add";
     pub const LABS_CONTEXT_FOLDER: &str = "settings-labs-context-folder";
     pub const LABS_CONTEXT_REMOVE: &str = "settings-labs-context-remove";
+    /// User's own name for Labs › You coach.
+    pub const LABS_COACH_USER_NAME: &str = "settings-coach-user-name";
     /// Check for updates automatically.
     pub const UPDATES: &str = "settings-updates";
     /// Check Now, and the line that says this version or how the check
@@ -353,6 +355,9 @@ pub struct SettingsUi {
     display: crate::settings::DisplayPrefs,
     /// Experimental Labs toggles, shared with the live workers.
     labs: crate::settings::LabsPrefs,
+    /// User's own name as edited in Labs › You coach.
+    user_name: TextEdit,
+    user_name_typed_since: Option<f64>,
     /// Launch at login toggle (macOS `SMAppService`, or fake in scenes/tests).
     launch_at_login: Option<crate::shell::LaunchAtLogin>,
     /// Where saved meetings are stored, for Reveal in Finder.
@@ -467,6 +472,8 @@ impl SettingsUi {
 
     /// Shares experimental Labs toggles with the live workers.
     pub fn with_labs(mut self, labs: crate::settings::LabsPrefs) -> Self {
+        self.user_name = TextEdit::new(labs.user_name().unwrap_or_default());
+        self.user_name_typed_since = None;
         self.labs = labs;
         self
     }
@@ -630,6 +637,12 @@ impl SettingsUi {
         self.terms_seen = self.terms.every_meeting().0;
     }
 
+    /// Saves the user's name as typed now, when it differs.
+    fn save_user_name(&mut self) {
+        self.user_name_typed_since = None;
+        self.labs.set_user_name(&self.user_name.text);
+    }
+
     /// Saves typed text once typing paused for [`DRAFT_DELAY`]. From
     /// `poll`.
     fn save_typing(&mut self, clock: f64, tx: &mut Tx) {
@@ -649,6 +662,16 @@ impl SettingsUi {
             let since = *self.term_editor.typed_since.get_or_insert(clock);
             if clock - since >= DRAFT_DELAY {
                 self.save_terms();
+            } else {
+                tx.wake_after(Duration::from_secs_f64(DRAFT_DELAY - (clock - since)));
+            }
+        }
+        if attune_core::coach::normalize_user_name(&self.user_name.text) == self.labs.user_name() {
+            self.user_name_typed_since = None;
+        } else {
+            let since = *self.user_name_typed_since.get_or_insert(clock);
+            if clock - since >= DRAFT_DELAY {
+                self.save_user_name();
             } else {
                 tx.wake_after(Duration::from_secs_f64(DRAFT_DELAY - (clock - since)));
             }
@@ -737,6 +760,8 @@ impl SettingsUi {
             next: crate::next::NextMeeting::default(),
             display: crate::settings::DisplayPrefs::default(),
             labs: crate::settings::LabsPrefs::default(),
+            user_name: TextEdit::default(),
+            user_name_typed_since: None,
             launch_at_login: None,
             meetings_dir: None,
             version: Version::parse(crate::updates::CURRENT).unwrap_or(Version {
@@ -2280,6 +2305,38 @@ fn labs_context(ui: &SettingsUi, p: Paint) -> El {
 /// Labs › You coach: per-cue toggles, thresholds, and mini-window visibility.
 fn labs_coach(ui: &SettingsUi, p: Paint) -> El {
     let cfg = ui.labs.coach_config();
+    let profile = section(
+        p,
+        "You",
+        Vec::new(),
+        card(
+            p,
+            vec![
+                row()
+                    .w_full()
+                    .min_h(46.0)
+                    .px(16.0)
+                    .gap(10.0)
+                    .center_y()
+                    .child(text("Your name").font(p.k.ty.ui).color(p.strong()))
+                    .child(help(
+                        p,
+                        "Optional. Lets the live coach recognize questions addressed to you by name.",
+                        "settings-coach-user-name-help",
+                    ))
+                    .child(el().grow(1.0))
+                    .child(
+                        TextInput::new(&ui.user_name)
+                            .label("Your name")
+                            .placeholder("Optional")
+                            .width(Some(220.0))
+                            .on_edit(|ui: &mut SettingsUi| &mut ui.user_name)
+                            .build(p.k)
+                            .key(keys::LABS_COACH_USER_NAME),
+                    ),
+            ],
+        ),
+    );
     let cue_row = |label: &'static str,
                    on: bool,
                    key: &'static str,
@@ -2526,6 +2583,7 @@ fn labs_coach(ui: &SettingsUi, p: Paint) -> El {
     col()
         .w_full()
         .gap(20.0)
+        .child(profile)
         .child(cues)
         .child(thresholds)
         .child(display)

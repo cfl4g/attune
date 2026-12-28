@@ -568,16 +568,20 @@ pub fn export_meeting(meeting: &Value, options: &ExportOptions) -> Result<Vec<Va
             if !target.check_ask && !target.check_commitment {
                 continue;
             }
-            let req = coach::build_request(&candidates[..=idx], target);
+            let req =
+                coach::build_request(&candidates[..=idx], target, parsed.user_name.as_deref());
+            let mut meta = Map::new();
+            meta.insert("passage_index".into(), json!(idx));
+            meta.insert("passage".into(), json!(format!("p{}", idx + 1)));
+            if let Some(name) = &parsed.user_name {
+                meta.insert("user_name".into(), json!(name));
+            }
             records.push(decision_record(
                 &parsed.id,
                 "live_coach",
                 &hash_of("live_coach"),
                 &req,
-                json!({
-                    "passage_index": idx,
-                    "passage": format!("p{}", idx + 1),
-                }),
+                Value::Object(meta),
             ));
         }
     }
@@ -1467,8 +1471,12 @@ fn probe_coach() -> Value {
         check_ask: true,
         check_commitment: true,
     };
-    let req = coach::build_request(std::slice::from_ref(&c1), &c1);
-    decision_hash_payload(&req)
+    let req_without_name = coach::build_request(std::slice::from_ref(&c1), &c1, None);
+    let req_with_name = coach::build_request(std::slice::from_ref(&c1), &c1, Some("<USER_NAME>"));
+    json!({
+        "without_name": decision_hash_payload(&req_without_name),
+        "with_name": decision_hash_payload(&req_with_name),
+    })
 }
 
 fn probe_recall() -> Value {
@@ -1890,6 +1898,7 @@ struct ParsedMeeting {
     location: String,
     context: String,
     terms: Terms,
+    user_name: Option<String>,
     speakers_ordered: Vec<SpeakerId>,
     speaker_names: BTreeMap<SpeakerId, String>,
     turns: Vec<Turn>,
@@ -1933,6 +1942,9 @@ impl ParsedMeeting {
             .unwrap_or("")
             .to_string();
         let terms = v["terms"].as_str().map(Terms::parse).unwrap_or_default();
+        let user_name = v["user_name"]
+            .as_str()
+            .and_then(attune_core::coach::normalize_user_name);
 
         // Parse speakers map (supports {"P1": "Anna"} and {"Speaker 1": "Wendeline"}).
         let mut speaker_names: BTreeMap<SpeakerId, String> = BTreeMap::new();
@@ -2326,6 +2338,7 @@ impl ParsedMeeting {
             location,
             context,
             terms,
+            user_name,
             speakers_ordered,
             speaker_names,
             turns,
@@ -2858,6 +2871,68 @@ mod tests {
             !topic_criteria.contains_key("T2"),
             "continued passages must not open spurious T2/T3 topics: {topic_criteria:?}"
         );
+    }
+
+    #[test]
+    fn live_coach_exports_with_and_without_user_name() {
+        let base_meeting = json!({
+            "id": "coach-name-test",
+            "language": "en",
+            "speakers": {"You": "You", "P1": "Mads"},
+            "passages": [
+                {"turn": 1, "start_s": 1.0, "speaker": "You", "text": "I will send the updated deck over."},
+                {"turn": 2, "start_s": 5.0, "speaker": "P1", "text": "Anna, can you send the deck?"}
+            ]
+        });
+        let named_meeting = json!({
+            "id": "coach-name-test",
+            "language": "en",
+            "user_name": "  Anna  ",
+            "speakers": {"You": "You", "P1": "Mads"},
+            "passages": [
+                {"turn": 1, "start_s": 1.0, "speaker": "You", "text": "I will send the updated deck over."},
+                {"turn": 2, "start_s": 5.0, "speaker": "P1", "text": "Anna, can you send the deck?"}
+            ]
+        });
+        let blank_meeting = json!({
+            "id": "coach-name-test",
+            "language": "en",
+            "user_name": "   ",
+            "speakers": {"You": "You", "P1": "Mads"},
+            "passages": [
+                {"turn": 1, "start_s": 1.0, "speaker": "You", "text": "I will send the updated deck over."},
+                {"turn": 2, "start_s": 5.0, "speaker": "P1", "text": "Anna, can you send the deck?"}
+            ]
+        });
+        let opts = ExportOptions {
+            tasks: BTreeSet::from(["live_coach".into()]),
+            model: None,
+        };
+
+        let without = export_meeting(&base_meeting, &opts).unwrap();
+        let with = export_meeting(&named_meeting, &opts).unwrap();
+        let blank = export_meeting(&blank_meeting, &opts).unwrap();
+
+        assert_eq!(without.len(), 2);
+        assert_eq!(with.len(), 2);
+        assert_eq!(blank, without, "blank user_name matches omitted user_name");
+
+        // Passage 1: dateless_commitment is unchanged with or without user_name.
+        assert_eq!(with[0]["state"], without[0]["state"]);
+        assert_eq!(with[0]["questions"], without[0]["questions"]);
+
+        // Passage 2: asked_you includes the user's name only when set.
+        assert_eq!(with[1]["state"], without[1]["state"]);
+        assert_eq!(
+            without[1]["questions"]["asked_you"]["instructions"],
+            "In the conversation above, is Mads asking You a direct, non-rhetorical question (\"Anna, can you send the deck?\") that expects You to respond?"
+        );
+        assert_eq!(
+            with[1]["questions"]["asked_you"]["instructions"],
+            "You are Anna. In the conversation above, is Mads asking You a direct, non-rhetorical question (\"Anna, can you send the deck?\") that expects You to respond?"
+        );
+        assert_eq!(without[1]["meta"].get("user_name"), None);
+        assert_eq!(with[1]["meta"]["user_name"], "Anna");
     }
 
     fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

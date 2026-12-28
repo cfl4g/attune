@@ -110,6 +110,10 @@ pub struct Settings {
     /// Labs: per-cue toggles and thresholds for Live You coach.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labs_coach_config: Option<attune_core::coach::CoachConfig>,
+    /// The local user's optional name, used by the live coach to recognize
+    /// questions addressed to them by name; absent when unset or blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
     /// Labs: optional local folders of Markdown/text docs searched alongside
     /// past meetings by Recall.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -231,6 +235,10 @@ impl Settings {
             Err(_missing) => Settings::default(),
         };
         settings.fold_type_terms();
+        settings.user_name = settings
+            .user_name
+            .as_deref()
+            .and_then(attune_core::coach::normalize_user_name);
         settings
     }
 
@@ -411,6 +419,8 @@ impl LabsPrefs {
     /// persists each subsequent change there.
     pub fn saved_in(path: PathBuf) -> Self {
         let saved = Settings::load(&path);
+        let mut coach_config = saved.labs_coach_config.unwrap_or_default();
+        coach_config.user_name = saved.user_name;
         LabsPrefs {
             recall: Arc::new(AtomicBool::new(saved.labs_recall.unwrap_or(false))),
             sentiment: Arc::new(AtomicBool::new(saved.labs_sentiment.unwrap_or(false))),
@@ -425,7 +435,7 @@ impl LabsPrefs {
                     .unwrap_or_else(|| "Heart rate sensor".into());
                 (id, name)
             }))),
-            coach_config: Arc::new(Mutex::new(saved.labs_coach_config.unwrap_or_default())),
+            coach_config: Arc::new(Mutex::new(coach_config)),
             context_folders: Arc::new(Mutex::new(saved.labs_context_folders)),
             path: Some(path),
         }
@@ -596,6 +606,33 @@ impl LabsPrefs {
 
     pub fn coach_config_handle(&self) -> Arc<Mutex<attune_core::coach::CoachConfig>> {
         Arc::clone(&self.coach_config)
+    }
+
+    pub fn user_name(&self) -> Option<String> {
+        self.coach_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .user_name
+            .clone()
+    }
+
+    pub fn set_user_name(&self, raw: &str) {
+        let normalized = attune_core::coach::normalize_user_name(raw);
+        {
+            let mut guard = self.coach_config.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.user_name == normalized {
+                return;
+            }
+            guard.user_name = normalized.clone();
+        }
+        if let Some(path) = &self.path
+            && let Err(error) = Settings::update(path, |s| s.user_name = normalized)
+        {
+            eprintln!(
+                "attune-app: could not save user name in {}: {error}",
+                path.display()
+            );
+        }
     }
 
     pub fn update_coach_config(&self, edit: impl FnOnce(&mut attune_core::coach::CoachConfig)) {
@@ -1045,5 +1082,46 @@ mod tests {
         fs::write(&path, b"{not json").unwrap();
         assert_eq!(Settings::load(&path), Settings::default(), "unreadable");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_user_name_round_trips_loads_old_files_and_normalizes_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+
+        // Old settings file without user_name still loads cleanly.
+        fs::write(&path, br#"{"language": "en"}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.user_name, None);
+
+        // LabsPrefs loads None, then persists trimmed/single-line name and updates
+        // the shared CoachConfig handle immediately.
+        let labs = LabsPrefs::saved_in(path.clone());
+        let handle = labs.coach_config_handle();
+        assert_eq!(labs.user_name(), None);
+        assert_eq!(handle.lock().unwrap().user_name, None);
+
+        labs.set_user_name("  Anna\n  Lindholm  ");
+        assert_eq!(labs.user_name().as_deref(), Some("Anna Lindholm"));
+        assert_eq!(
+            handle.lock().unwrap().user_name.as_deref(),
+            Some("Anna Lindholm")
+        );
+        let reloaded = Settings::load(&path);
+        assert_eq!(reloaded.user_name.as_deref(), Some("Anna Lindholm"));
+        let labs_reloaded = LabsPrefs::saved_in(path.clone());
+        assert_eq!(labs_reloaded.user_name().as_deref(), Some("Anna Lindholm"));
+
+        // Blank name clears the setting and omits user_name from JSON.
+        labs.set_user_name("   \n\t ");
+        assert_eq!(labs.user_name(), None);
+        assert_eq!(handle.lock().unwrap().user_name, None);
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json.get("user_name"), None);
+        assert_eq!(json["language"], "en", "other settings stay");
+
+        // Hand-edited blank user_name in settings.json loads as None.
+        fs::write(&path, br#"{"language": "en", "user_name": "   "}"#).unwrap();
+        assert_eq!(Settings::load(&path).user_name, None);
     }
 }
