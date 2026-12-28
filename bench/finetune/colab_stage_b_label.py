@@ -58,7 +58,7 @@ def main() -> int:
     # Pre-export dev set locally with exact Rust export-prompts so Colab needs no Cargo.
     dev_reqs = args.out_dir / "dev_en_da_v31_requests.jsonl"
     subprocess.run(
-        [str(args.export_bin), "--input", str(dev_file), "--output", str(dev_reqs)],
+        [str(args.export_bin), str(dev_file), f"--out={dev_reqs}"],
         check=True,
     )
 
@@ -224,7 +224,7 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-statefu
     meetings_list = [json.loads(l) for l in local_corpus.read_text(encoding="utf-8").splitlines() if l.strip()]
     corpus_json = args.out_dir / "v31-stateful-corpus.json"
     corpus_json.write_text(json.dumps(meetings_list, ensure_ascii=False), encoding="utf-8")
-    subprocess.run([str(args.export_bin), "--input", str(corpus_json), "--output", str(local_reqs)], check=True)
+    subprocess.run([str(args.export_bin), str(corpus_json), f"--out={local_reqs}"], check=True)
     corpus_json.unlink(missing_ok=True)
     subprocess.run(["colab", "upload", "-s", SESSION, str(local_reqs), "/content/work/stage_b/v31-stateful-requests.jsonl"], env=env, check=True, timeout=300)
 
