@@ -246,7 +246,7 @@ Participants (4 speakers + 1 external third party NOT in the room):
 
 Write 14 to 17 natural passages in {lang_name} obeying EVERY rule below:
 1. Natural multi-passage topics: cover 3 agenda items (A1, A2, A3) across 3-4 multi-passage topics (`topic_action`: "new" only when starting a genuinely new subject, "continue" for follow-up turns on the active topic, "none" for brief filler/greeting).
-2. Agenda progress: at least 1 agenda item is discussed AND genuinely meets its `done_when` (`agenda_done: ["A1"]`); at least 1 is discussed without meeting `done_when`; 1 may be deferred/parked.
+2. Agenda progress: write concrete prose `done_when` criteria (NEVER a passage alias like "p10" or "none"). At least 1-2 agenda items MUST be discussed AND genuinely satisfy their `done_when` (`agenda_done: ["A1"]`); at least 1 is discussed without meeting `done_when`; 1 may be deferred/parked.
 3. Open loops & closures (natural workplace frequency, NOT every turn!):
    - Only 2 to 4 passages in the whole meeting should open a loop (`question`, `disagreement`, or `parked`); all other passages MUST be `loop: "none"`.
    - Routine openings, status updates, and task delegations are `loop: "none"`.
@@ -266,8 +266,8 @@ Write 14 to 17 natural passages in {lang_name} obeying EVERY rule below:
    - DO NOT use repetitive stock templates ("Hi, I'm X", "Over to X", "Thanks, X", "X, what do you think").
    - Instead use varied natural cues: mid-sentence attribution ("Wait—{n2} already tested that"), direct pushback ("No, {n1}, that won't hold"), casual intro ("{n1} here from the depot"), addressing You by name ({you_name} -> target "You"), and mentioning absent {tp_name} (-> target "none").
 7. Coach (`asked_you` and `dateless_commitment`):
-   - Every meeting MUST include `You` speaking naturally in multiple turns, and `You` MUST be clearly identified as `{you_name}` within the recent 10-turn window (e.g., `You` introducing themselves or another speaker thanking `{you_name}` immediately after a `You` turn) whenever `{you_name}` is used in a later question.
-   - Include 2 natural turns where someone directs a non-rhetorical question at `You` (`asked_you: true`), including BOTH a named question (`{you_name}` already established as `You` in the window) AND a direct second-person question ("can you / could you / what do you think / kan du / hvad tænker du") addressed to `You` (by turn order or clearly as the sole addressee).
+   - Every meeting MUST include `You` speaking naturally in multiple turns. In roughly half of meetings, `You` is clearly identified as `{you_name}` within the recent 10-turn window; in the other half, leave `You` unnamed in the transcript (natural mix).
+   - Include 2 natural turns where someone directs a non-rhetorical question at `You` (`asked_you: true`): direct second-person questions ("can you / could you / what do you think / kan du / hvad tænker du") addressed to `You` by turn order or clearly as sole addressee, plus a named question using `{you_name}` ONLY when `{you_name}` was already established as `You` within the preceding 10 turns.
    - Include 2-3 questions that are `asked_you: false`, including direct second-person questions ("can you / kan du / hvad tænker du") explicitly addressing another colleague ({n2} or {n3}) AND an open group question ("should we...") or rhetorical question, so the phrasing alone does not predict the label.
    - Include 1-2 `You` turns making a clear first-person commitment to a specific follow-up action WITHOUT a due date (`dateless_commitment: true`), plus 1 `You` turn committing WITH a clear deadline AND 1 `You` turn making a group proposal or asking a question (`dateless_commitment: false`).
 8. Include 1 `recall_pairs` entry linking a passage alias to 1 truly relevant past document/meeting excerpt (`relevant: true`) and 2 keyword-overlapping irrelevant distractors (`relevant: false`).
@@ -438,6 +438,18 @@ def cmd_label(args: argparse.Namespace) -> int:
         for qkey, qspec in rec["questions"].items():
             if rec["task"] == "live_map_loop" and qkey == "loop_sentence":
                 continue
+            if rec["task"] == "live_coach" and qkey == "asked_you":
+                # Leave out ambiguous named-You questions where you_name is addressed in the
+                # question turn without being established earlier in the CONVERSATION window.
+                you_name = str(fix.get("you_name") or "").strip()
+                if you_name:
+                    lines = [ln for ln in rec["state"].splitlines() if not ln.startswith("CONVERSATION:")]
+                    if lines:
+                        last_ln = lines[-1]
+                        prior = "\n".join(lines[:-1])
+                        pat = re.compile(rf"\b{re.escape(you_name)}\b", re.I)
+                        if pat.search(last_ln) and not pat.search(prior):
+                            continue
             prompt, option_keys, _labels, qtype = render_systemone_prompt(rec["state"], qspec)
             exp = expected_answer(rec, qkey, fix)
             gen_bucket = exp[0] if exp else rec["task"]
