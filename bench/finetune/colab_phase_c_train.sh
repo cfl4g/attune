@@ -175,14 +175,14 @@ rm -rf "$WORK_DIR/runs/gemma_e4b_v3/merged_hf" "$WORK_DIR/gguf/attune-gemma4-e4b
 
 echo "=== Quick Colab GPU smoke eval: stock vs v3 on en-sales-call ==="
 python3 -u "$ATTUNE_DIR/bench/decisions/run.py" \
-  --no-env-check --runs 1 --state map \
+  --no-env-check --runs 1 \
   --server "$WORK_DIR/llama.cpp/build/bin/llama-server" \
   --model "$WORK_DIR/gguf/h2o-lightning-4b-Q4_K_M.gguf" \
   --out "$WORK_DIR/eval/sales_lightning_stock.json" \
   "$ATTUNE_DIR/bench/decisions/suite/en-sales-call.json" || true
 
 python3 -u "$ATTUNE_DIR/bench/decisions/run.py" \
-  --no-env-check --runs 1 --state map \
+  --no-env-check --runs 1 \
   --server "$WORK_DIR/llama.cpp/build/bin/llama-server" \
   --model "$WORK_DIR/gguf/attune-lightning-4b-v3-Q4_K_M.gguf" \
   --out "$WORK_DIR/eval/sales_lightning_v3.json" \
