@@ -130,7 +130,7 @@ fi
 if [ ! -x "$WORK_DIR/llama.cpp/build/bin/llama-server" ]; then
   cmake -S llama.cpp -B llama.cpp/build \
     -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native \
-    -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=OFF \
+    -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON \
     -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
   cmake --build llama.cpp/build --target llama-server -j "$(nproc)"
 fi
@@ -164,8 +164,11 @@ echo "TEACHER_31B_READY_61_61"
 """
         rc = run_remote_bash(boot_cmd, env)
         if rc != 0:
-            print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
-            stop_session("stage_b_boot_failed")
+            if args.keep_session:
+                print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; holding VM (30m failsafe) for fix/retry.", flush=True)
+            else:
+                print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
+                stop_session("stage_b_boot_failed")
             return rc
 
     # Step 1: Score 31B teacher on hand-labelled dev_en_da_v31.json FIRST!
