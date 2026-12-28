@@ -74,7 +74,7 @@ def main() -> int:
 set -euo pipefail
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
-pkill -9 -f stage_b_dataset.py || true
+pkill -9 -f "[s]tage_b_dataset.py" || true
 rm -rf "$ATTUNE_DIR"
 mkdir -p "$ATTUNE_DIR" "$WORK_DIR/stage_b"
 unzip -q /content/finetune.zip -d "$ATTUNE_DIR"
