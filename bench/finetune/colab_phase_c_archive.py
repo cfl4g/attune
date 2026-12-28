@@ -264,6 +264,7 @@ print("PROBE_SHA256=" + h.hexdigest(), flush=True)
         ["colab", "exec", "-s", SESSION],
         input="import os; os.path.exists('/content/dl_probe_1g.bin') and os.remove('/content/dl_probe_1g.bin')\n",
         env=env,
+        text=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         timeout=60,
@@ -667,7 +668,11 @@ cat "$WORK_DIR/lightning_sha256.txt"
         "download_probe_mib_per_sec": round(mb_s, 2),
         "teacher_model": "google/gemma-4-31B-it@Q8_0",
         "trainer_state_note": "Both train_lora.py and train_sft_lora.py save best_lora/ (adapter_model.safetensors, adapter_config.json, tokenizer files) and history.json; neither saves optimizer/trainer state or a separate last-epoch checkpoint.",
-        "run_separation_note": "lightning-run1 holds the first-run GGUFs (adapter lost on 30m download cutoff); e4b-rerun1 and lightning-rerun1 hold the matched adapter+GGUF rerun sets from this session.",
+        "run_separation_note": (
+            "lightning-run1 holds the first-run GGUFs (FAILED gate; v2 stays; adapter lost on 30m download cutoff; archived filtered data, seed=42, and commands allow a rerun); e4b-rerun1 holds the matched adapter+GGUF rerun set from this E4B-only session."
+            if args.skip_lightning
+            else "lightning-run1 holds the first-run GGUFs (adapter lost on 30m download cutoff); e4b-rerun1 and lightning-rerun1 hold the matched adapter+GGUF rerun sets from this session."
+        ),
         "commands": {
             "e4b_train": "train_sft_lora.py --base-model google/gemma-4-E4B-it --epochs 3 --batch-size 2 --grad-accum 8 --lr 1.2e-4 --lora-r 16 --lora-alpha 32 --max-length 4096 --merge",
             "e4b_export": f"gguf_export.py --outtype bf16 --quants {' '.join(e4b_quants)} --name attune-gemma4-e4b-v3",
