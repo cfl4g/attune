@@ -26,6 +26,8 @@ const OVERLAP_WINDOW_SECS: f64 = 60.0;
 pub const OVERLAP_SPIKE_COUNT: u32 = 2;
 /// Minimum speech by "You" (seconds) before showing a post-meeting scorecard.
 const SCORECARD_MIN_SECS: f64 = 10.0;
+/// Maximum character length for the optional local user's name.
+pub const MAX_USER_NAME: usize = 60;
 
 const SINGLE_FILLERS: &[&str] = &[
     "um",
@@ -81,6 +83,10 @@ pub struct CoachConfig {
     /// Whether coaching also runs in room (mic-only) mode when a speaker is
     /// named "You" (disabled by default; calls always use your mic track).
     pub room_mode: bool,
+    /// Optional name of the local user ("You"), synced from top-level settings
+    /// so live coach requests can recognize questions addressed by name.
+    #[serde(skip)]
+    pub user_name: Option<String>,
 }
 
 impl Default for CoachConfig {
@@ -98,8 +104,23 @@ impl Default for CoachConfig {
             cooldown_mins: 3,
             mini_window: true,
             room_mode: false,
+            user_name: None,
         }
     }
+}
+
+/// Normalizes an optional user name: trims whitespace, collapses runs of
+/// whitespace (including newlines) into single spaces, caps at
+/// [`MAX_USER_NAME`] characters, and treats blank as `None`.
+pub fn normalize_user_name(raw: &str) -> Option<String> {
+    let single_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let capped = single_line
+        .chars()
+        .take(MAX_USER_NAME)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    (!capped.is_empty()).then_some(capped)
 }
 
 /// A single glanceable live cue for "You".
@@ -488,5 +509,19 @@ mod tests {
         let cues = live_cues(&passages, you, StreamTime::from_secs_f64(130.0));
         assert!(cues.iter().any(|c| c.kind == CueKind::Monologue));
         assert!(cues.iter().any(|c| c.kind == CueKind::Pace));
+    }
+
+    #[test]
+    fn normalize_user_name_trims_collapses_lines_caps_and_treats_blank_as_none() {
+        assert_eq!(normalize_user_name(""), None);
+        assert_eq!(normalize_user_name("   \n\t  "), None);
+        assert_eq!(normalize_user_name("  Anna  "), Some("Anna".into()));
+        assert_eq!(
+            normalize_user_name("  Anna\n  Lindholm\t "),
+            Some("Anna Lindholm".into())
+        );
+        let long = "a".repeat(MAX_USER_NAME + 25);
+        let normalized = normalize_user_name(&long).unwrap();
+        assert_eq!(normalized.chars().count(), MAX_USER_NAME);
     }
 }

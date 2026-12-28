@@ -26,7 +26,7 @@
       "question_types": [
         "noul"
       ],
-      "prompt_sha256": "87e2a0b6d0753b3db845d48ebd102aca19c5f942fdb83c526ee88eca201599c8"
+      "prompt_sha256": "c6d1750da53cb32747f64df80826138d43df0dacaab6de35a64a3340f81d126d"
     },
     "live_map_agenda": {
       "kind": "decision",
