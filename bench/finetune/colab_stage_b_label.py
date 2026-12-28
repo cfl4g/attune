@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Stage B Colab runner: 31B teacher dev gate -> stateful EN+DA corpus -> local Rust export -> 31B labelling -> STOP for review.
+
+Uses an active `attune-v3-label` A100-SXM4-80GB session running `google/gemma-4-31B-it@Q8_0`
+(`llama-server -lv 4 -ngl 99 -c 16384 --parallel 4`, verifying 61/61 layers on GPU):
+  1. Scores 31B on `bench/finetune/dev/dev_en_da_v31.json` FIRST (`teacher_dev_scores.json`).
+  2. Generates 80 fresh stateful EN+DA meetings across 16 non-gate domains, downloads them
+     to Mac, runs `check_overlap.py` against all 5 gate fixtures, exports exact stateful
+     Rust requests locally via `export-prompts`, and uploads them back to the VM.
+  3. Labels all requests with 31B using Stage B rubrics + generator-vs-teacher agreement
+     filtering, syncing labels to Mac every 5 minutes.
+  4. Downloads all accepted/conflict/rejected JSONLs + summary to `v3-archive/stage-b-labels/`,
+     runs `check_overlap.py` on every accepted file, RELEASES THE GPU, and STOPS for review.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from colab_phase_c_archive import (  # noqa: E402
+    LLAMA_COMMIT,
+    SESSION,
+    env_with_path,
+    run_remote_bash,
+    sanitize_log_file,
+    stop_session,
+    utc_now,
+)
+
+TEACHER_REPO = "ggml-org/gemma-4-31B-it-GGUF"
+TEACHER_FILE = "gemma-4-31B-it-Q8_0.gguf"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--repo-root", type=Path, required=True)
+    ap.add_argument("--out-dir", type=Path, required=True, help="Local archive dir for Stage B labels")
+    ap.add_argument("--finetune-zip", type=Path, required=True)
+    ap.add_argument("--export-bin", type=Path, required=True, help="Local Mac export-prompts binary")
+    ap.add_argument("--count", type=int, default=80, help="Stateful EN+DA meetings to generate")
+    ap.add_argument("--skip-tasks", default="live_sentiment_stance,live_sentiment_role")
+    ap.add_argument("--dev-only", action="store_true", help="Stop and release GPU after scoring 31B on dev_en_da_v31.json")
+    ap.add_argument("--min-dev-acc", type=float, default=0.75, help="Warn/print tasks below this teacher dev accuracy")
+    args = ap.parse_args()
+
+    env = env_with_path()
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    dev_file = args.repo_root / "bench/finetune/dev/dev_en_da_v31.json"
+
+    # Pre-export dev set locally with exact Rust export-prompts so Colab needs no Cargo.
+    dev_reqs = args.out_dir / "dev_en_da_v31_requests.jsonl"
+    subprocess.run(
+        [str(args.export_bin), "--input", str(dev_file), "--output", str(dev_reqs)],
+        check=True,
+    )
+
+    subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
+    subprocess.run(["colab", "upload", "-s", SESSION, str(dev_reqs), "/content/dev_en_da_v31_requests.jsonl"], env=env, check=True, timeout=180)
+
+    # Setup VM, build llama-server CUDA, download 31B Q8_0, verify 61/61 GPU offload
+    cap_s = 28800  # 8h hard backstop
+    boot_cmd = f"""
+set -euo pipefail
+self_unassign() {{
+  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
+    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
+  else
+    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
+  fi
+}}
+(
+  sleep {cap_s}
+  echo "[vm-watchdog] Stage B hard cap reached; releasing VM."
+  self_unassign
+) >/content/vm_watchdog_stage_b.log 2>&1 &
+
+export ATTUNE_DIR=/content/attune-rs
+export WORK_DIR=/content/work
+rm -rf "$ATTUNE_DIR"
+mkdir -p "$ATTUNE_DIR" "$WORK_DIR"/{{gguf,stage_b}}
+unzip -q /content/finetune.zip -d "$ATTUNE_DIR"
+pip -q install -U huggingface_hub
+
+cd "$WORK_DIR"
+if [ ! -d llama.cpp ]; then
+  curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/{LLAMA_COMMIT}.tar.gz" -o llama.tar.gz
+  mkdir llama.cpp && tar -xzf llama.tar.gz --strip-components=1 -C llama.cpp
+fi
+if [ ! -x "$WORK_DIR/llama.cpp/build/bin/llama-server" ]; then
+  cmake -S llama.cpp -B llama.cpp/build \
+    -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native \
+    -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=OFF \
+    -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+  cmake --build llama.cpp/build --target llama-server -j "$(nproc)"
+fi
+
+python3 - <<'PY'
+from pathlib import Path
+from huggingface_hub import hf_hub_download
+p = Path("/content/work/gguf/{TEACHER_FILE}")
+if not p.exists():
+    hf_hub_download(repo_id="{TEACHER_REPO}", filename="{TEACHER_FILE}", local_dir="/content/work/gguf")
+print("Teacher GGUF ready:", p, p.stat().st_size)
+PY
+
+pkill -9 llama-server || true
+"$WORK_DIR/llama.cpp/build/bin/llama-server" \
+  -m "$WORK_DIR/gguf/{TEACHER_FILE}" \
+  --host 127.0.0.1 --port 8000 -ngl 99 -c 16384 --parallel 4 \
+  --flash-attn on --jinja -lv 4 > "$WORK_DIR/teacher_stage_b.log" 2>&1 &
+
+for i in $(seq 1 180); do
+  if curl -sf http://127.0.0.1:8000/health >/dev/null; then break; fi
+  sleep 2
+done
+curl -sf http://127.0.0.1:8000/health >/dev/null
+grep -E "offloaded [0-9]+/[0-9]+ layers to GPU" "$WORK_DIR/teacher_stage_b.log" | tail -n 3
+if ! grep -q "offloaded 61/61 layers to GPU" "$WORK_DIR/teacher_stage_b.log"; then
+  echo "FATAL: 31B did not offload 61/61 layers to GPU!"
+  exit 7
+fi
+echo "TEACHER_31B_READY_61_61"
+"""
+    rc = run_remote_bash(boot_cmd, env)
+    if rc != 0:
+        print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
+        stop_session("stage_b_boot_failed")
+        return rc
+
+    # Step 1: Score 31B teacher on hand-labelled dev_en_da_v31.json FIRST!
+    dev_cmd = """
+set -euo pipefail
+python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
+  --dev-file /content/attune-rs/bench/finetune/dev/dev_en_da_v31.json \
+  --pre-exported /content/dev_en_da_v31_requests.jsonl \
+  --base-url http://127.0.0.1:8000/v1 \
+  --model gemma-4-31b-it \
+  --concurrency 4 \
+  --out /content/work/stage_b/teacher_dev_scores.json
+"""
+    rc = run_remote_bash(dev_cmd, env)
+    if rc != 0:
+        stop_session("stage_b_dev_score_failed")
+        return rc
+    subprocess.run(
+        ["colab", "download", "-s", SESSION, "/content/work/stage_b/teacher_dev_scores.json", str(args.out_dir / "teacher_dev_scores.json")],
+        env=env,
+        check=True,
+        timeout=60,
+    )
+    dev_scores = json.loads((args.out_dir / "teacher_dev_scores.json").read_text(encoding="utf-8"))
+    weak = {k: v for k, v in dev_scores["summary"].items() if v["acc"] < args.min_dev_acc}
+    print(f"[{utc_now()}] [stage-b] Teacher dev scores saved; tasks below {args.min_dev_acc}: {list(weak.keys())}", flush=True)
+    if args.dev_only:
+        stop_session("stage_b_dev_only_done")
+        return 0
+
+    # Step 2: Generate 80 stateful EN+DA meetings on 31B, download to Mac, check overlap & export Rust requests locally!
+    gen_cmd = f"""
+set -euo pipefail
+python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-stateful \
+  --base-url http://127.0.0.1:8000/v1 \
+  --model gemma-4-31b-it \
+  --count {args.count} \
+  --seed 1042 \
+  --out /content/work/stage_b/v31-stateful-corpus.jsonl
+"""
+    rc = run_remote_bash(gen_cmd, env)
+    if rc != 0:
+        stop_session("stage_b_generate_failed")
+        return rc
+
+    local_corpus = args.out_dir / "v31-stateful-corpus.jsonl"
+    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b/v31-stateful-corpus.jsonl", str(local_corpus)], env=env, check=True, timeout=120)
+
+    # Local gate-fixture overlap check + exact Rust stateful export on Mac
+    subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(local_corpus)], check=True)
+    local_reqs = args.out_dir / "v31-stateful-requests.jsonl"
+    # Export meeting-by-meeting via Rust export-prompts
+    meetings_list = [json.loads(l) for l in local_corpus.read_text(encoding="utf-8").splitlines() if l.strip()]
+    corpus_json = args.out_dir / "v31-stateful-corpus.json"
+    corpus_json.write_text(json.dumps(meetings_list, ensure_ascii=False), encoding="utf-8")
+    subprocess.run([str(args.export_bin), "--input", str(corpus_json), "--output", str(local_reqs)], check=True)
+    corpus_json.unlink(missing_ok=True)
+    subprocess.run(["colab", "upload", "-s", SESSION, str(local_reqs), "/content/work/stage_b/v31-stateful-requests.jsonl"], env=env, check=True, timeout=300)
+
+    # Step 3: Label with 31B + agreement check + 5-min sync to Mac
+    stop_sync = threading.Event()
+
+    def _sync_loop() -> None:
+        while not stop_sync.wait(300):
+            subprocess.run(
+                ["colab", "exec", "-s", SESSION],
+                input="import subprocess; subprocess.run(['tar', '-czf', '/content/stage_b_sync.tar.gz', '-C', '/content/work/stage_b/labels', '.'], check=False)\n",
+                env=env,
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            )
+            subprocess.run(
+                ["colab", "download", "-s", SESSION, "/content/stage_b_sync.tar.gz", str(args.out_dir / "stage_b_sync.tar.gz")],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=120,
+                check=False,
+            )
+
+    sync_t = threading.Thread(target=_sync_loop, daemon=True)
+    sync_t.start()
+    try:
+        lbl_cmd = f"""
+set -euo pipefail
+mkdir -p /content/work/stage_b/labels
+python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py label-stateful \
+  --corpus /content/work/stage_b/v31-stateful-corpus.jsonl \
+  --pre-exported /content/work/stage_b/v31-stateful-requests.jsonl \
+  --skip-tasks "{args.skip_tasks}" \
+  --base-url http://127.0.0.1:8000/v1 \
+  --model gemma-4-31b-it \
+  --teacher-name "google/gemma-4-31B-it@Q8_0" \
+  --concurrency 4 \
+  --out-dir /content/work/stage_b/labels
+tar -czf /content/work/stage_b_labels_final.tar.gz -C /content/work/stage_b/labels .
+"""
+        rc = run_remote_bash(lbl_cmd, env)
+    finally:
+        stop_sync.set()
+
+    if rc != 0:
+        stop_session("stage_b_label_failed")
+        return rc
+
+    # Download final labels + sanitized teacher log, verify overlap locally, then RELEASE GPU & STOP for review!
+    final_tar = args.out_dir / "stage_b_labels_final.tar.gz"
+    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_labels_final.tar.gz", str(final_tar)], env=env, check=True, timeout=300)
+    labels_dir = args.out_dir / "labels"
+    labels_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-xzf", str(final_tar), "-C", str(labels_dir)], check=True)
+    final_tar.unlink(missing_ok=True)
+    (args.out_dir / "stage_b_sync.tar.gz").unlink(missing_ok=True)
+
+    tlog = args.out_dir / "teacher_stage_b.log"
+    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/teacher_stage_b.log", str(tlog)], env=env, check=False, timeout=60)
+    if tlog.exists():
+        sanitize_log_file(tlog)
+
+    ok_files = [p for p in sorted(labels_dir.glob("*.jsonl")) if not p.name.endswith((".conflicts.jsonl", ".rejected.jsonl"))]
+    subprocess.run([sys.executable, str(HERE / "check_overlap.py"), *[str(p) for p in ok_files]], check=True)
+
+    stop_session("stage_b_labels_ready_for_review")
+    subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
+    subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
+    print(f"[{utc_now()}] STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

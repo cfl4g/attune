@@ -394,20 +394,36 @@ def cmd_generate(args: argparse.Namespace) -> int:
 def cmd_label(args: argparse.Namespace) -> int:
     meetings = [json.loads(l) for l in args.corpus.read_text(encoding="utf-8").splitlines() if l.strip()]
     by_id = {m["id"]: m for m in meetings}
+    skip_tasks = {t.strip() for t in (args.skip_tasks or "").split(",") if t.strip()}
     tasks = [
-        "live_map_topic",
-        "live_map_loop",
-        "live_map_closes",
-        "live_map_agenda",
-        "live_map_outcomes",
-        "live_map_name",
-        "live_alerts",
-        "live_coach",
-        "live_recall",
-        "live_speaker_names",
+        t
+        for t in [
+            "live_map_topic",
+            "live_map_loop",
+            "live_map_closes",
+            "live_map_agenda",
+            "live_map_outcomes",
+            "live_map_name",
+            "live_alerts",
+            "live_coach",
+            "live_recall",
+            "live_speaker_names",
+            "live_sentiment_stance",
+            "live_sentiment_role",
+        ]
+        if t not in skip_tasks
     ]
-    exported = export_for_meetings(meetings, tasks=tasks)
-    print(f"Exported {len(exported)} stateful requests across {len(meetings)} meetings.", flush=True)
+    if args.pre_exported is not None:
+        tset = set(tasks)
+        exported = [
+            json.loads(l)
+            for l in args.pre_exported.read_text(encoding="utf-8").splitlines()
+            if l.strip()
+        ]
+        exported = [r for r in exported if r.get("task") in tset and r.get("meeting_id") in by_id]
+    else:
+        exported = export_for_meetings(meetings, tasks=tasks)
+    print(f"Exported {len(exported)} stateful requests across {len(meetings)} meetings (tasks={tasks}).", flush=True)
 
     # Flatten to individual question items
     work_items: list[dict[str, Any]] = []
@@ -592,6 +608,8 @@ def main() -> int:
 
     p_lbl = sub.add_parser("label-stateful")
     p_lbl.add_argument("--corpus", type=Path, required=True)
+    p_lbl.add_argument("--pre-exported", type=Path, default=None, help="Pre-exported Rust requests JSONL (avoids Cargo on Colab)")
+    p_lbl.add_argument("--skip-tasks", default="live_sentiment_stance,live_sentiment_role", help="Comma-separated tasks to exclude from labelling")
     p_lbl.add_argument("--out-dir", type=Path, required=True)
     p_lbl.add_argument("--base-url", required=True)
     p_lbl.add_argument("--model", required=True)

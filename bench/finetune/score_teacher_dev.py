@@ -243,6 +243,7 @@ def query_teacher_decision(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dev-file", type=Path, required=True)
+    ap.add_argument("--pre-exported", type=Path, default=None, help="Pre-exported Rust requests JSONL (avoids Cargo on Colab)")
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--api-key", default="EMPTY")
@@ -269,7 +270,16 @@ def main() -> int:
         "live_sentiment_stance",
         "live_sentiment_role",
     ]
-    exported = export_for_meetings(meetings, tasks=tasks)
+    if args.pre_exported is not None:
+        tset = set(tasks)
+        exported = [
+            json.loads(l)
+            for l in args.pre_exported.read_text(encoding="utf-8").splitlines()
+            if l.strip()
+        ]
+        exported = [r for r in exported if r.get("task") in tset and r.get("meeting_id") in by_id]
+    else:
+        exported = export_for_meetings(meetings, tasks=tasks)
     items: list[tuple[dict[str, Any], str, str, str]] = []
     for rec in exported:
         fix = by_id[rec["meeting_id"]]
