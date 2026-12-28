@@ -878,16 +878,43 @@ fn export_live_map_decisions(
         Vec::new(),
         4,
     );
+    let use_hints = parsed.passage_hints.iter().any(Option::is_some);
+    let mut loop_alias_to_id: BTreeMap<String, String> = BTreeMap::new();
+    let mut loop_id_to_alias: BTreeMap<String, String> = BTreeMap::new();
+    let pid_to_aliases: BTreeMap<PassageId, (String, String)> = parsed
+        .passages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                p.id,
+                (
+                    format!("p{}", i + 1),
+                    parsed
+                        .passage_aliases
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| format!("p{}", i + 1)),
+                ),
+            )
+        })
+        .collect();
+
     for (idx, p) in parsed.passages.iter().enumerate() {
         let input = PassageInput {
             id: p.id,
             speaker: p.speaker,
             text: p.text(),
         };
+        let hint = parsed.passage_hints.get(idx).and_then(Option::as_ref);
         let mut captured: Vec<DecisionRequest> = Vec::new();
         let mut ask = |req: &DecisionRequest| -> Result<DecisionReply, ()> {
             captured.push(req.clone());
-            Ok(neutral_decision_reply(req))
+            if use_hints {
+                Ok(hinted_decision_reply(req, hint, &loop_alias_to_id))
+            } else {
+                Ok(neutral_decision_reply(req))
+            }
         };
         let _stats = mapper.add_passage(input, &mut ask).ok();
 
@@ -904,16 +931,32 @@ fn export_live_map_decisions(
             }
             for (task, qs) in by_task {
                 let sub = DecisionRequest::new(req.state.clone(), qs);
+                let mut meta = json!({
+                    "passage_index": idx,
+                    "passage": format!("p{}", idx + 1),
+                });
+                if task == "live_map_closes" && !loop_id_to_alias.is_empty() {
+                    meta["open_loop_aliases"] = json!(loop_id_to_alias);
+                }
                 records.push(decision_record(
                     &parsed.id,
                     task,
                     &hash_of(task),
                     &sub,
-                    json!({
-                        "passage_index": idx,
-                        "passage": format!("p{}", idx + 1),
-                    }),
+                    meta,
                 ));
+            }
+        }
+
+        if use_hints {
+            for lp in &mapper.map().loops {
+                if let Some(first_pid) = lp.passages.first()
+                    && let Some((canonical_alias, raw_alias)) = pid_to_aliases.get(first_pid)
+                {
+                    loop_alias_to_id.insert(canonical_alias.clone(), lp.id.clone());
+                    loop_alias_to_id.insert(raw_alias.clone(), lp.id.clone());
+                    loop_id_to_alias.insert(lp.id.clone(), raw_alias.clone());
+                }
             }
         }
     }
@@ -1047,6 +1090,146 @@ fn neutral_decision_reply(req: &DecisionRequest) -> DecisionReply {
                 k.clone(),
                 json!({"type": "choice", "choice": pick, "probabilities": probs, "confidence": 0.9}),
             );
+        }
+    }
+    DecisionReply {
+        answers,
+        input_tokens: 0,
+    }
+}
+
+fn choice_reply(criteria: &Map<String, Value>, pick: &str) -> Value {
+    let mut probs = Map::new();
+    let other_n = criteria.len().saturating_sub(1).max(1) as f64;
+    let other_p = 0.05 / other_n;
+    for opt in criteria.keys() {
+        probs.insert(opt.clone(), json!(if opt == pick { 0.95 } else { other_p }));
+    }
+    json!({
+        "type": "choice",
+        "choice": pick,
+        "probabilities": probs,
+        "confidence": 0.95,
+    })
+}
+
+fn current_topic_key(criteria: &Map<String, Value>) -> Option<String> {
+    if let Some((k, _)) = criteria.iter().find(|(k, v)| {
+        k.starts_with('T') && v.as_str().is_some_and(|desc| desc.starts_with("[CURRENT]"))
+    }) {
+        return Some(k.clone());
+    }
+    criteria.keys().find(|k| k.starts_with('T')).cloned()
+}
+
+fn hinted_decision_reply(
+    req: &DecisionRequest,
+    hint: Option<&PassageStateHint>,
+    loop_alias_to_id: &BTreeMap<String, String>,
+) -> DecisionReply {
+    let mut answers = Map::new();
+    for (k, v) in &req.questions {
+        if v.get("type").and_then(Value::as_str) == Some("noul") {
+            let yes = match (k.as_str(), hint) {
+                ("decision", Some(h)) => h.decision.unwrap_or(false),
+                ("action", Some(h)) => h.action.unwrap_or(false),
+                ("wrap_up", Some(h)) => h.wrap_up.unwrap_or(false),
+                (done_k, Some(h)) if done_k.starts_with("done_") => {
+                    let aid = done_k.trim_start_matches("done_");
+                    h.agenda_done.iter().any(|x| x == aid)
+                }
+                (name_k, _) if name_k == "name_current" || name_k.starts_with("name_") => true,
+                _ => false,
+            };
+            answers.insert(
+                k.clone(),
+                json!({"type": "noul", "noul": if yes { 0.95 } else { 0.05 }}),
+            );
+        } else if let Some(criteria) = v.get("criteria").and_then(Value::as_object) {
+            let pick: String = match k.as_str() {
+                "topic" => match hint.and_then(|h| h.topic_action.as_deref()) {
+                    Some("continue") => current_topic_key(criteria)
+                        .or_else(|| criteria.contains_key("new").then(|| "new".into()))
+                        .unwrap_or_else(|| "none".into()),
+                    Some(explicit) if criteria.contains_key(explicit) => explicit.to_string(),
+                    _ => current_topic_key(criteria)
+                        .or_else(|| criteria.contains_key("new").then(|| "new".into()))
+                        .unwrap_or_else(|| criteria.keys().next().cloned().unwrap_or_default()),
+                },
+                "loop" => hint
+                    .and_then(|h| h.loop_kind.as_deref())
+                    .filter(|lk| criteria.contains_key(*lk))
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        if criteria.contains_key("none") {
+                            "none".into()
+                        } else {
+                            criteria.keys().next().cloned().unwrap_or_default()
+                        }
+                    }),
+                "closes" => {
+                    let resolved = hint
+                        .and_then(|h| h.closes_alias.as_deref())
+                        .and_then(|raw| {
+                            if criteria.contains_key(raw) {
+                                Some(raw.to_string())
+                            } else {
+                                loop_alias_to_id
+                                    .get(raw)
+                                    .filter(|lid| criteria.contains_key(lid.as_str()))
+                                    .cloned()
+                            }
+                        });
+                    resolved.unwrap_or_else(|| "none".into())
+                }
+                "agenda" => hint
+                    .and_then(|h| h.agenda.as_deref())
+                    .filter(|ag| criteria.contains_key(*ag))
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        if criteria.contains_key("none") {
+                            "none".into()
+                        } else {
+                            criteria.keys().next().cloned().unwrap_or_default()
+                        }
+                    }),
+                "owner" => hint
+                    .and_then(|h| h.owner.as_deref())
+                    .and_then(|o| {
+                        if criteria.contains_key(o) {
+                            Some(o.to_string())
+                        } else if o.eq_ignore_ascii_case("you") {
+                            criteria
+                                .iter()
+                                .find(|(_, desc)| {
+                                    desc.as_str()
+                                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("you"))
+                                })
+                                .map(|(k, _)| k.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        if criteria.contains_key("nobody") {
+                            "nobody".into()
+                        } else {
+                            criteria.keys().next().cloned().unwrap_or_default()
+                        }
+                    }),
+                _ => {
+                    if criteria.contains_key("c1") {
+                        "c1".into()
+                    } else if criteria.contains_key("s1") {
+                        "s1".into()
+                    } else if criteria.contains_key("none") {
+                        "none".into()
+                    } else {
+                        criteria.keys().next().cloned().unwrap_or_default()
+                    }
+                }
+            };
+            answers.insert(k.clone(), choice_reply(criteria, &pick));
         }
     }
     DecisionReply {
@@ -1618,6 +1801,87 @@ struct TopicProseWindowInput {
     excerpts: Vec<String>,
 }
 
+struct PassageStateHint {
+    topic_action: Option<String>,
+    loop_kind: Option<String>,
+    closes_alias: Option<String>,
+    agenda: Option<String>,
+    agenda_done: Vec<String>,
+    decision: Option<bool>,
+    action: Option<bool>,
+    owner: Option<String>,
+    wrap_up: Option<bool>,
+}
+
+impl PassageStateHint {
+    fn from_item(item: &Value) -> Option<Self> {
+        let topic_action = item["topic_action"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let loop_kind = item["loop"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let closes_alias = item["closes_alias"]
+            .as_str()
+            .or_else(|| item["closes"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let agenda = item["agenda"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let agenda_done: Vec<String> = item["agenda_done"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let decision = item["decision"].as_bool();
+        let action = item["action"].as_bool();
+        let owner = item["owner"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let wrap_up = item["wrap_up"].as_bool();
+        if topic_action.is_none()
+            && loop_kind.is_none()
+            && closes_alias.is_none()
+            && agenda.is_none()
+            && agenda_done.is_empty()
+            && decision.is_none()
+            && action.is_none()
+            && owner.is_none()
+            && wrap_up.is_none()
+        {
+            None
+        } else {
+            Some(Self {
+                topic_action,
+                loop_kind,
+                closes_alias,
+                agenda,
+                agenda_done,
+                decision,
+                action,
+                owner,
+                wrap_up,
+            })
+        }
+    }
+}
+
 struct ParsedMeeting {
     id: String,
     language: Language,
@@ -1630,6 +1894,8 @@ struct ParsedMeeting {
     speaker_names: BTreeMap<SpeakerId, String>,
     turns: Vec<Turn>,
     passages: Vec<Passage>,
+    passage_aliases: Vec<String>,
+    passage_hints: Vec<Option<PassageStateHint>>,
     notes: Vec<Note>,
     agenda: Vec<AgendaItem>,
     agenda_lines: Vec<String>,
@@ -1691,6 +1957,8 @@ impl ParsedMeeting {
 
         let mut turns = Vec::with_capacity(raw_items.len());
         let mut passages = Vec::with_capacity(raw_items.len());
+        let mut passage_aliases = Vec::with_capacity(raw_items.len());
+        let mut passage_hints = Vec::with_capacity(raw_items.len());
         let mut alias_to_text: BTreeMap<String, String> = BTreeMap::new();
         let mut cursor_s = 2.0_f64;
 
@@ -1730,6 +1998,10 @@ impl ParsedMeeting {
                 final_text: text.to_string(),
                 draft_text: String::new(),
             };
+            let raw_alias = item["alias"]
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| format!("p{}", idx + 1));
             if let Some(a) = item["alias"].as_str() {
                 alias_to_text.insert(a.to_string(), text.to_string());
             }
@@ -1737,6 +2009,8 @@ impl ParsedMeeting {
             alias_to_text.insert(format!("t{}", idx + 1), text.to_string());
             turns.push(turn);
             passages.push(passage);
+            passage_aliases.push(raw_alias);
+            passage_hints.push(PassageStateHint::from_item(item));
         }
 
         let mut speakers_ordered: Vec<SpeakerId> = key_to_id.values().copied().collect();
@@ -2056,6 +2330,8 @@ impl ParsedMeeting {
             speaker_names,
             turns,
             passages,
+            passage_aliases,
+            passage_hints,
             notes,
             agenda,
             agenda_lines,
@@ -2446,6 +2722,142 @@ mod tests {
         let exported_ask = export_meeting(&meeting, &opts_ask).unwrap();
         assert_eq!(exported_ask.len(), 1);
         assert_eq!(exported_ask[0]["thinking"], true);
+    }
+
+    #[test]
+    fn stateful_multi_passage_meeting_emits_open_items_closes_agenda_done_and_owner() {
+        let meeting = json!({
+            "id": "stateful-live-map-test",
+            "language": "en",
+            "type": "Team sync",
+            "speakers": {"P1": "Nora", "P2": "Bram"},
+            "agenda": [
+                {"id": "A1", "topic": "Warehouse sensor rollout", "done_when": "the team settles the deployment window"}
+            ],
+            "passages": [
+                {
+                    "alias": "p1",
+                    "start_s": 2.0,
+                    "speaker": "P1",
+                    "text": "Let us review the warehouse sensor rollout first. Do the cold-storage units need shielded cabling before installation?",
+                    "topic_action": "new",
+                    "loop": "question",
+                    "agenda": "A1",
+                    "agenda_done": [],
+                    "decision": false,
+                    "action": false,
+                    "wrap_up": false
+                },
+                {
+                    "alias": "p2",
+                    "start_s": 14.0,
+                    "speaker": "P2",
+                    "text": "Yes, facilities confirmed the cold-storage units already have shielded conduit installed, so we can deploy next Tuesday.",
+                    "topic_action": "continue",
+                    "loop": "none",
+                    "closes_alias": "p1",
+                    "agenda": "A1",
+                    "agenda_done": ["A1"],
+                    "decision": true,
+                    "action": false,
+                    "wrap_up": false
+                },
+                {
+                    "alias": "p3",
+                    "start_s": 26.0,
+                    "speaker": "P2",
+                    "text": "I will send the updated Tuesday installation checklist to the warehouse floor leads this afternoon.",
+                    "topic_action": "continue",
+                    "loop": "none",
+                    "agenda": "none",
+                    "agenda_done": [],
+                    "decision": false,
+                    "action": true,
+                    "owner": "S2",
+                    "wrap_up": false
+                }
+            ]
+        });
+
+        let opts = ExportOptions {
+            tasks: BTreeSet::from([
+                "live_map_topic".into(),
+                "live_map_loop".into(),
+                "live_map_closes".into(),
+                "live_map_agenda".into(),
+                "live_map_outcomes".into(),
+            ]),
+            model: None,
+        };
+        let recs = export_meeting(&meeting, &opts).unwrap();
+
+        // 1. Real OPEN ITEMS: appears in state on p2 and triggers live_map_closes with L1.
+        let closes: Vec<&Value> = recs
+            .iter()
+            .filter(|r| r["task"] == "live_map_closes")
+            .collect();
+        assert!(
+            !closes.is_empty(),
+            "expected live_map_closes record when an earlier passage opened a loop"
+        );
+        let p2_closes = closes
+            .iter()
+            .find(|r| r["meta"]["passage"] == "p2")
+            .expect("expected live_map_closes on p2");
+        assert!(
+            p2_closes["state"]
+                .as_str()
+                .unwrap_or("")
+                .contains("OPEN ITEMS:"),
+            "expected OPEN ITEMS: in p2 state, got: {}",
+            p2_closes["state"]
+        );
+        assert!(
+            p2_closes["questions"]["closes"]["criteria"]
+                .as_object()
+                .is_some_and(|c| c.contains_key("L1") && c.contains_key("none")),
+            "expected L1 and none in closes criteria"
+        );
+        assert_eq!(p2_closes["meta"]["open_loop_aliases"]["L1"], "p1");
+
+        // 2. Agenda transitions to discussed and emits done_A1 (agenda_done).
+        let has_done_a1 = recs.iter().any(|r| {
+            r["task"] == "live_map_agenda"
+                && r["questions"]
+                    .as_object()
+                    .is_some_and(|q| q.contains_key("done_A1"))
+        });
+        assert!(
+            has_done_a1,
+            "expected done_A1 question inside live_map_agenda"
+        );
+
+        // 3. Action=true on p3 triggers follow-up owner question.
+        let p3_owner = recs.iter().find(|r| {
+            r["task"] == "live_map_outcomes"
+                && r["meta"]["passage"] == "p3"
+                && r["questions"]
+                    .as_object()
+                    .is_some_and(|q| q.contains_key("owner"))
+        });
+        assert!(
+            p3_owner.is_some(),
+            "expected owner follow-up question on p3"
+        );
+
+        // 4. Multi-passage topic continuity: p3 should still see T1 (not T1..T3).
+        let p3_topic = recs
+            .iter()
+            .find(|r| r["task"] == "live_map_topic" && r["meta"]["passage"] == "p3")
+            .expect("expected live_map_topic on p3");
+        let topic_criteria = p3_topic["questions"]["topic"]["criteria"]
+            .as_object()
+            .unwrap();
+        assert!(topic_criteria.contains_key("T1"));
+        assert!(
+            !topic_criteria.contains_key("T2"),
+            "continued passages must not open spurious T2/T3 topics: {topic_criteria:?}"
+        );
     }
 
     fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

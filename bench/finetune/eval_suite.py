@@ -183,12 +183,40 @@ def eval_lightning(
     stance_total = stance_ok = stance_nn_total = stance_nn_ok = 0
     role_total = role_ok = role_nn_total = role_nn_ok = 0
     alert_tp = alert_fp = alert_fn = alert_tn = 0
+    alert_levels: dict[str, dict[str, int]] = {
+        "more": {"tp": 0, "fp": 0, "fn": 0},
+        "normal": {"tp": 0, "fp": 0, "fn": 0},
+        "fewer": {"tp": 0, "fp": 0, "fn": 0},
+    }
     ask_you_tp = ask_you_fp = ask_you_fn = ask_you_tn = 0
     commit_tp = commit_fp = commit_fn = commit_tn = 0
     recall_tp = recall_fp = recall_fn = recall_tn = 0
 
+    # Optional Live Map scoring when fixtures carry per-passage gold annotations.
+    lm_counts: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"right": 0, "total": 0, "tp": 0, "fp": 0, "fn": 0, "swap": 0}
+    )
+
+    def _record_lm(kind: str, want: str, got: str) -> None:
+        c = lm_counts[kind]
+        c["total"] += 1
+        if got == want:
+            c["right"] += 1
+            if want not in ("none", "false", "nobody"):
+                c["tp"] += 1
+        else:
+            neg = ("none", "false", "nobody")
+            if want in neg and got not in neg:
+                c["fp"] += 1
+            elif want not in neg and got in neg:
+                c["fn"] += 1
+            else:
+                c["swap"] += 1
+
     prose_total = prose_valid_json = prose_title_ok = prose_summary_ok = 0
     prose_samples: list[dict[str, Any]] = []
+
+    LIVE_MAP_GOLD_KEYS = ("topic_action", "loop", "closes_alias", "agenda", "agenda_done", "decision", "action", "owner", "wrap_up")
 
     for rec in records:
         if rec.get("phase") != "live":
@@ -203,12 +231,82 @@ def eval_lightning(
 
         if rec["kind"] == "decision":
             if task.startswith("live_map_"):
-                continue
+                if p_ann is None or not any(k in p_ann for k in LIVE_MAP_GOLD_KEYS):
+                    continue
+                if task == "live_map_name":
+                    continue
             reply, dt_ms = call_systemone(base_url, rec)
             latencies[task].append(dt_ms)
             answers = reply.get("answers", reply)
 
-            if task == "live_speaker_names" and p_ann is not None:
+            if task == "live_map_topic" and p_ann is not None and "topic_action" in p_ann:
+                probs = (answers.get("topic") or {}).get("probabilities") or {}
+                pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "none"
+                want_raw = str(p_ann["topic_action"])
+                criteria = (rec.get("questions", {}).get("topic") or {}).get("criteria") or {}
+                if want_raw == "continue":
+                    want = next((k for k, d in criteria.items() if k.startswith("T") and str(d).startswith("[CURRENT]")), None)
+                    if want is None:
+                        want = next((k for k in criteria if k.startswith("T")), "new")
+                else:
+                    want = want_raw
+                if want in criteria:
+                    _record_lm("topic", want, pred)
+
+            elif task == "live_map_loop" and p_ann is not None and "loop" in p_ann and "loop" in answers:
+                probs = (answers.get("loop") or {}).get("probabilities") or {}
+                pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "none"
+                _record_lm("loop", str(p_ann["loop"]), pred)
+
+            elif task == "live_map_closes" and p_ann is not None and "closes" in answers:
+                probs = (answers.get("closes") or {}).get("probabilities") or {}
+                pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "none"
+                alias_map = meta.get("open_loop_aliases") or {}
+                rev_map = {v: k for k, v in alias_map.items()}
+                raw_c = p_ann.get("closes_alias")
+                criteria = (rec.get("questions", {}).get("closes") or {}).get("criteria") or {}
+                if raw_c and raw_c in criteria:
+                    want = raw_c
+                elif raw_c and rev_map.get(raw_c) in criteria:
+                    want = rev_map[raw_c]
+                else:
+                    want = "none"
+                _record_lm("closes", want, pred)
+
+            elif task == "live_map_agenda" and p_ann is not None:
+                if "agenda" in answers and "agenda" in p_ann:
+                    probs = (answers["agenda"] or {}).get("probabilities") or {}
+                    pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "none"
+                    want = str(p_ann["agenda"])
+                    criteria = (rec.get("questions", {}).get("agenda") or {}).get("criteria") or {}
+                    if want in criteria:
+                        _record_lm("agenda", want, pred)
+                done_set = set(p_ann.get("agenda_done") or [])
+                for qk, qans in answers.items():
+                    if qk.startswith("done_") and "agenda_done" in p_ann:
+                        aid = qk.removeprefix("done_")
+                        pred = "true" if float((qans or {}).get("noul", 0.0)) >= 0.5 else "false"
+                        want = "true" if aid in done_set else "false"
+                        _record_lm("agenda_done", want, pred)
+
+            elif task == "live_map_outcomes" and p_ann is not None:
+                for bk in ("decision", "action", "wrap_up"):
+                    if bk in answers and bk in p_ann and p_ann[bk] is not None:
+                        pred = "true" if float((answers[bk] or {}).get("noul", 0.0)) >= 0.5 else "false"
+                        want = "true" if bool(p_ann[bk]) else "false"
+                        _record_lm(bk, want, pred)
+                if "owner" in answers and p_ann.get("owner") is not None:
+                    probs = (answers["owner"] or {}).get("probabilities") or {}
+                    pred = max(probs.items(), key=lambda kv: kv[1])[0] if probs else "nobody"
+                    want = str(p_ann["owner"])
+                    criteria = (rec.get("questions", {}).get("owner") or {}).get("criteria") or {}
+                    if want == "You" and "You" not in criteria:
+                        # Map "You" to whichever option key has description "You".
+                        want = next((k for k, d in criteria.items() if str(d).strip().lower() == "you"), want)
+                    if want in criteria:
+                        _record_lm("owner", want, pred)
+
+            elif task == "live_speaker_names" and p_ann is not None:
                 unnamed = meta.get("unnamed") or []
                 unnamed_keys = {u["key"]: u["label"] for u in unnamed}
                 mentions = p_ann.get("name_mentions") or []
@@ -230,16 +328,18 @@ def eval_lightning(
                     pred_key = ranked[0][0] if ranked else "none"
                     pred_p = ranked[0][1] if ranked else 0.0
                     second_p = ranked[1][1] if len(ranked) > 1 else 0.0
-                    accepted = pred_key in unnamed_keys and pred_p >= 0.80 and (pred_p - second_p) >= 0.25
+                    valid_keys = set(unnamed_keys) | ({"you"} if exp_key == "you" else set())
+                    accepted = pred_key in valid_keys and pred_p >= 0.80 and (pred_p - second_p) >= 0.25
                     eff_pred = pred_key if accepted else "none"
                     names_total += 1
                     ok = eff_pred == exp_key
                     if ok:
                         names_correct += 1
-                    if accepted and exp_key == "none":
-                        names_tp_fp += 1
-                    if accepted and exp_key != "none" and eff_pred != exp_key:
-                        names_swapped += 1
+                    if pred_key in unnamed_keys and pred_p >= 0.80 and (pred_p - second_p) >= 0.25:
+                        if exp_key == "none":
+                            names_tp_fp += 1
+                        elif pred_key != exp_key:
+                            names_swapped += 1
                     names_details.append(
                         {
                             "meeting": mid,
@@ -292,6 +392,14 @@ def eval_lightning(
                         alert_fn += 1
                     else:
                         alert_tn += 1
+                    for lvl, thr in (("more", 0.50), ("normal", 0.75), ("fewer", 0.90)):
+                        pr = p >= thr
+                        if pr and exp:
+                            alert_levels[lvl]["tp"] += 1
+                        elif pr and not exp:
+                            alert_levels[lvl]["fp"] += 1
+                        elif not pr and exp:
+                            alert_levels[lvl]["fn"] += 1
 
             elif task == "live_coach" and p_ann is not None:
                 if "asked_you" in answers and p_ann.get("asked_you") is not None:
@@ -382,7 +490,28 @@ def eval_lightning(
             "median_ms": _median(latencies["live_sentiment_role"]),
         }
     if alert_tp + alert_fp + alert_fn + alert_tn:
-        results["live_alerts"] = {**_f1(alert_tp, alert_fp, alert_fn), "tn": alert_tn, "median_ms": _median(latencies["live_alerts"])}
+        results["live_alerts"] = {
+            **_f1(alert_tp, alert_fp, alert_fn),
+            "tn": alert_tn,
+            "by_level": {lvl: _f1(v["tp"], v["fp"], v["fn"]) for lvl, v in alert_levels.items()},
+            "median_ms": _median(latencies["live_alerts"]),
+        }
+    if lm_counts:
+        results["live_map"] = {
+            k: {
+                "right": v["right"],
+                "total": v["total"],
+                "accuracy": round(v["right"] / v["total"], 3) if v["total"] else 0.0,
+                "tp": v["tp"],
+                "fp": v["fp"],
+                "fn": v["fn"],
+                "swap": v["swap"],
+                "precision": _f1(v["tp"], v["fp"] + v["swap"], v["fn"] + v["swap"])["precision"],
+                "recall": _f1(v["tp"], v["fp"] + v["swap"], v["fn"] + v["swap"])["recall"],
+                "f1": _f1(v["tp"], v["fp"] + v["swap"], v["fn"] + v["swap"])["f1"],
+            }
+            for k, v in sorted(lm_counts.items())
+        }
     if ask_you_tp + ask_you_fp + ask_you_fn + ask_you_tn + commit_tp + commit_fp + commit_fn + commit_tn:
         results["live_coach"] = {
             "asked_you": _f1(ask_you_tp, ask_you_fp, ask_you_fn),
