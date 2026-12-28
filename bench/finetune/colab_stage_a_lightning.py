@@ -218,6 +218,8 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
         return 5
     subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v31a_bundle.tar.gz"), "-C", str(out_dir)], check=True)
     (out_dir / "lightning_v31a_bundle.tar.gz").unlink(missing_ok=True)
+    for md in out_dir.rglob("README.md"):
+        md.rename(md.with_name("adapter_readme.txt"))
     for lf in out_dir.glob("*.log"):
         sanitize_log_file(lf)
 

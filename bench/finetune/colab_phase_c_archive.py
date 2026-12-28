@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -174,21 +175,43 @@ def download_and_verify(remote: str, local: Path, expected_sha: str, env: dict[s
         print(f"[{utc_now()}] [verify] ALREADY OK {local.name} sha256={expected_sha[:16]}...", flush=True)
         return True
     local.with_suffix(local.suffix + ".part").unlink(missing_ok=True)
-    for outer in range(1, 3):
-        ok, _ = stream_download_resumable(remote, local, max_attempts=10)
-        if ok and local.exists() and local.stat().st_size > 0:
-            got = sha256_file(local)
-            if got == expected_sha:
-                print(f"[{utc_now()}] [verify] OK {local.name} ({local.stat().st_size/(1024*1024):.1f} MiB) sha256={got[:16]}...", flush=True)
-                return True
-            print(f"[{utc_now()}] [verify] MISMATCH {local.name} outer={outer} got={got[:16]} want={expected_sha[:16]}", flush=True)
-            local.unlink(missing_ok=True)
-        else:
-            p = subprocess.run(["colab", "download", "-s", SESSION, remote, str(local)], env=env, timeout=1800, check=False)
-            if p.returncode == 0 and local.exists() and sha256_file(local) == expected_sha:
-                print(f"[{utc_now()}] [verify] OK (fallback) {local.name} sha256={expected_sha[:16]}...", flush=True)
-                return True
-    return False
+
+    # Keep Colab's kernel-idle watchdog alive while streaming multi-GB files.
+    stop_hb = threading.Event()
+
+    def _keepalive() -> None:
+        while not stop_hb.wait(180):
+            subprocess.run(
+                ["colab", "exec", "-s", SESSION],
+                input="1\n",
+                env=env,
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=45,
+                check=False,
+            )
+
+    hb_thread = threading.Thread(target=_keepalive, daemon=True)
+    hb_thread.start()
+    try:
+        for outer in range(1, 3):
+            ok, _ = stream_download_resumable(remote, local, max_attempts=10)
+            if ok and local.exists() and local.stat().st_size > 0:
+                got = sha256_file(local)
+                if got == expected_sha:
+                    print(f"[{utc_now()}] [verify] OK {local.name} ({local.stat().st_size/(1024*1024):.1f} MiB) sha256={got[:16]}...", flush=True)
+                    return True
+                print(f"[{utc_now()}] [verify] MISMATCH {local.name} outer={outer} got={got[:16]} want={expected_sha[:16]}", flush=True)
+                local.unlink(missing_ok=True)
+            else:
+                p = subprocess.run(["colab", "download", "-s", SESSION, remote, str(local)], env=env, timeout=1800, check=False)
+                if p.returncode == 0 and local.exists() and sha256_file(local) == expected_sha:
+                    print(f"[{utc_now()}] [verify] OK (fallback) {local.name} sha256={expected_sha[:16]}...", flush=True)
+                    return True
+        return False
+    finally:
+        stop_hb.set()
 
 
 def run_remote_bash(bash_cmd: str, env: dict[str, str], check_dataset_gate: bool = False) -> int:
