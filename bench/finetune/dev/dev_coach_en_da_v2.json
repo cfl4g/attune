@@ -1,0 +1,641 @@
+[
+  {
+    "id": "dev-coach-v2-en-01-bakery-wholesale",
+    "language": "en",
+    "meeting_type": "Team sync",
+    "title": "Artisan bakery wholesale accounts and van refrigeration",
+    "agenda": [
+      {"id": "A1", "topic": "Wholesale sourdough orders", "done_when": "crate allocation is settled"},
+      {"id": "A2", "topic": "Refrigerated van service", "done_when": "backup delivery slot is booked"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Morning both. Let us run through the café sourdough orders and the cooling unit on van two.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "I reviewed the standing sheets from the harbour cafés this morning and they bumped rye loaves up by forty percent.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "How many extra proofing baskets does that leave us short for Saturday morning?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Roughly eighteen baskets, though we can stagger the second bake by forty minutes. I'll update the wholesale sheet and send it to the drivers.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 2",
+        "text": "I wonder if you'd be able to check whether the harbour café wants sliced or whole loaves on the Sunday drop?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "You",
+        "text": "Sure, I will send the route map and loaf split before six o'clock tonight.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 2",
+        "text": "On the delivery vans, the compressor on van two rattled again near the ferry terminal.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 1",
+        "text": "Did the mechanic say whether the belt tensioner can hold until the regular service?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 2",
+        "text": "He wants it in the bay tomorrow morning. Should we split the north route across van one and the estate car?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "You",
+        "text": "Using the estate car for dry pastries keeps the chilled bay free for butter croissants. Let me double-check the oven service date on Friday morning.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p11",
+        "speaker": "Speaker 1",
+        "text": "And do you have the spare key fob for the estate car in your drawer?",
+        "asked_you": true,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-da-02-sejlklub-havn",
+    "language": "da",
+    "meeting_type": "Team sync",
+    "title": "Sejlklubbens efterårsoptagning og kranplan",
+    "agenda": [
+      {"id": "A1", "topic": "Kranplan for bådeoptagning", "done_when": "lørdagsholdet er fordelt"},
+      {"id": "A2", "topic": "El-standere og vinterplads", "done_when": "fejl på bro tre er meldt ind"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Godmorgen. Lad os se på bådoptagningen og strømmen ude på bro tre.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "Jeg har talt med kranføreren og gennemgået tilmeldingerne fra de største kølbåde.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "Hvor mange både kan kranen nå på en lørdag hvis vinden holder sig rolig?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Omkring fjorten både, hvis alle er klar ved kajkanten. Jeg tager fat i havnefogeden om kranbookingen.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 2",
+        "text": "Søren, har du nøglen til redskabsskuret så vi kan få højtryksrenseren frem?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "Speaker 1",
+        "text": "Ja, den hænger i klubhuset. Hvem gider egentlig skrabe rurer i november hvis det også regner?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "You",
+        "text": "Jeg sender den opdaterede bådepladsliste senest onsdag kl. 14.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 2",
+        "text": "Jeg ved ikke om du har mulighed for at tjekke el-standerne på bro tre før frosten kommer?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "You",
+        "text": "Jo, det gør jeg gerne. Jeg følger op med forsikringsselskabet omkring vinterdækningen i hallen.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p10",
+        "speaker": "Speaker 1",
+        "text": "Skal vi åbne for gæstepladser på grusarealet bag masteskuret i år?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-en-03-solar-coop",
+    "language": "en",
+    "meeting_type": "Team sync",
+    "title": "Rooftop solar cooperative inverter swap and feed-in tariff",
+    "user_name": "Claire",
+    "agenda": [
+      {"id": "A1", "topic": "String inverter replacement", "done_when": "warranty claim is filed"},
+      {"id": "A2", "topic": "Grid export tariff review", "done_when": "board has tariff comparison"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Thanks for hopping on. Omar here on the roof array—inverter three tripped twice during midday peak.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "Speaker 2",
+        "text": "Omar, did the scaffolding crew confirm whether they can set up along the south gable?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "They confirmed Monday morning. Claire, could you check if the inverter serial number is still under extended warranty?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Let me pull the inverter warranty papers and circulate them to the maintenance group.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 2",
+        "text": "Would it be possible for you to pull the new winter export tariff table while you are in the portal?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "You",
+        "text": "Yes, I already downloaded the draft grid notice from the utility earlier.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 1",
+        "text": "Did the grid operator approve the second bidirectional meter for the warehouse roof?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "You",
+        "text": "They approved it conditionally. I'll email the tariff comparison to the board by Tuesday afternoon.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 2",
+        "text": "Does anyone else want to review the member dividend bylaws before the annual assembly?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-da-04-teater-program",
+    "language": "da",
+    "meeting_type": "Team sync",
+    "title": "Efterårsprogram, billetsalg og leje af scenelys",
+    "user_name": "Henrik Lind",
+    "agenda": [
+      {"id": "A1", "topic": "Prøveplan for efterårsstykket", "done_when": "teknikerholdet er booket"},
+      {"id": "A2", "topic": "Billetpriser og rabatkort", "done_when": "salgssiden kan åbnes"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Hej alle. Sofie her fra produktionskontoret. Vi skal lige vende scenelyset og prøveplanen.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "Speaker 1",
+        "text": "Mads, nåede du at hente røgmaskinen fra lageret i Odense?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 2",
+        "text": "Den står allerede bag bagtæppet. Har du fået bekræftet om foyerbaren har bemanding til premieren?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "Speaker 1",
+        "text": "Ja, frivilligkoordinatoren har dækket alle vagter. Henrick, kan du se om de ekstra spotlamper passer i budgettet?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p5",
+        "speaker": "You",
+        "text": "De ligger inden for rammen, hvis vi dropper projektoren i anden akt. Jeg sender det reviderede prøveskema til instruktøren.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p6",
+        "speaker": "Speaker 2",
+        "text": "Kunne det lade sig gøre at du lige ringer til lydteknikeren omkring hovedmikrofonerne?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "You",
+        "text": "Selvfølgelig. Jeg skal nok ringe til lysudlejeren inden torsdag kl. 15.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 1",
+        "text": "Er der nogen der har bemærkninger til billetpriserne for skoleforestillingerne?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-en-05-botanical-garden",
+    "language": "en",
+    "meeting_type": "Team sync",
+    "title": "Botanical conservatory misting valves and school visits",
+    "agenda": [
+      {"id": "A1", "topic": "Orchid house misting lines", "done_when": "valve pressure is verified"},
+      {"id": "A2", "topic": "Autumn school tours", "done_when": "guide roster is posted"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Good afternoon. Let us look at the orchid greenhouse misting lines and the October school tour calendar.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "I closed the online booking form for October field trips this morning after the last slots filled up.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "Roughly how many primary classes are booked across the first two weeks?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Twenty-two classes in total, mostly Tuesday through Thursday. I can send the autumn school calendar to the volunteer desk.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 2",
+        "text": "And are the volunteer guides already briefed on the detour around the repaved fern path?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "You",
+        "text": "Not all of them yet. I will get the revised tour map printed before Monday morning.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 1",
+        "text": "Isn't greenhouse humidity always tricky once the autumn nights cool down?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "You",
+        "text": "The west misting manifold dipped to fifty-eight percent overnight, so one solenoid may be sticking.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 2",
+        "text": "I was wondering if you might have time to inspect the misting valves on the west bench?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "You",
+        "text": "I'll check the spare nozzles and valves in the potting shed.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p11",
+        "speaker": "Speaker 1",
+        "text": "Should we keep the courtyard tea kiosk open past five during the September late evenings?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-da-06-cykelvaerksted-flaade",
+    "language": "da",
+    "meeting_type": "Team sync",
+    "title": "Service på ladcykelflåde og ladeskab i Valby",
+    "agenda": [
+      {"id": "A1", "topic": "Bremser og vinterdæk", "done_when": "reservedelsliste er godkendt"},
+      {"id": "A2", "topic": "Batteriskifte i Valby", "done_when": "låsen på skabet er tjekket"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Lad os hurtigt gennemgå værkstedslisten for ladcyklerne og batteriskabet i Valby.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "You",
+        "text": "Jeg har gennemgået sliddet på forhjulene og skiftet skiver på fire cykler siden mandag.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 1",
+        "text": "Hvilke bremseklodser holder bedst på de tunge ladcykler når det regner?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "De sintrede holder næsten dobbelt så længe. Jeg sender reservedelsordren afsted inden fredag kl. 12.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 1",
+        "text": "Freja, har du fået fakturaen fra batterileverandøren på de seks ekstra celler?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "Speaker 2",
+        "text": "Ja, den landede i bogholderiet i går. Skiftetiden i depotet faldt i øvrigt med to minutter efter vi flyttede reolen.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 1",
+        "text": "Fedt, passer kablerne stadig fra den nye reol til hurtigladeren?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "You",
+        "text": "Kablerne når fint hen til hurtigladeren. Jeg følger op med cykelbudene om fejlrapporten.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 2",
+        "text": "Tror du at du kunne kigge forbi ladeskabet i Valby og tjekke om låsen binder?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p10",
+        "speaker": "You",
+        "text": "Jeg tager batteritestene og kigger på låsen i morgen kl. 9 inden ruten starter.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p11",
+        "speaker": "Speaker 1",
+        "text": "Skal vi bestille pigdæk til hele flåden eller kun til ruterne langs kysten?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-en-07-podcast-festival",
+    "language": "en",
+    "meeting_type": "Team sync",
+    "title": "Independent audio festival stage schedule and live captioning",
+    "user_name": "David Morales",
+    "agenda": [
+      {"id": "A1", "topic": "Main hall captioning booth", "done_when": "network drop is confirmed"},
+      {"id": "A2", "topic": "Saturday stage timetable", "done_when": "soundcheck times are published"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Hi everyone, Priya on festival production. Let us check the captioning setup and the Saturday stage timetable.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "Speaker 1",
+        "text": "Owen, did the lanyard and badge printer arrive from Bristol yet?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 2",
+        "text": "Both boxes cleared reception an hour ago. David, do we have a spare HDMI splitter for the lobby accessibility screen?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "You",
+        "text": "Yes, I packed two powered splitters in the captioning flight case yesterday.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p5",
+        "speaker": "Speaker 1",
+        "text": "Do you happen to know if the captioning stenographer needs a wired Ethernet drop or if venue Wi-Fi works?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "You",
+        "text": "She strongly prefers wired Ethernet. I'll handle reaching out to the venue tech about that wired drop.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p7",
+        "speaker": "Speaker 2",
+        "text": "Could you also loop in the hall manager on the early soundcheck window?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p8",
+        "speaker": "You",
+        "text": "Will do. Let me circulate the updated stage timetable by Wednesday evening.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p9",
+        "speaker": "Speaker 1",
+        "text": "Does anyone see a clash between the Saturday keynote and the field-recording workshop?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  },
+  {
+    "id": "dev-coach-v2-da-08-musikskole-koncert",
+    "language": "da",
+    "meeting_type": "Team sync",
+    "title": "Musikskolens vinterkoncert og udlån af instrumenter",
+    "user_name": "Nanna",
+    "agenda": [
+      {"id": "A1", "topic": "Instrumentudlån og noder", "done_when": "alle elever har nodemapper"},
+      {"id": "A2", "topic": "Koncertsal og pauseforplejning", "done_when": "opstilling er aftalt"}
+    ],
+    "passages": [
+      {
+        "alias": "p1",
+        "speaker": "Speaker 1",
+        "text": "Velkommen. Emil her. Vi skal lige nå noderne og opstillingen til vinterkoncerten.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p2",
+        "speaker": "Speaker 1",
+        "text": "Trine, er de nye celloer kommet tilbage fra instrumentmageren?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p3",
+        "speaker": "Speaker 2",
+        "text": "To af dem står i øvelokalet nu. Hvorfor melder folk sig altid til sammenspil i allersidste øjeblik?",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p4",
+        "speaker": "Speaker 1",
+        "text": "Nanna, har vi nok noder til strygegruppen hvis tre ekstra elever kommer med?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p5",
+        "speaker": "You",
+        "text": "Ja, jeg har fem ekstra sæt liggende i kopirummet. Jeg skal nok sende programudkastet til trykkeriet på tirsdag.",
+        "asked_you": false,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p6",
+        "speaker": "Speaker 2",
+        "text": "Måske du kunne høre forældrerådet om de vil bage kage til pausen?",
+        "asked_you": true,
+        "dateless_commitment": false
+      },
+      {
+        "alias": "p7",
+        "speaker": "You",
+        "text": "Det hører jeg dem om. Jeg tager en snak med pedellen om stolerækkerne i festsalen.",
+        "asked_you": false,
+        "dateless_commitment": true
+      },
+      {
+        "alias": "p8",
+        "speaker": "Speaker 1",
+        "text": "Er der andet vi skal afklare omkring generalprøven før vi slutter?",
+        "asked_you": false,
+        "dateless_commitment": false
+      }
+    ]
+  }
+]
