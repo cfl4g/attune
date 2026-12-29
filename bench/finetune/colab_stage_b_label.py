@@ -41,6 +41,126 @@ TEACHER_REPO = "ggml-org/gemma-4-31B-it-GGUF"
 TEACHER_FILE = "gemma-4-31B-it-Q8_0.gguf"
 
 
+def _monitor_and_finish(
+    args: argparse.Namespace,
+    env: dict[str, str],
+    labels_dir: Path,
+    v2_out: Path,
+    has_v2_queue: bool,
+) -> int:
+    """Polls detached Stage B job via pure HTTP downloads, syncs every 4m, downloads finals, and releases GPU."""
+    poll_n = 0
+    final_rc: int | None = None
+    consecutive_errors = 0
+    log_tmp = args.out_dir / "stage_b_detached.log"
+    rc_tmp = args.out_dir / "stage_b_detached.rc"
+    while True:
+        time.sleep(120)
+        poll_n += 1
+        do_sync = (poll_n % 2 == 0)
+        try:
+            rc_tmp.unlink(missing_ok=True)
+            dl_log = subprocess.run(
+                ["colab", "download", "-s", SESSION, "/content/work/stage_b_detached.log", str(log_tmp)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if dl_log.returncode != 0:
+                raise RuntimeError((dl_log.stderr or dl_log.stdout)[-200:])
+            consecutive_errors = 0
+            tail_lines = [l for l in log_tmp.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()][-3:]
+            # Check if detached rc file exists
+            dl_rc = subprocess.run(
+                ["colab", "download", "-s", SESSION, "/content/work/stage_b_detached.rc", str(rc_tmp)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=45,
+                check=False,
+            )
+            done_val = rc_tmp.read_text(encoding="utf-8").strip() if (dl_rc.returncode == 0 and rc_tmp.exists()) else ""
+            print(f"[{utc_now()}] [stage-b-poll #{poll_n}] done={done_val!r} tail={' | '.join(tail_lines)}", flush=True)
+            if do_sync and not done_val:
+                try:
+                    subprocess.run(
+                        ["colab", "exec", "-s", SESSION],
+                        input="import subprocess; subprocess.run(['tar', '-czf', '/content/stage_b_sync.tar.gz', '-C', '/content/work/stage_b', 'labels', 'v2_verified'], check=False)\n",
+                        env=env,
+                        text=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=60,
+                        check=False,
+                    )
+                    dl = subprocess.run(
+                        ["colab", "download", "-s", SESSION, "/content/stage_b_sync.tar.gz", str(args.out_dir / "stage_b_sync.tar.gz")],
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=120,
+                        check=False,
+                    )
+                    if dl.returncode == 0 and (args.out_dir / "stage_b_sync.tar.gz").exists():
+                        subprocess.run(["tar", "-xzf", str(args.out_dir / "stage_b_sync.tar.gz"), "-C", str(args.out_dir)], check=False)
+                        if (args.out_dir / "v2_verified").exists():
+                            v2_out.mkdir(parents=True, exist_ok=True)
+                            for f in (args.out_dir / "v2_verified").glob("*"):
+                                shutil.copy2(f, v2_out / f.name)
+                except Exception as sync_exc:
+                    print(f"[{utc_now()}] [stage-b-sync] warning: {sync_exc}", flush=True)
+            if done_val == "0":
+                final_rc = 0
+                break
+            if done_val:
+                final_rc = int(done_val) if done_val.isdigit() else 1
+                break
+        except Exception as exc:
+            consecutive_errors += 1
+            print(f"[{utc_now()}] [stage-b-poll #{poll_n}] transient error ({consecutive_errors}): {exc}", flush=True)
+            subprocess.run(["colab", "sessions"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+            if consecutive_errors >= 6:
+                print(f"[{utc_now()}] [stage-b-poll] 6 consecutive poll failures; stopping.", flush=True)
+                stop_session("stage_b_poll_lost_vm")
+                return 4
+
+    rc_tmp.unlink(missing_ok=True)
+    if final_rc != 0:
+        stop_session(f"stage_b_detached_failed_rc_{final_rc}")
+        return final_rc
+
+    if has_v2_queue:
+        v2_tar = args.out_dir / "stage_b_v2_verified.tar.gz"
+        subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_v2_verified.tar.gz", str(v2_tar)], env=env, check=True, timeout=300)
+        v2_out.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-xzf", str(v2_tar), "-C", str(v2_out)], check=True)
+        v2_tar.unlink(missing_ok=True)
+
+    final_tar = args.out_dir / "stage_b_labels_final.tar.gz"
+    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_labels_final.tar.gz", str(final_tar)], env=env, check=True, timeout=300)
+    labels_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-xzf", str(final_tar), "-C", str(labels_dir)], check=True)
+    final_tar.unlink(missing_ok=True)
+    (args.out_dir / "stage_b_sync.tar.gz").unlink(missing_ok=True)
+    shutil.rmtree(args.out_dir / "v2_verified", ignore_errors=True)
+
+    tlog = args.out_dir / "teacher_stage_b.log"
+    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/teacher_stage_b.log", str(tlog)], env=env, check=False, timeout=60)
+    if tlog.exists():
+        sanitize_log_file(tlog)
+
+    ok_files = [p for p in sorted(labels_dir.glob("*.jsonl")) if not p.name.endswith((".conflicts.jsonl", ".rejected.jsonl"))]
+    subprocess.run([sys.executable, str(HERE / "check_overlap.py"), *[str(p) for p in ok_files]], check=True)
+
+    stop_session("stage_b_labels_ready_for_review")
+    subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
+    subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
+    print(f"[{utc_now()}] STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo-root", type=Path, required=True)
@@ -54,6 +174,7 @@ def main() -> int:
     ap.add_argument("--dev-only", action="store_true", help="Stop after scoring 31B on dev_en_da_v31.json")
     ap.add_argument("--skip-dev", action="store_true", help="Skip Step 1 dev scoring if already completed")
     ap.add_argument("--skip-generate", action="store_true", help="Skip Step 2 generation and upload existing local corpus+requests from --out-dir")
+    ap.add_argument("--monitor-only", action="store_true", help="Attach to an already-running detached Stage B job on SESSION, sync every 4m, download finals, and release GPU")
     ap.add_argument("--parallel", type=int, default=4, help="llama-server --parallel slots (use 8 with --skip-generate for 2x labelling throughput)")
     ap.add_argument("--keep-session", action="store_true", help="With --dev-only, keep the warm VM alive (30m failsafe) instead of releasing immediately")
     ap.add_argument("--reuse-vm", action="store_true", help="Reuse an already-booted warm 31B server on the active session")
@@ -62,6 +183,13 @@ def main() -> int:
 
     env = env_with_path()
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    labels_dir = args.out_dir / "labels"
+    v2_out = args.out_dir / "v2-verified"
+    has_v2_queue = bool(args.v2_relabel_queue and args.v2_relabel_queue.exists())
+
+    if args.monitor_only:
+        return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue)
+
     dev_file = args.repo_root / "bench/finetune/dev/dev_en_da_v31_v2.json"
 
     # Pre-export dev set locally with exact Rust export-prompts so Colab needs no Cargo.
@@ -281,9 +409,6 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-statefu
             raise
 
     # Seed any partial local cache on VM for seamless resume
-    labels_dir = args.out_dir / "labels"
-    v2_out = args.out_dir / "v2-verified"
-    has_v2_queue = bool(args.v2_relabel_queue and args.v2_relabel_queue.exists())
     if has_v2_queue:
         with tempfile.TemporaryDirectory() as td:
             q_gz = Path(td) / "v2_relabel_31b_queue.jsonl.gz"
@@ -352,106 +477,7 @@ echo "DETACHED_PID=$(cat /content/work/stage_b_detached.pid)"
         stop_session("stage_b_launch_detached_failed")
         return rc
 
-    # Poll every 120s with short non-blocking colab exec calls; sync off-VM every 2nd poll (~4 min).
-    poll_n = 0
-    final_rc: int | None = None
-    consecutive_errors = 0
-    while True:
-        time.sleep(120)
-        poll_n += 1
-        do_sync = (poll_n % 2 == 0)
-        poll_code = (
-            "import os, subprocess\n"
-            "rc_p = '/content/work/stage_b_detached.rc'\n"
-            "done = open(rc_p).read().strip() if os.path.exists(rc_p) else ''\n"
-            "pid = open('/content/work/stage_b_detached.pid').read().strip() if os.path.exists('/content/work/stage_b_detached.pid') else ''\n"
-            "alive = bool(pid) and os.path.exists(f'/proc/{pid}')\n"
-            "tail = subprocess.run('tail -n 3 /content/work/stage_b_detached.log 2>/dev/null || true', shell=True, capture_output=True, text=True).stdout.strip()\n"
-            + ("subprocess.run(['tar', '-czf', '/content/stage_b_sync.tar.gz', '-C', '/content/work/stage_b', 'labels', 'v2_verified'], check=False)\n" if do_sync else "")
-            + "print(f'POLL done={done!r} alive={alive} tail={tail!r}')\n"
-        )
-        p_res = subprocess.run(
-            ["colab", "exec", "-s", SESSION],
-            input=poll_code,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=90,
-            check=False,
-        )
-        if p_res.returncode != 0:
-            consecutive_errors += 1
-            print(f"[{utc_now()}] [stage-b-poll #{poll_n}] transient error ({consecutive_errors}): {(p_res.stderr or p_res.stdout)[-200:]}", flush=True)
-            subprocess.run(["colab", "sessions"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
-            if consecutive_errors >= 5:
-                print(f"[{utc_now()}] [stage-b-poll] 5 consecutive poll failures; stopping.", flush=True)
-                stop_session("stage_b_poll_lost_vm")
-                return 4
-            continue
-        consecutive_errors = 0
-        out_line = next((l for l in p_res.stdout.splitlines() if l.startswith("POLL ")), p_res.stdout.strip()[-200:])
-        print(f"[{utc_now()}] [stage-b-poll #{poll_n}] {out_line}", flush=True)
-        if do_sync:
-            dl = subprocess.run(
-                ["colab", "download", "-s", SESSION, "/content/stage_b_sync.tar.gz", str(args.out_dir / "stage_b_sync.tar.gz")],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=120,
-                check=False,
-            )
-            if dl.returncode == 0 and (args.out_dir / "stage_b_sync.tar.gz").exists():
-                subprocess.run(["tar", "-xzf", str(args.out_dir / "stage_b_sync.tar.gz"), "-C", str(args.out_dir)], check=False)
-                # Normalize tarred v2_verified -> v2-verified on Mac
-                if (args.out_dir / "v2_verified").exists():
-                    v2_out.mkdir(parents=True, exist_ok=True)
-                    for f in (args.out_dir / "v2_verified").glob("*"):
-                        shutil.copy2(f, v2_out / f.name)
-        if "done='0'" in out_line:
-            final_rc = 0
-            break
-        if "done='" in out_line and "done=''" not in out_line:
-            final_rc = 1
-            break
-        if "alive=False" in out_line and "done=''" in out_line:
-            final_rc = 2
-            break
-
-    if final_rc != 0:
-        # Grab log tail before stopping
-        subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_detached.log", str(args.out_dir / "stage_b_detached.log")], env=env, timeout=60, check=False)
-        stop_session(f"stage_b_detached_failed_rc_{final_rc}")
-        return final_rc
-
-    if has_v2_queue:
-        v2_tar = args.out_dir / "stage_b_v2_verified.tar.gz"
-        subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_v2_verified.tar.gz", str(v2_tar)], env=env, check=True, timeout=300)
-        v2_out.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["tar", "-xzf", str(v2_tar), "-C", str(v2_out)], check=True)
-        v2_tar.unlink(missing_ok=True)
-
-    # Download final labels + sanitized teacher log, verify overlap locally, then RELEASE GPU & STOP for review!
-    final_tar = args.out_dir / "stage_b_labels_final.tar.gz"
-    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_labels_final.tar.gz", str(final_tar)], env=env, check=True, timeout=300)
-    labels_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["tar", "-xzf", str(final_tar), "-C", str(labels_dir)], check=True)
-    final_tar.unlink(missing_ok=True)
-    (args.out_dir / "stage_b_sync.tar.gz").unlink(missing_ok=True)
-    shutil.rmtree(args.out_dir / "v2_verified", ignore_errors=True)
-
-    tlog = args.out_dir / "teacher_stage_b.log"
-    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/teacher_stage_b.log", str(tlog)], env=env, check=False, timeout=60)
-    if tlog.exists():
-        sanitize_log_file(tlog)
-
-    ok_files = [p for p in sorted(labels_dir.glob("*.jsonl")) if not p.name.endswith((".conflicts.jsonl", ".rejected.jsonl"))]
-    subprocess.run([sys.executable, str(HERE / "check_overlap.py"), *[str(p) for p in ok_files]], check=True)
-
-    stop_session("stage_b_labels_ready_for_review")
-    subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
-    subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
-    print(f"[{utc_now()}] STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED", flush=True)
-    return 0
+    return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue)
 
 
 if __name__ == "__main__":
