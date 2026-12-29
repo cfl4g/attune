@@ -333,121 +333,17 @@ python3 -u "$ATTUNE_DIR/bench/decisions/finetune/export_gguf.py" \
   --name attune-lightning-4b-v3.2 \
   --out-dir "$WORK_DIR/gguf" 2>&1 | tee "$WORK_DIR/runs/lightning_v32_export.log"
 
-echo "=== Running 10-row HF-vs-GGUF parity check on VM CUDA ==="
-python3 - <<'PY'
-import json, math, random, subprocess, time, requests, torch
-from pathlib import Path
-from transformers import AutoModelForCausalLM, AutoTokenizer
-
-val_rows = [json.loads(l) for l in Path("/content/work/v32/data/val.jsonl").read_text().splitlines() if l.strip()]
-target_kinds = ["asked_you", "asked_you", "dateless_commitment", "closes", "decision", "action", "loop", "alert_window", "agenda_done", "live_speaker_names"]
-rng = random.Random(42)
-by_kind = {{}}
-for i, r in enumerate(val_rows):
-    by_kind.setdefault(r.get("question_kind"), []).append((i, r))
-picked = []
-used = set()
-for k in target_kinds:
-    cands = [x for x in by_kind.get(k, []) if x[0] not in used]
-    if cands:
-        ch = rng.choice(cands)
-        picked.append(ch)
-        used.add(ch[0])
-assert len(picked) == 10, f"Expected 10 parity rows, got {{len(picked)}}"
-
-merged_dir = "/content/work/runs/lightning_v32/merged_hf"
-tok = AutoTokenizer.from_pretrained(merged_dir, trust_remote_code=True)
-model = AutoModelForCausalLM.from_pretrained(merged_dir, torch_dtype=torch.bfloat16, device_map="cuda", trust_remote_code=True)
-model.eval()
-letters = [chr(ord("A") + i) for i in range(16)]
-letter_ids = [tok.encode(ch, add_special_tokens=False)[-1] for ch in letters]
-
-hf_results = []
-with torch.no_grad():
-    for idx, r in picked:
-        n_opt = len(r["option_keys"])
-        enc = tok(r["prompt"], return_tensors="pt", add_special_tokens=False).to("cuda")
-        logits = model(**enc).logits[0, -1, letter_ids[:n_opt]].float()
-        probs = torch.softmax(logits, dim=-1).cpu().tolist()
-        hf_results.append(probs)
-del model
-torch.cuda.empty_cache()
-
-gguf_path = "/content/work/gguf/attune-lightning-4b-v3.2-Q4_K_M.gguf"
-srv = subprocess.Popen(
-    ["/content/work/llama.cpp/build/bin/llama-server", "-m", gguf_path, "-ngl", "99", "-c", "4096", "--host", "127.0.0.1", "--port", "18089", "--reasoning-budget", "0"],
-    stdout=open("/content/work/runs/parity_llama_server.log", "w"),
-    stderr=subprocess.STDOUT,
-)
-try:
-    for _ in range(90):
-        try:
-            rr = requests.get("http://127.0.0.1:18089/health", timeout=2)
-            if rr.status_code == 200:
-                break
-        except Exception:
-            pass
-        time.sleep(1)
-    else:
-        raise RuntimeError("parity llama-server did not become healthy")
-
-    out_rows = []
-    agree = 0
-    max_dp_all = 0.0
-    for (idx, r), hf_p in zip(picked, hf_results):
-        n_opt = len(r["option_keys"])
-        resp = requests.post(
-            "http://127.0.0.1:18089/completion",
-            json={{"prompt": r["prompt"], "n_predict": 1, "temperature": 0.0, "n_probs": 32, "cache_prompt": False}},
-            timeout=60,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        top = data["completion_probabilities"][0]["top_logprobs"] if "completion_probabilities" in data and "top_logprobs" in data["completion_probabilities"][0] else data["completion_probabilities"][0].get("probs", [])
-        lp_map = {{}}
-        for entry in top:
-            t_str = entry.get("token", entry.get("tok_str", ""))
-            if "logprob" in entry:
-                lp_map[t_str] = entry["logprob"]
-            elif "prob" in entry:
-                lp_map[t_str] = math.log(max(entry["prob"], 1e-12))
-        lps = [lp_map.get(letters[i], -30.0) for i in range(n_opt)]
-        mx = max(lps)
-        exps = [math.exp(x - mx) for x in lps]
-        s = sum(exps)
-        gg_p = [round(e / s, 4) for e in exps]
-        hf_r = [round(x, 4) for x in hf_p]
-        hf_pred = r["option_keys"][max(range(n_opt), key=lambda i: hf_p[i])]
-        gg_pred = r["option_keys"][max(range(n_opt), key=lambda i: gg_p[i])]
-        dp = round(max(abs(a - b) for a, b in zip(hf_r, gg_p)), 4)
-        max_dp_all = max(max_dp_all, dp)
-        ok = (hf_pred == gg_pred)
-        if ok:
-            agree += 1
-        out_rows.append({{
-            "idx": idx,
-            "kind": r.get("question_kind"),
-            "language": r.get("language"),
-            "meeting_id": r.get("meeting_id"),
-            "item_id": r.get("item_id"),
-            "target_key": r.get("target_key"),
-            "hf_pred_key": hf_pred,
-            "gguf_pred_key": gg_pred,
-            "match": ok,
-            "max_prob_diff": dp,
-            "hf_probs": hf_r,
-            "gguf_probs": gg_p,
-        }})
-    report = {{"device": "cuda_vm", "n": len(out_rows), "agree": agree, "max_prob_diff": round(max_dp_all, 4), "rows": out_rows}}
-    Path("/content/work/runs/v32_hf_vs_gguf_10.json").write_text(json.dumps(report, indent=2) + "\\n")
-    print(f"VM_PARITY_OK: {{agree}}/{{len(out_rows)}} agree, max_prob_diff={{max_dp_all:.4f}}")
-finally:
-    srv.terminate()
-    try:
-        srv.wait(timeout=10)
-    except Exception:
-        srv.kill()
-PY
+echo "=== Running 10-row HF-vs-GGUF parity check on VM CUDA via /v1/systemone (non-fatal to archiving) ==="
+if ! python3 -u "$ATTUNE_DIR/bench/finetune/vm_parity_check.py" \
+  --val-jsonl "$WORK_DIR/v32/data/val.jsonl" \
+  --merged-hf "$WORK_DIR/runs/lightning_v32/merged_hf" \
+  --gguf "$WORK_DIR/gguf/attune-lightning-4b-v3.2-Q4_K_M.gguf" \
+  --llama-server "$WORK_DIR/llama.cpp/build/bin/llama-server" \
+  --out-json "$WORK_DIR/runs/v32_hf_vs_gguf_10.json" \
+  --port 18089; then
+  echo "VM_PARITY_WARN: parity check failed; continuing to bundle and archive trained artifacts!"
+  echo '{{"device": "cuda_vm", "error": "parity_check_failed"}}' > "$WORK_DIR/runs/v32_hf_vs_gguf_10.json"
+fi
 
 rm -rf "$WORK_DIR/runs/lightning_v32/merged_hf" "$WORK_DIR/gguf/attune-lightning-4b-v3.2-f16.gguf"
 
@@ -665,8 +561,11 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
 
     local_vm_rc.unlink(missing_ok=True)
     if rc != 0:
-        print(f"[{utc_now()}] [v3.2] Training/export/parity failed rc={rc}; releasing GPU.", flush=True)
-        stop_session("v32_train_failed")
+        print(
+            f"[{utc_now()}] [v3.2] VM script exited rc={rc}; HOLDING GPU up to 30m for inspection/rescue "
+            "(in-VM 5h watchdog remains active; do not auto-destroy trained artifacts).",
+            flush=True,
+        )
         return rc
     subprocess.run(
         ["colab", "download", "-s", SESSION, "/content/work/lightning_v32_sha256.txt", str(out_dir / "lightning_v32_sha256.txt")],
