@@ -137,17 +137,25 @@ def acquire_a100_80gb(env: dict[str, str], max_hours: float = 24.0) -> str:
             subprocess.run(["colab", "stop", "-s", SESSION], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=False)
             raise RuntimeError(f"Non-capacity Colab error (rc={res.returncode}): {safe_msg[-400:]}")
 
-    # Verify already-existing session is >= 75 GiB
-    smi = subprocess.run(
-        ["colab", "exec", "-s", SESSION],
-        input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader'], text=True).strip())\n",
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=90,
-        check=True,
-    )
-    gpu_line = (smi.stdout or "").strip().splitlines()[-1]
+    # Verify already-existing session is >= 75 GiB (with retry on transient WebSocket timeout)
+    gpu_line = ""
+    for smi_try in range(1, 4):
+        try:
+            smi = subprocess.run(
+                ["colab", "exec", "-s", SESSION],
+                input="import subprocess; print(subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader'], text=True).strip())\n",
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+            if smi.returncode == 0 and (smi.stdout or "").strip():
+                gpu_line = (smi.stdout or "").strip().splitlines()[-1]
+                break
+        except subprocess.TimeoutExpired:
+            print(f"[{utc_now()}] [acquire] nvidia-smi check attempt #{smi_try} timed out; retrying...", flush=True)
+            time.sleep(5)
     m = re.search(r"(\d+)\s*MiB", gpu_line)
     mem_mib = int(m.group(1)) if m else 0
     if mem_mib < 75000:
@@ -173,6 +181,7 @@ def main() -> int:
     ap.add_argument("--skip-probe", action="store_true")
     ap.add_argument("--probe-mib-s", type=float, default=None)
     ap.add_argument("--skip-upload", action="store_true")
+    ap.add_argument("--monitor-only", action="store_true")
     ap.add_argument("--keep-session", action="store_true")
     args = ap.parse_args()
 
@@ -510,48 +519,65 @@ tar -czf "$WORK_DIR/lightning_v32_bundle.tar.gz" -C "$WORK_DIR/lgt_v32_bundle" .
 ) > "$WORK_DIR/lightning_v32_sha256.txt"
 cat "$WORK_DIR/lightning_v32_sha256.txt"
 """
-    full_vm_script = setup_cmd + "\n" + train_cmd
-    with tempfile.TemporaryDirectory() as td:
-        script_p = Path(td) / "run_v32_vm.sh"
-        wrapper_p = Path(td) / "run_v32_wrapper.sh"
-        script_p.write_text("#!/usr/bin/env bash\n" + full_vm_script + "\n", encoding="utf-8")
-        wrapper_p.write_text(
-            "#!/usr/bin/env bash\n"
-            "rm -f /content/v32_vm.rc\n"
-            "bash /content/run_v32_vm.sh > /content/v32_vm.log 2>&1\n"
-            "rc=$?\n"
-            "echo $rc > /content/v32_vm.rc\n"
-            "exit $rc\n",
-            encoding="utf-8",
-        )
-        subprocess.run(["colab", "upload", "-s", SESSION, str(script_p), "/content/run_v32_vm.sh"], env=env, check=True, timeout=120)
-        subprocess.run(["colab", "upload", "-s", SESSION, str(wrapper_p), "/content/run_v32_wrapper.sh"], env=env, check=True, timeout=120)
+    if not args.monitor_only:
+        full_vm_script = setup_cmd + "\n" + train_cmd
+        with tempfile.TemporaryDirectory() as td:
+            script_p = Path(td) / "run_v32_vm.sh"
+            wrapper_p = Path(td) / "run_v32_wrapper.sh"
+            script_p.write_text("#!/usr/bin/env bash\n" + full_vm_script + "\n", encoding="utf-8")
+            wrapper_p.write_text(
+                "#!/usr/bin/env bash\n"
+                "rm -f /content/v32_vm.rc\n"
+                "bash /content/run_v32_vm.sh > /content/v32_vm.log 2>&1\n"
+                "rc=$?\n"
+                "echo $rc > /content/v32_vm.rc\n"
+                "exit $rc\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["colab", "upload", "-s", SESSION, str(script_p), "/content/run_v32_vm.sh"], env=env, check=True, timeout=120)
+            subprocess.run(["colab", "upload", "-s", SESSION, str(wrapper_p), "/content/run_v32_wrapper.sh"], env=env, check=True, timeout=120)
 
-    # Launch detached on VM with retry in case of transient WebSocket drop
-    for launch_try in range(1, 5):
-        launch_res = subprocess.run(
-            ["colab", "exec", "-s", SESSION],
-            input=(
-                "import subprocess\n"
-                "subprocess.Popen(['nohup', 'bash', '/content/run_v32_wrapper.sh'], "
-                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
-                "print('DETACHED_LAUNCH_OK')\n"
-            ),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=90,
-            check=False,
-        )
-        if launch_res.returncode == 0 and "DETACHED_LAUNCH_OK" in (launch_res.stdout or ""):
-            print(f"[{utc_now()}] [v3.2] Detached VM job launched on attempt #{launch_try}. Polling via HTTP...", flush=True)
-            break
-        print(f"[{utc_now()}] [v3.2] Launch attempt #{launch_try} failed (rc={launch_res.returncode}); retrying in 5s...", flush=True)
-        time.sleep(5)
-    else:
-        print(f"[{utc_now()}] [v3.2] FATAL: failed to launch detached VM script; releasing GPU.", flush=True)
-        stop_session("v32_launch_failed")
-        return 4
+        # Launch detached on VM with retry in case of transient WebSocket drop
+        for launch_try in range(1, 6):
+            try:
+                launch_res = subprocess.run(
+                    ["colab", "exec", "-s", SESSION],
+                    input=(
+                        "import subprocess\n"
+                        "subprocess.Popen(['nohup', 'bash', '/content/run_v32_wrapper.sh'], "
+                        "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
+                        "close_fds=True, start_new_session=True)\n"
+                        "print('DETACHED_LAUNCH_OK')\n"
+                    ),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                if launch_res.returncode == 0 and "DETACHED_LAUNCH_OK" in (launch_res.stdout or ""):
+                    print(f"[{utc_now()}] [v3.2] Detached VM job launched on attempt #{launch_try}. Polling via HTTP...", flush=True)
+                    break
+                print(f"[{utc_now()}] [v3.2] Launch attempt #{launch_try} failed (rc={launch_res.returncode}); checking log...", flush=True)
+            except subprocess.TimeoutExpired:
+                print(f"[{utc_now()}] [v3.2] Launch attempt #{launch_try} timed out; checking if /content/v32_vm.log appeared...", flush=True)
+            # Check over HTTP whether the detached script already started before retrying
+            chk_dl = subprocess.run(
+                ["colab", "download", "-s", SESSION, "/content/v32_vm.log", "/tmp/v32_launch_chk.log"],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=45,
+                check=False,
+            )
+            if chk_dl.returncode == 0:
+                print(f"[{utc_now()}] [v3.2] Detached VM job confirmed running via HTTP log. Polling via HTTP...", flush=True)
+                break
+            time.sleep(5)
+        else:
+            print(f"[{utc_now()}] [v3.2] FATAL: failed to launch detached VM script; releasing GPU.", flush=True)
+            stop_session("v32_launch_failed")
+            return 4
 
     # Poll /content/v32_vm.log and /content/v32_vm.rc purely over HTTP (immune to WebSocket drops)
     out_dir = args.archive_dir / "lightning-v3.2"
