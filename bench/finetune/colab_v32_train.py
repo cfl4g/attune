@@ -219,7 +219,7 @@ def main() -> int:
             subprocess.run(["colab", "upload", "-s", SESSION, str(tr_gz), "/content/v32-train.jsonl.gz"], env=env, check=True, timeout=180)
             subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v32-val.jsonl.gz"], env=env, check=True, timeout=180)
 
-    overall_cap_s = 18000  # 5.0h hard backstop (training + parity + downloads)
+    overall_cap_s = 25200  # 7.0h hard backstop (training + per-epoch sync + downloads + parity)
     setup_cmd = f"""
 set -euo pipefail
 pkill -9 llama-server || true
@@ -333,19 +333,8 @@ python3 -u "$ATTUNE_DIR/bench/decisions/finetune/export_gguf.py" \
   --name attune-lightning-4b-v3.2 \
   --out-dir "$WORK_DIR/gguf" 2>&1 | tee "$WORK_DIR/runs/lightning_v32_export.log"
 
-echo "=== Running 10-row HF-vs-GGUF parity check on VM CUDA via /v1/systemone (non-fatal to archiving) ==="
-if ! python3 -u "$ATTUNE_DIR/bench/finetune/vm_parity_check.py" \
-  --val-jsonl "$WORK_DIR/v32/data/val.jsonl" \
-  --merged-hf "$WORK_DIR/runs/lightning_v32/merged_hf" \
-  --gguf "$WORK_DIR/gguf/attune-lightning-4b-v3.2-Q4_K_M.gguf" \
-  --llama-server "$WORK_DIR/llama.cpp/build/bin/llama-server" \
-  --out-json "$WORK_DIR/runs/v32_hf_vs_gguf_10.json" \
-  --port 18089; then
-  echo "VM_PARITY_WARN: parity check failed; continuing to bundle and archive trained artifacts!"
-  echo '{{"device": "cuda_vm", "error": "parity_check_failed"}}' > "$WORK_DIR/runs/v32_hf_vs_gguf_10.json"
-fi
-
-rm -rf "$WORK_DIR/runs/lightning_v32/merged_hf" "$WORK_DIR/gguf/attune-lightning-4b-v3.2-f16.gguf"
+# Keep merged_hf on disk for Phase 3 parity (run AFTER Mac verifies adapter + imatrix + GGUF).
+rm -f "$WORK_DIR/gguf/attune-lightning-4b-v3.2-f16.gguf"
 
 # Check if another epoch beats the val_loss-best epoch by >3pp on closes, decision, owner, or asked_you.
 ALT_EP=$(python3 - <<'PY'
@@ -396,18 +385,31 @@ PY
   rm -rf "$WORK_DIR/runs/lightning_v32/merged_ep${{ALT_EP}}" "$WORK_DIR/gguf/attune-lightning-4b-v3.2-ep${{ALT_EP}}-f16.gguf"
 fi
 
-mkdir -p "$WORK_DIR/lgt_v32_bundle"
-cp -r "$WORK_DIR/runs/lightning_v32" "$WORK_DIR/lgt_v32_bundle/"
-cp "$WORK_DIR/runs/lightning_v32_train.log" "$WORK_DIR/runs/lightning_v32_export.log" "$WORK_DIR/runs/v32_hf_vs_gguf_10.json" "$WORK_DIR/v32/packages.json" "$WORK_DIR/lgt_v32_bundle/"
+# Package in Director-required download order:
+#   1) final/best adapter, all epoch adapters, trainer_state.pt, logs, splits, packages.json (excluding merged_hf)
+#   2) imatrix.dat + calib.txt
+#   3) Q4_K_M GGUF(s)
+rm -rf "$WORK_DIR/lgt_v32_adapters_logs" "$WORK_DIR/lgt_v32_imatrix"
+mkdir -p "$WORK_DIR/lgt_v32_adapters_logs/lightning_v32" "$WORK_DIR/lgt_v32_imatrix"
+for item in "$WORK_DIR/runs/lightning_v32"/*; do
+  bn=$(basename "$item")
+  if [ "$bn" != "merged_hf" ]; then
+    cp -r "$item" "$WORK_DIR/lgt_v32_adapters_logs/lightning_v32/"
+  fi
+done
+cp "$WORK_DIR/runs/lightning_v32_train.log" "$WORK_DIR/runs/lightning_v32_export.log" "$WORK_DIR/v32/packages.json" "$WORK_DIR/lgt_v32_adapters_logs/"
 if [ -n "$ALT_EP" ] && [ -f "$WORK_DIR/runs/lightning_v32_ep${{ALT_EP}}_export.log" ]; then
-  cp "$WORK_DIR/runs/lightning_v32_ep${{ALT_EP}}_export.log" "$WORK_DIR/lgt_v32_bundle/"
+  cp "$WORK_DIR/runs/lightning_v32_ep${{ALT_EP}}_export.log" "$WORK_DIR/lgt_v32_adapters_logs/"
 fi
-cp "$WORK_DIR/v32/data/train.jsonl" "$WORK_DIR/v32/data/val.jsonl" "$WORK_DIR/lgt_v32_bundle/"
-cp "$WORK_DIR/gguf/calib.txt" "$WORK_DIR/gguf/imatrix.dat" "$WORK_DIR/lgt_v32_bundle/"
-tar -czf "$WORK_DIR/lightning_v32_bundle.tar.gz" -C "$WORK_DIR/lgt_v32_bundle" .
+cp "$WORK_DIR/v32/data/train.jsonl" "$WORK_DIR/v32/data/val.jsonl" "$WORK_DIR/lgt_v32_adapters_logs/"
+tar -czf "$WORK_DIR/lightning_v32_adapters_logs.tar.gz" -C "$WORK_DIR/lgt_v32_adapters_logs" .
+
+cp "$WORK_DIR/gguf/calib.txt" "$WORK_DIR/gguf/imatrix.dat" "$WORK_DIR/lgt_v32_imatrix/"
+tar -czf "$WORK_DIR/lightning_v32_imatrix.tar.gz" -C "$WORK_DIR/lgt_v32_imatrix" .
 (
   cd "$WORK_DIR"
-  sha256sum lightning_v32_bundle.tar.gz
+  sha256sum lightning_v32_adapters_logs.tar.gz
+  sha256sum lightning_v32_imatrix.tar.gz
   cd "$WORK_DIR/gguf"
   for g in attune-lightning-4b-v3.2-*.gguf; do
     [ -f "$g" ] && sha256sum "$g"
@@ -481,6 +483,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
     local_vm_log = out_dir / "v32_vm_live.log"
     local_vm_rc = out_dir / "v32_vm_live.rc"
     gate_checked = False
+    synced_epochs: set[int] = set()
     poll_n = 0
     consec_err = 0
     rc = 1
@@ -508,11 +511,75 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
             if not gate_checked and "truncated=" in log_text:
                 m_bad = re.search(r"truncated=([1-9]\d*)|skipped=([1-9]\d*)", log_text)
                 if m_bad:
-                    print(f"[{utc_now()}] [v3.2] FATAL dataset gate failed ({m_bad.group(0)}); releasing GPU!", flush=True)
-                    stop_session("v32_dataset_gate_failed")
+                    print(f"[{utc_now()}] [v3.2] FATAL dataset gate failed ({m_bad.group(0)}); holding VM for inspection.", flush=True)
                     return 7
                 gate_checked = True
                 print(f"[{utc_now()}] [v3.2] DATASET_GATE_OK (truncated=0 skipped=0)", flush=True)
+
+            # Live per-epoch off-VM backup + SHA-256 verification (also includes best_lora & trainer_state.pt)
+            for ep_m in re.finditer(r"saved epoch checkpoint to /content/work/runs/lightning_v32/epoch_(\d+)", log_text):
+                ep = int(ep_m.group(1))
+                if ep in synced_epochs:
+                    continue
+                # Wait briefly so best_lora / trainer_state.pt finish flushing right after epoch_N
+                time.sleep(6)
+                print(f"[{utc_now()}] [v3.2] Detected epoch_{ep} saved on VM; packaging & verifying off-VM copy...", flush=True)
+                tar_cmd = (
+                    "import hashlib, subprocess, pathlib\n"
+                    f"ep = {ep}\n"
+                    "root = pathlib.Path('/content/work/runs/lightning_v32')\n"
+                    "items = [f'epoch_{ep}']\n"
+                    "if (root / 'best_lora').exists(): items.append('best_lora')\n"
+                    "if (root / 'history.json').exists(): items.append('history.json')\n"
+                    "if (root / 'last_trainer_state.pt').exists(): items.append('last_trainer_state.pt')\n"
+                    "out = pathlib.Path(f'/content/work/epoch_{ep}_sync.tar.gz')\n"
+                    "subprocess.run(['tar', '-czf', str(out), '-C', str(root)] + items, check=True)\n"
+                    "h = hashlib.sha256(out.read_bytes()).hexdigest()\n"
+                    "print(f'EPOCH_SYNC_SHA={h} BYTES={out.stat().st_size} ITEMS={items}')\n"
+                )
+                try:
+                    t_res = subprocess.run(
+                        ["colab", "exec", "-s", SESSION],
+                        input=tar_cmd,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=180,
+                        check=False,
+                    )
+                    m_sha = re.search(r"EPOCH_SYNC_SHA=([0-9a-f]{64})", t_res.stdout or "")
+                    if not m_sha:
+                        print(f"[{utc_now()}] [v3.2] EPOCH_{ep}_SYNC_WARN: could not package ({(t_res.stdout + t_res.stderr)[-200:]})", flush=True)
+                        continue
+                    ep_sha = m_sha.group(1)
+                    local_tar = out_dir / f"epoch_{ep}_sync.tar.gz"
+                    if download_and_verify(f"/content/work/epoch_{ep}_sync.tar.gz", local_tar, ep_sha, env):
+                        extract_root = out_dir / "lightning_v32"
+                        extract_root.mkdir(parents=True, exist_ok=True)
+                        subprocess.run(["tar", "-xzf", str(local_tar), "-C", str(extract_root)], check=True)
+                        local_tar.unlink(missing_ok=True)
+                        for md in extract_root.rglob("README.md"):
+                            md.rename(md.with_name("adapter_readme.txt"))
+                        synced_epochs.add(ep)
+                        ts_exists = (extract_root / "best_lora" / "trainer_state.pt").exists()
+                        ts_bytes = (extract_root / "best_lora" / "trainer_state.pt").stat().st_size if ts_exists else 0
+                        marker = {
+                            "epoch": ep,
+                            "tar_sha256": ep_sha,
+                            "verified_at_utc": utc_now(),
+                            "trainer_state_synced": ts_exists,
+                            "trainer_state_bytes": ts_bytes,
+                        }
+                        Path(f"/tmp/v32_epoch{ep}_verified.json").write_text(json.dumps(marker, indent=2) + "\n")
+                        print(
+                            f"[{utc_now()}] [v3.2] EPOCH_{ep}_SYNC_VERIFIED: sha256={ep_sha} "
+                            f"trainer_state_bytes={ts_bytes}",
+                            flush=True,
+                        )
+                    else:
+                        print(f"[{utc_now()}] [v3.2] EPOCH_{ep}_SYNC_FAILED: download/sha256 mismatch (training continues!)", flush=True)
+                except Exception as sync_exc:
+                    print(f"[{utc_now()}] [v3.2] EPOCH_{ep}_SYNC_ERROR: {sync_exc} (training continues!)", flush=True)
 
             dl_rc = subprocess.run(
                 ["colab", "download", "-s", SESSION, "/content/v32_vm.rc", str(local_vm_rc)],
@@ -542,7 +609,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
                     hb_status = "ok" if (hb_res.returncode == 0 and "HB_OK" in (hb_res.stdout or "")) else f"fail({hb_res.returncode})"
                 except Exception as hb_exc:
                     hb_status = f"err({type(hb_exc).__name__})"
-            print(f"[{utc_now()}] [v3.2-poll #{poll_n}] done={done_val!r} hb={hb_status} tail={tail}", flush=True)
+            print(f"[{utc_now()}] [v3.2-poll #{poll_n}] done={done_val!r} hb={hb_status} synced={sorted(synced_epochs)} tail={tail}", flush=True)
             if done_val:
                 rc = int(done_val) if done_val.isdigit() else 1
                 break
@@ -555,18 +622,22 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
                     print(f"[{utc_now()}] [v3.2] FATAL: Colab session disappeared from server; exiting.", flush=True)
                     return 8
             if consec_err >= 40:
-                print(f"[{utc_now()}] [v3.2] 40 consecutive poll errors (~60m); stopping session.", flush=True)
-                stop_session("v32_poll_lost")
+                print(f"[{utc_now()}] [v3.2] 40 consecutive poll errors (~60m); holding VM / exiting without destroy.", flush=True)
                 return 8
 
     local_vm_rc.unlink(missing_ok=True)
     if rc != 0:
         print(
-            f"[{utc_now()}] [v3.2] VM script exited rc={rc}; HOLDING GPU up to 30m for inspection/rescue "
-            "(in-VM 5h watchdog remains active; do not auto-destroy trained artifacts).",
+            f"[{utc_now()}] [v3.2] VM script exited rc={rc}; HOLDING GPU for inspection/rescue "
+            "(in-VM 7h watchdog remains active; never release GPU on error).",
             flush=True,
         )
         return rc
+
+    # Phase 2 (Mac): Download & SHA-256 verify BEFORE parity, in exact Director order:
+    #   1) final/best adapter, all epoch adapters, trainer_state.pt, logs, splits
+    #   2) imatrix.dat + calib.txt
+    #   3) Q4_K_M GGUF(s)
     subprocess.run(
         ["colab", "download", "-s", SESSION, "/content/work/lightning_v32_sha256.txt", str(out_dir / "lightning_v32_sha256.txt")],
         env=env,
@@ -576,32 +647,101 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
     shas = parse_sha_file(out_dir / "lightning_v32_sha256.txt")
 
     if not download_and_verify(
-        "/content/work/lightning_v32_bundle.tar.gz",
-        out_dir / "lightning_v32_bundle.tar.gz",
-        shas["lightning_v32_bundle.tar.gz"],
+        "/content/work/lightning_v32_adapters_logs.tar.gz",
+        out_dir / "lightning_v32_adapters_logs.tar.gz",
+        shas["lightning_v32_adapters_logs.tar.gz"],
         env,
     ):
-        stop_session("v32_bundle_download_failed")
+        print(f"[{utc_now()}] [v3.2] ERROR: adapters/logs bundle download failed; HOLDING GPU.", flush=True)
         return 5
-    subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v32_bundle.tar.gz"), "-C", str(out_dir)], check=True)
-    (out_dir / "lightning_v32_bundle.tar.gz").unlink(missing_ok=True)
+    subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v32_adapters_logs.tar.gz"), "-C", str(out_dir)], check=True)
+    (out_dir / "lightning_v32_adapters_logs.tar.gz").unlink(missing_ok=True)
     for md in out_dir.rglob("README.md"):
         md.rename(md.with_name("adapter_readme.txt"))
     for lf in out_dir.glob("*.log"):
         sanitize_log_file(lf)
 
+    if not download_and_verify(
+        "/content/work/lightning_v32_imatrix.tar.gz",
+        out_dir / "lightning_v32_imatrix.tar.gz",
+        shas["lightning_v32_imatrix.tar.gz"],
+        env,
+    ):
+        print(f"[{utc_now()}] [v3.2] ERROR: imatrix download failed; HOLDING GPU.", flush=True)
+        return 5
+    subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v32_imatrix.tar.gz"), "-C", str(out_dir)], check=True)
+    (out_dir / "lightning_v32_imatrix.tar.gz").unlink(missing_ok=True)
+
     gguf_files = [k for k in sorted(shas.keys()) if k.endswith(".gguf")]
     check_min_free_gib(args.archive_dir, 15.0, "Lightning v3.2 GGUFs")
     for gname in gguf_files:
         if not download_and_verify(f"/content/work/gguf/{gname}", out_dir / gname, shas[gname], env):
-            stop_session("v32_gguf_download_failed")
+            print(f"[{utc_now()}] [v3.2] ERROR: GGUF {gname} download failed; HOLDING GPU.", flush=True)
             return 5
 
-    parity_summary = {}
-    parity_p = out_dir / "v32_hf_vs_gguf_10.json"
-    if parity_p.exists():
-        pd = json.loads(parity_p.read_text(encoding="utf-8"))
-        parity_summary = {"device": pd.get("device"), "n": pd.get("n"), "agree": pd.get("agree"), "max_prob_diff": pd.get("max_prob_diff")}
+    print(f"[{utc_now()}] [v3.2] ALL ADAPTERS, LOGS, IMATRIX, AND GGUFS VERIFIED ON MAC. Running Phase 3 VM parity check...", flush=True)
+
+    # Phase 3 (VM, ONLY AFTER best adapter + GGUF are verified on Mac): run 10-row HF-vs-GGUF parity via /v1/systemone
+    parity_py = (
+        "import hashlib, pathlib, subprocess\n"
+        "p = subprocess.run([\n"
+        "  'python3', '-u', '/content/attune-rs/bench/finetune/vm_parity_check.py',\n"
+        "  '--val-jsonl', '/content/work/v32/data/val.jsonl',\n"
+        "  '--merged-hf', '/content/work/runs/lightning_v32/merged_hf',\n"
+        "  '--gguf', '/content/work/gguf/attune-lightning-4b-v3.2-Q4_K_M.gguf',\n"
+        "  '--llama-server', '/content/work/llama.cpp/build/bin/llama-server',\n"
+        "  '--out-json', '/content/work/runs/v32_hf_vs_gguf_10.json',\n"
+        "  '--port', '18089',\n"
+        "], capture_output=True, text=True)\n"
+        "print(p.stdout)\n"
+        "if p.stderr: print(p.stderr)\n"
+        "out = pathlib.Path('/content/work/runs/v32_hf_vs_gguf_10.json')\n"
+        "if p.returncode == 0 and out.exists():\n"
+        "    print('PARITY_JSON_SHA=' + hashlib.sha256(out.read_bytes()).hexdigest())\n"
+        "else:\n"
+        "    print(f'PARITY_FAILED_RC={p.returncode}')\n"
+    )
+    parity_summary: dict = {}
+    parity_ok = False
+    try:
+        pr = subprocess.run(
+            ["colab", "exec", "-s", SESSION],
+            input=parity_py,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        print((pr.stdout or "")[-1200:], flush=True)
+        m_psha = re.search(r"PARITY_JSON_SHA=([0-9a-f]{64})", pr.stdout or "")
+        if m_psha:
+            if download_and_verify(
+                "/content/work/runs/v32_hf_vs_gguf_10.json",
+                out_dir / "v32_hf_vs_gguf_10.json",
+                m_psha.group(1),
+                env,
+            ):
+                pd = json.loads((out_dir / "v32_hf_vs_gguf_10.json").read_text(encoding="utf-8"))
+                parity_summary = {
+                    "device": pd.get("device"),
+                    "endpoint": pd.get("endpoint"),
+                    "n": pd.get("n"),
+                    "agree": pd.get("agree"),
+                    "max_prob_diff": pd.get("max_prob_diff"),
+                }
+                parity_ok = True
+        if not parity_ok:
+            print(f"[{utc_now()}] [v3.2] WARN: VM parity did not complete cleanly (adapter + GGUF ARE already verified on Mac).", flush=True)
+    except Exception as p_exc:
+        print(f"[{utc_now()}] [v3.2] WARN: VM parity exception: {p_exc} (adapter + GGUF ARE already verified on Mac).", flush=True)
+
+    # Confirm best_lora + Q4_K_M GGUF exist on Mac before manifest & GPU release
+    best_adapter_file = out_dir / "lightning_v32" / "best_lora" / "adapter_model.safetensors"
+    primary_gguf = out_dir / "attune-lightning-4b-v3.2-Q4_K_M.gguf"
+    assert best_adapter_file.exists(), f"Missing best_lora on Mac: {best_adapter_file}"
+    assert primary_gguf.exists(), f"Missing primary GGUF on Mac: {primary_gguf}"
+    assert sha256_file(primary_gguf) == shas["attune-lightning-4b-v3.2-Q4_K_M.gguf"], "Primary GGUF sha256 mismatch!"
 
     mpath = args.archive_dir / "manifest.json"
     existing_meta: dict = {}
