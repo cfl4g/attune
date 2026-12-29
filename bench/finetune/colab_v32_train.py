@@ -605,11 +605,26 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
             if done_val:
                 rc = int(done_val) if done_val.isdigit() else 1
                 break
+            # Every 2nd poll (~3 min), send a lightweight kernel heartbeat so Colab's
+            # idle-kernel reaper does not reclaim the VM while detached training runs.
+            if poll_n % 2 == 0:
+                try:
+                    subprocess.run(
+                        ["colab", "exec", "-s", SESSION],
+                        input="print('hb')\n",
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=45,
+                        check=False,
+                    )
+                except Exception:
+                    pass
         except Exception as exc:
             consec_err += 1
             print(f"[{utc_now()}] [v3.2-poll #{poll_n}] HTTP poll error #{consec_err}: {exc}", flush=True)
-            if consec_err >= 8:
-                print(f"[{utc_now()}] [v3.2] Too many consecutive poll errors; stopping session.", flush=True)
+            if consec_err >= 40:
+                print(f"[{utc_now()}] [v3.2] 40 consecutive poll errors (~60m); stopping session.", flush=True)
                 stop_session("v32_poll_lost")
                 return 8
 
