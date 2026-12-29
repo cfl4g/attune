@@ -424,6 +424,8 @@ def main() -> None:
     ap.add_argument("--log-every", type=int, default=250, help="Print training progress every N micro-batches")
     ap.add_argument("--max-length", type=int, default=3072)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--save-all-epochs", action="store_true", help="Also save per-epoch adapters to out_dir/epoch_N")
+    ap.add_argument("--select-by", choices=["brier", "val_loss"], default="brier", help="Metric used to select best_lora")
     ap.add_argument("--merge", action="store_true", help="Also save merged BF16 HF weights for GGUF export")
     args = ap.parse_args()
 
@@ -484,7 +486,7 @@ def main() -> None:
         optimizer, num_warmup_steps=max(1, int(0.06 * total_steps)), num_training_steps=total_steps
     )
 
-    best_brier = float("inf")
+    best_metric = float("inf")
     best_dir = out_dir / "best_lora"
     history: list[dict[str, Any]] = [{"epoch": 0, "val_loss": base_loss, "metrics": base_metrics}]
 
@@ -543,12 +545,18 @@ def main() -> None:
         )
         history.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "metrics": val_metrics})
 
-        # Select best checkpoint by Brier score (captures both accuracy AND calibration).
-        if val_metrics.get("brier", float("inf")) < best_brier:
-            best_brier = val_metrics["brier"]
+        if args.save_all_epochs:
+            ep_dir = out_dir / f"epoch_{epoch}"
+            model.save_pretrained(ep_dir)
+            tokenizer.save_pretrained(ep_dir)
+            print(f"  -> saved epoch checkpoint to {ep_dir}", flush=True)
+
+        cur_metric = val_loss if args.select_by == "val_loss" else val_metrics.get("brier", float("inf"))
+        if cur_metric < best_metric:
+            best_metric = cur_metric
             model.save_pretrained(best_dir)
             tokenizer.save_pretrained(best_dir)
-            print(f"  -> saved new best adapter to {best_dir} (brier={best_brier:.4f})")
+            print(f"  -> saved new best adapter to {best_dir} ({args.select_by}={best_metric:.4f})", flush=True)
 
     with open(out_dir / "history.json", "w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)

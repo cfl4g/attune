@@ -43,6 +43,8 @@ def main() -> int:
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--server", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--task", default="live_sentiment_role", help="Task name to extract (e.g. live_sentiment_role, live_map_outcomes)")
+    ap.add_argument("--qkey", default="role", help="Question key inside rec['questions'] (e.g. role, owner)")
     ap.add_argument("--port", type=int, default=18945)
     args = ap.parse_args()
 
@@ -53,9 +55,9 @@ def main() -> int:
     role_reqs = [
         r
         for r in (json.loads(l) for l in args.requests.read_text(encoding="utf-8").splitlines() if l.strip())
-        if r.get("task") == "live_sentiment_role"
+        if r.get("task") == args.task and args.qkey in (r.get("questions") or {})
     ]
-    print(f"Found {len(role_reqs)} live_sentiment_role requests across {len(lang_by_m)} meetings.", flush=True)
+    print(f"Found {len(role_reqs)} {args.task}:{args.qkey} requests across {len(lang_by_m)} meetings.", flush=True)
 
     cmd = [
         str(args.server),
@@ -82,13 +84,13 @@ def main() -> int:
         dist = Counter()
         lang_dist = Counter()
         for i, rec in enumerate(role_reqs, 1):
-            qspec = rec["questions"]["role"]
+            qspec = rec["questions"][args.qkey]
             prompt, option_keys, _labels, qtype = render_systemone_prompt(rec["state"], qspec)
             resp = post_json(
                 f"http://127.0.0.1:{args.port}/v1/systemone",
-                {"state": rec["state"], "questions": {"role": qspec}},
+                {"state": rec["state"], "questions": {args.qkey: qspec}},
             )
-            ans = resp.get("answers", resp)["role"]
+            ans = resp.get("answers", resp)[args.qkey]
             prob_dict = ans.get("probabilities") or {}
             probs = [float(prob_dict.get(k, 0.0)) for k in option_keys]
             s = sum(probs)
@@ -104,14 +106,14 @@ def main() -> int:
             out_rows.append(
                 {
                     "meeting_id": mid,
-                    "item_id": f"{(rec.get('meta') or {}).get('passage', f'p{i}')}:role",
-                    "task": "live_sentiment_role",
-                    "question_key": "role",
-                    "question_kind": "role",
+                    "item_id": f"{(rec.get('meta') or {}).get('passage', f'p{i}')}:{args.qkey}",
+                    "task": args.task,
+                    "question_key": args.qkey,
+                    "question_kind": args.qkey,
                     "prompt_sha256": rec["prompt_sha256"],
                     "input_sha256": inp_hash,
                     "teacher_model": "h2oai/h2o-lightning-4b@Q4_K_M-base-anchor",
-                    "source": "base_anchor_role",
+                    "source": f"base_anchor_{args.qkey}",
                     "language": lang,
                     "state": rec["state"],
                     "prompt": prompt,
@@ -125,11 +127,11 @@ def main() -> int:
             dist[pred_key] += 1
             lang_dist[lang] += 1
             if i % 200 == 0 or i == len(role_reqs):
-                print(f"[role-anchor] {i}/{len(role_reqs)} ({time.time() - t0:.1f}s)", flush=True)
+                print(f"[{args.qkey}-anchor] {i}/{len(role_reqs)} ({time.time() - t0:.1f}s)", flush=True)
 
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in out_rows) + "\n", encoding="utf-8")
-        print(f"Wrote {len(out_rows)} role base-anchor rows to {args.out}")
+        print(f"Wrote {len(out_rows)} {args.qkey} base-anchor rows to {args.out}")
         print(f"  langs={dict(lang_dist)} dist={dict(dist)}")
         return 0
     finally:
