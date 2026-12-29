@@ -171,6 +171,8 @@ def main() -> int:
     ap.add_argument("--kl-alpha", type=float, default=0.8)
     ap.add_argument("--quants", default="Q4_K_M")
     ap.add_argument("--skip-probe", action="store_true")
+    ap.add_argument("--probe-mib-s", type=float, default=None)
+    ap.add_argument("--skip-upload", action="store_true")
     ap.add_argument("--keep-session", action="store_true")
     args = ap.parse_args()
 
@@ -188,7 +190,7 @@ def main() -> int:
     gpu_info = acquire_a100_80gb(env)
     print(f"[{utc_now()}] [v3.2] GPU_ALLOCATED: {gpu_info}", flush=True)
 
-    probe_mb_s: float | None = None
+    probe_mb_s: float | None = args.probe_mib_s
     if not args.skip_probe:
         probe_mb_s = run_1gb_probe(args.repo_root, env)
         if probe_mb_s < 3.0:
@@ -196,16 +198,17 @@ def main() -> int:
             stop_session("v32_probe_too_slow")
             return 6
 
-    with tempfile.TemporaryDirectory() as td:
-        tr_gz = Path(td) / "v32-train.jsonl.gz"
-        va_gz = Path(td) / "v32-val.jsonl.gz"
-        with args.train_jsonl.open("rb") as fi, gzip.open(tr_gz, "wb", compresslevel=6) as fo:
-            shutil.copyfileobj(fi, fo)
-        with args.val_jsonl.open("rb") as fi, gzip.open(va_gz, "wb", compresslevel=6) as fo:
-            shutil.copyfileobj(fi, fo)
-        subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
-        subprocess.run(["colab", "upload", "-s", SESSION, str(tr_gz), "/content/v32-train.jsonl.gz"], env=env, check=True, timeout=180)
-        subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v32-val.jsonl.gz"], env=env, check=True, timeout=180)
+    if not args.skip_upload:
+        with tempfile.TemporaryDirectory() as td:
+            tr_gz = Path(td) / "v32-train.jsonl.gz"
+            va_gz = Path(td) / "v32-val.jsonl.gz"
+            with args.train_jsonl.open("rb") as fi, gzip.open(tr_gz, "wb", compresslevel=6) as fo:
+                shutil.copyfileobj(fi, fo)
+            with args.val_jsonl.open("rb") as fi, gzip.open(va_gz, "wb", compresslevel=6) as fo:
+                shutil.copyfileobj(fi, fo)
+            subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
+            subprocess.run(["colab", "upload", "-s", SESSION, str(tr_gz), "/content/v32-train.jsonl.gz"], env=env, check=True, timeout=180)
+            subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v32-val.jsonl.gz"], env=env, check=True, timeout=180)
 
     overall_cap_s = 18000  # 5.0h hard backstop (training + parity + downloads)
     setup_cmd = f"""
@@ -263,12 +266,6 @@ print("V32_TRAIN_PACKAGES:", json.dumps(pkgs))
 open("/content/work/v32/packages.json", "w").write(json.dumps(pkgs, indent=2) + "\\n")
 PY
 """
-    rc = run_remote_bash(setup_cmd, env)
-    if rc != 0:
-        print(f"[{utc_now()}] [v3.2] Setup failed rc={rc}; releasing GPU.", flush=True)
-        stop_session("v32_setup_failed")
-        return rc
-
     quants_str = " ".join(quants)
     train_cmd = f"""
 set -euo pipefail
@@ -513,14 +510,114 @@ tar -czf "$WORK_DIR/lightning_v32_bundle.tar.gz" -C "$WORK_DIR/lgt_v32_bundle" .
 ) > "$WORK_DIR/lightning_v32_sha256.txt"
 cat "$WORK_DIR/lightning_v32_sha256.txt"
 """
-    rc = run_remote_bash(train_cmd, env, check_dataset_gate=True)
+    full_vm_script = setup_cmd + "\n" + train_cmd
+    with tempfile.TemporaryDirectory() as td:
+        script_p = Path(td) / "run_v32_vm.sh"
+        wrapper_p = Path(td) / "run_v32_wrapper.sh"
+        script_p.write_text("#!/usr/bin/env bash\n" + full_vm_script + "\n", encoding="utf-8")
+        wrapper_p.write_text(
+            "#!/usr/bin/env bash\n"
+            "rm -f /content/v32_vm.rc\n"
+            "bash /content/run_v32_vm.sh > /content/v32_vm.log 2>&1\n"
+            "rc=$?\n"
+            "echo $rc > /content/v32_vm.rc\n"
+            "exit $rc\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["colab", "upload", "-s", SESSION, str(script_p), "/content/run_v32_vm.sh"], env=env, check=True, timeout=120)
+        subprocess.run(["colab", "upload", "-s", SESSION, str(wrapper_p), "/content/run_v32_wrapper.sh"], env=env, check=True, timeout=120)
+
+    # Launch detached on VM with retry in case of transient WebSocket drop
+    for launch_try in range(1, 5):
+        launch_res = subprocess.run(
+            ["colab", "exec", "-s", SESSION],
+            input=(
+                "import subprocess\n"
+                "subprocess.Popen(['nohup', 'bash', '/content/run_v32_wrapper.sh'], "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+                "print('DETACHED_LAUNCH_OK')\n"
+            ),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        if launch_res.returncode == 0 and "DETACHED_LAUNCH_OK" in (launch_res.stdout or ""):
+            print(f"[{utc_now()}] [v3.2] Detached VM job launched on attempt #{launch_try}. Polling via HTTP...", flush=True)
+            break
+        print(f"[{utc_now()}] [v3.2] Launch attempt #{launch_try} failed (rc={launch_res.returncode}); retrying in 5s...", flush=True)
+        time.sleep(5)
+    else:
+        print(f"[{utc_now()}] [v3.2] FATAL: failed to launch detached VM script; releasing GPU.", flush=True)
+        stop_session("v32_launch_failed")
+        return 4
+
+    # Poll /content/v32_vm.log and /content/v32_vm.rc purely over HTTP (immune to WebSocket drops)
+    out_dir = args.archive_dir / "lightning-v3.2"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    local_vm_log = out_dir / "v32_vm_live.log"
+    local_vm_rc = out_dir / "v32_vm_live.rc"
+    gate_checked = False
+    poll_n = 0
+    consec_err = 0
+    rc = 1
+    while True:
+        time.sleep(90)
+        poll_n += 1
+        try:
+            local_vm_rc.unlink(missing_ok=True)
+            dl_log = subprocess.run(
+                ["colab", "download", "-s", SESSION, "/content/v32_vm.log", str(local_vm_log)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if dl_log.returncode != 0:
+                raise RuntimeError((dl_log.stderr or dl_log.stdout)[-200:])
+            consec_err = 0
+            log_text = local_vm_log.read_text(encoding="utf-8", errors="replace")
+            lines = [l for l in log_text.splitlines() if l.strip()]
+            tail = " | ".join(lines[-3:])[-280:]
+
+            # Check truncated=0 skipped=0 gate as soon as dataset lines appear
+            if not gate_checked and "truncated=" in log_text:
+                m_bad = re.search(r"truncated=([1-9]\d*)|skipped=([1-9]\d*)", log_text)
+                if m_bad:
+                    print(f"[{utc_now()}] [v3.2] FATAL dataset gate failed ({m_bad.group(0)}); releasing GPU!", flush=True)
+                    stop_session("v32_dataset_gate_failed")
+                    return 7
+                gate_checked = True
+                print(f"[{utc_now()}] [v3.2] DATASET_GATE_OK (truncated=0 skipped=0)", flush=True)
+
+            dl_rc = subprocess.run(
+                ["colab", "download", "-s", SESSION, "/content/v32_vm.rc", str(local_vm_rc)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=45,
+                check=False,
+            )
+            done_val = local_vm_rc.read_text(encoding="utf-8").strip() if (dl_rc.returncode == 0 and local_vm_rc.exists()) else ""
+            print(f"[{utc_now()}] [v3.2-poll #{poll_n}] done={done_val!r} tail={tail}", flush=True)
+            if done_val:
+                rc = int(done_val) if done_val.isdigit() else 1
+                break
+        except Exception as exc:
+            consec_err += 1
+            print(f"[{utc_now()}] [v3.2-poll #{poll_n}] HTTP poll error #{consec_err}: {exc}", flush=True)
+            if consec_err >= 8:
+                print(f"[{utc_now()}] [v3.2] Too many consecutive poll errors; stopping session.", flush=True)
+                stop_session("v32_poll_lost")
+                return 8
+
+    local_vm_rc.unlink(missing_ok=True)
     if rc != 0:
         print(f"[{utc_now()}] [v3.2] Training/export/parity failed rc={rc}; releasing GPU.", flush=True)
         stop_session("v32_train_failed")
         return rc
-
-    out_dir = args.archive_dir / "lightning-v3.2"
-    out_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         ["colab", "download", "-s", SESSION, "/content/work/lightning_v32_sha256.txt", str(out_dir / "lightning_v32_sha256.txt")],
         env=env,
