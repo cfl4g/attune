@@ -67,17 +67,26 @@ def acquire_a100_80gb(env: dict[str, str], max_hours: float = 24.0) -> str:
                 raise RuntimeError(f"Timed out after {max_hours}h waiting for SHAPE_HIGHMEM A100 80 GB")
             attempt += 1
             print(
-                f"[{utc_now()}] [acquire] Attempt #{attempt}: colab --public-api start --gpu A100 --high-mem -s {SESSION}",
+                f"[{utc_now()}] [acquire] Attempt #{attempt}: colab start --gpu A100 --high-mem -s {SESSION}",
                 flush=True,
             )
-            res = subprocess.run(
-                ["colab", "--public-api", "start", "--gpu", "A100", "--high-mem", "-s", SESSION],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=180,
-                check=False,
-            )
+            try:
+                res = subprocess.run(
+                    ["colab", "start", "--gpu", "A100", "--high-mem", "-s", SESSION],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=240,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                print(
+                    f"[{utc_now()}] [acquire] Attempt #{attempt} timed out after 240s; checking/cleaning stray session and retrying.",
+                    flush=True,
+                )
+                subprocess.run(["colab", "stop", "-s", SESSION], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=False)
+                time.sleep(random.randint(90, 150))
+                continue
             combined = (res.stdout or "") + "\n" + (res.stderr or "")
             # Scrub any accidental tokens before printing
             safe_msg = re.sub(r"eyJ[A-Za-z0-9_.-]+|ya29\.[A-Za-z0-9._-]+", "[REDACTED]", combined).strip()
