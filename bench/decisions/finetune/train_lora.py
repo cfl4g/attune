@@ -425,6 +425,11 @@ def main() -> None:
     ap.add_argument("--max-length", type=int, default=3072)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--save-all-epochs", action="store_true", help="Also save per-epoch adapters to out_dir/epoch_N")
+    ap.add_argument(
+        "--save-trainer-state",
+        action="store_true",
+        help="Save optimizer and scheduler state alongside best_lora (and final epoch if different) so a later round can resume",
+    )
     ap.add_argument("--select-by", choices=["brier", "val_loss"], default="brier", help="Metric used to select best_lora")
     ap.add_argument("--merge", action="store_true", help="Also save merged BF16 HF weights for GGUF export")
     args = ap.parse_args()
@@ -487,6 +492,8 @@ def main() -> None:
     )
 
     best_metric = float("inf")
+    best_epoch = 0
+    global_step = 0
     best_dir = out_dir / "best_lora"
     history: list[dict[str, Any]] = [{"epoch": 0, "val_loss": base_loss, "metrics": base_metrics}]
 
@@ -529,6 +536,7 @@ def main() -> None:
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
+                global_step += 1
 
             if args.log_every > 0 and step % args.log_every == 0:
                 print(
@@ -554,9 +562,42 @@ def main() -> None:
         cur_metric = val_loss if args.select_by == "val_loss" else val_metrics.get("brier", float("inf"))
         if cur_metric < best_metric:
             best_metric = cur_metric
+            best_epoch = epoch
             model.save_pretrained(best_dir)
             tokenizer.save_pretrained(best_dir)
             print(f"  -> saved new best adapter to {best_dir} ({args.select_by}={best_metric:.4f})", flush=True)
+            if args.save_trainer_state:
+                state_path = best_dir / "trainer_state.pt"
+                torch.save(
+                    {
+                        "epoch": epoch,
+                        "global_step": global_step,
+                        "best_metric": best_metric,
+                        "select_by": args.select_by,
+                        "optimizer_state_dict": optimizer.state_dict(),
+                        "scheduler_state_dict": scheduler.state_dict(),
+                    },
+                    state_path,
+                )
+                mb = state_path.stat().st_size / (1024 * 1024)
+                print(f"  -> saved trainer state to {state_path} ({mb:.1f} MiB)", flush=True)
+
+    if args.save_trainer_state and best_epoch != args.epochs:
+        last_state_path = out_dir / "last_trainer_state.pt"
+        torch.save(
+            {
+                "epoch": args.epochs,
+                "global_step": global_step,
+                "best_epoch": best_epoch,
+                "best_metric": best_metric,
+                "select_by": args.select_by,
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+            },
+            last_state_path,
+        )
+        mb = last_state_path.stat().st_size / (1024 * 1024)
+        print(f"  -> saved final trainer state to {last_state_path} ({mb:.1f} MiB)", flush=True)
 
     with open(out_dir / "history.json", "w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)

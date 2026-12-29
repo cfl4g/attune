@@ -1,0 +1,704 @@
+{
+  "schema_version": 1,
+  "description": "Hand-checked EN+DA live_coach asked_you training & validation supplement for Lightning v3.2. Targets the v3.1b name-presence shortcut by supplying unnamed turn-order, indirect/polite, and no-pronoun follow-up positives in both user_name-set and noname meetings, paired with matched post-You hard negatives (open group, rhetorical, non-You 2nd-person turn-order, and 3rd-person mentions of You).",
+  "meetings": [
+    {
+      "id": "v32-coach-en-01-bakery-wholesale",
+      "split": "train",
+      "language": "en",
+      "user_name": "Hannah Patel",
+      "speakers": {
+        "You": "Hannah",
+        "Speaker 1": "Graham",
+        "Speaker 2": "Tessa",
+        "Speaker 3": "Owen"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Morning crew, Graham here at the deck oven. Let us check Saturday croissant dough and wholesale crate counts."},
+        {"id": "p2", "speaker": "You", "text": "I adjusted the overnight cold-proof timer to fourteen hours so the butter stays firm through lamination."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Nice. Can you also double-check whether the rye starter needs an extra feed before noon?"},
+        {"id": "p4", "speaker": "You", "text": "Yes, I will feed the rye tub right after we finish sorting the delivery slips."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Should we bump the brioche tray count by twenty percent for the weekend market?"},
+        {"id": "p6", "speaker": "Speaker 3", "text": "I packed twelve insulated crates for the harbor cafe route and set two spare racks beside the loading door."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Can you verify that the van chiller held below four degrees overnight?"},
+        {"id": "p8", "speaker": "You", "text": "I also called the flour mill about the spelt pallets and they confirmed an eight o'clock drop tomorrow."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Would you mind signing the organic grain certificate when the driver arrives?"},
+        {"id": "p10", "speaker": "You", "text": "Sure thing, I am opening the back shutter at seven thirty anyway."},
+        {"id": "p11", "speaker": "Speaker 3", "text": "And did the mill include the five-kilo pastry bags on that same invoice?"},
+        {"id": "p12", "speaker": "You", "text": "They split the pastry bags onto a separate docket so accounting can code them cleanly."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "What do you think about switching the almond tarts from paper collars to reusable tins?"},
+        {"id": "p14", "speaker": "You", "text": "Reusable tins save waste as long as dishwashing keeps pace on Sunday."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Should we hold off on ordering the seasonal fruit crates until Hannah checks the walk-in shelf space?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 2nd-person follow-up right after You in a withname meeting without repeating Hannah."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') immediately after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Can you' directed at Speaker 3 right after Speaker 3's delivery update."},
+        "p9": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite indirect request ('Would it be possible for you to...') right after You."},
+        "p11": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the mill invoice immediately after You spoke with the mill."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'What do you think' follow-up to You without naming Hannah."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Open group question mentioning Hannah in the third person."}
+      }
+    },
+    {
+      "id": "v32-coach-en-02-bike-courier",
+      "split": "train",
+      "language": "en",
+      "user_name": "Trevor",
+      "speakers": {
+        "You": "Trevor",
+        "Speaker 1": "Nadia",
+        "Speaker 2": "Colin",
+        "Speaker 3": "Sonia"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Quick dispatch huddle before the nine o'clock rush. Let us review cargo-bike batteries and the downtown parcel lockers."},
+        {"id": "p2", "speaker": "You", "text": "All eight spare lithium packs reached full charge on wall rack B after I swapped the blown fuse."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Do you know offhand whether the spare brake pads for the heavy trikes landed from the distributor?"},
+        {"id": "p4", "speaker": "You", "text": "Two boxes arrived yesterday afternoon and sit on the top mechanic shelf."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Who wouldn't love a dry Tuesday morning with zero rain punctures, right?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Colin, can you cover the north hospital pharmacy drop while Sonia clears the university mailroom?"},
+        {"id": "p7", "speaker": "You", "text": "I updated the courier tablet map so riders see the bridge resurfacing detour in red."},
+        {"id": "p8", "speaker": "Speaker 2", "text": "Could you also pin the temporary locker access code at the top of the dispatch screen?"},
+        {"id": "p9", "speaker": "You", "text": "Done, the four-digit pin is pinned on every active handheld now."},
+        {"id": "p10", "speaker": "Speaker 1", "text": "Does anyone else have a rider calling out sick for the late afternoon wave?"},
+        {"id": "p11", "speaker": "You", "text": "I spoke with the depot landlord about widening the charging bay ramp next month."},
+        {"id": "p12", "speaker": "Speaker 3", "text": "Did he agree to split the concrete pouring bill with us?"},
+        {"id": "p13", "speaker": "You", "text": "He offered fifty-fifty if we supply our own steel corner guards."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Any chance you could grab two sets of corner guards from the hardware yard on your way back?"},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Can we park the winter tire order until Trevor confirms the rim sizes on the new frames?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "indirect_polite", "reason": "Direct 'Do you happen to know' follow-up right after You without repeating Trevor."},
+        "p5": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark immediately after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Colin."},
+        "p8": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Could you also...' follow-up right after You's map update."},
+        "p10": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Does anyone else...') right after You."},
+        "p12": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the landlord conversation You just reported."},
+        "p14": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite request ('Any chance you could...') right after You without repeating Trevor."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question mentioning Trevor in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-en-03-museum-lighting",
+      "split": "train",
+      "language": "en",
+      "user_name": "Miriam Cho",
+      "speakers": {
+        "You": "Miriam",
+        "Speaker 1": "Alistair",
+        "Speaker 2": "Beatrice",
+        "Speaker 3": "Kenji"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Thanks for walking the bronze gallery with me. We need the track spots dialed in before the press preview."},
+        {"id": "p2", "speaker": "Speaker 2", "text": "I measured the skylight glare on the east plinth and we are thirty lux over the conservation limit."},
+        {"id": "p3", "speaker": "Speaker 3", "text": "Can you pull down the motorized scrim twenty percent to see if that brings it under fifty lux?"},
+        {"id": "p4", "speaker": "You", "text": "I calibrated the warm-white LED dimmers along the south corridor and saved scene four on the wall console."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Great. Can you also swap the narrow beam lens on fixture seven so it stops spilling onto the wall caption?"},
+        {"id": "p6", "speaker": "You", "text": "I have two twenty-degree lenses in my pouch and will climb the rolling tower right after this."},
+        {"id": "p7", "speaker": "Speaker 2", "text": "Should we print the bilingual wall labels on matte stock instead of satin?"},
+        {"id": "p8", "speaker": "You", "text": "Matte cuts glare completely. I also checked the loaned stone relief crate with the registrar."},
+        {"id": "p9", "speaker": "Speaker 3", "text": "Were the brass mounting brackets packed inside the inner foam tray?"},
+        {"id": "p10", "speaker": "You", "text": "All four brackets and the torque specs were sealed in the blue envelope."},
+        {"id": "p11", "speaker": "Speaker 1", "text": "Mind sending a quick photo of that wall wash once fixture seven is focused?"},
+        {"id": "p12", "speaker": "You", "text": "Will do, I will drop it in the exhibition folder once the ladder comes down."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "What do you think about dimming the entrance foyer slightly so visitors' eyes adapt before the bronze hall?"},
+        {"id": "p14", "speaker": "You", "text": "Stepping the foyer down to sixty percent works smoothly."},
+        {"id": "p15", "speaker": "Speaker 3", "text": "Should we wait to sign off on the press tour path until Miriam finishes focusing the corridor spots?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Can you' directed at Speaker 2 right after Speaker 2 reported skylight glare."},
+        "p5": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Can you also...' follow-up right after You's dimmer calibration."},
+        "p7": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') immediately after You."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the crate You just checked with the registrar."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Informal direct request ('Mind sending...') right after You."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'What do you think...' follow-up to You without naming Miriam."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question referencing Miriam in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-en-04-ski-lodge",
+      "split": "train",
+      "language": "en",
+      "user_name": "Gareth",
+      "speakers": {
+        "You": "Gareth",
+        "Speaker 1": "Fiona",
+        "Speaker 2": "Tomas"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Morning both. Overnight snow dropped twenty centimeters on the upper ridge, so let us align on lift opening and rental passes."},
+        {"id": "p2", "speaker": "You", "text": "I rebooted the three RFID pass kiosks at the base cabin and cleared the jammed receipt printer on lane two."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Could you check whether the tap-to-pay reader on lane three is still dropping offline in sub-zero wind?"},
+        {"id": "p4", "speaker": "You", "text": "Lane three stayed online all morning after I tucked the heater pad behind the bezel."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Are we opening the beginner tow rope at eight thirty or holding until nine?"},
+        {"id": "p6", "speaker": "Speaker 2", "text": "I cleared the ice crust off the gondola loading carpet and stacked fresh orange boundary poles."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Can you also check the hydraulic hose on groomer four before the midday pass?"},
+        {"id": "p8", "speaker": "You", "text": "I called the mountain patrol radio desk and confirmed the upper ridge avalanche sweep starts at seven forty-five."},
+        {"id": "p9", "speaker": "Speaker 1", "text": "Did patrol say whether the west bowl stays closed through lunch?"},
+        {"id": "p10", "speaker": "You", "text": "Yes, west bowl stays roped off until they inspect the cornice after noon."},
+        {"id": "p11", "speaker": "Speaker 2", "text": "Would you mind posting the updated trail status board on the lodge porch?"},
+        {"id": "p12", "speaker": "You", "text": "Sure, I will flip the west bowl slats to closed before the first shuttle arrives."},
+        {"id": "p13", "speaker": "Speaker 1", "text": "How do you feel about adding a dedicated rental pickup lane for pre-booked school groups?"},
+        {"id": "p14", "speaker": "You", "text": "A dedicated rack by the side door cuts lobby congestion in half."},
+        {"id": "p15", "speaker": "Speaker 2", "text": "Who wouldn't rather ski fresh powder than stand in a boot queue, right?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Could you check...' right after You fixed the RFID kiosks."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group scheduling question ('Are we...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Can you also...' directed at Speaker 2 after Speaker 2's grooming/lift prep update."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about what mountain patrol told You."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite request ('Would it be possible for you to...') right after You."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'How do you feel about...' follow-up right after You without repeating Gareth."},
+        "p15": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark immediately after You."}
+      }
+    },
+    {
+      "id": "v32-coach-en-05-vinyl-pressing",
+      "split": "train",
+      "language": "en",
+      "user_name": "Nora Lindholm",
+      "speakers": {
+        "You": "Nora",
+        "Speaker 1": "Arthur",
+        "Speaker 2": "Chloe",
+        "Speaker 3": "Devin"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Let us run through this week's vinyl pressing queue, test pressings, and outer jacket deliveries."},
+        {"id": "p2", "speaker": "You", "text": "I auditioned all five test pressings for the jazz quartet LP and logged a faint surface tick on track three, side B."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Can you verify whether that tick repeats on every copy or just disc two?"},
+        {"id": "p4", "speaker": "You", "text": "It only showed up on disc two, likely a stray cooling-water speck before the stamper stabilized."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Should we hold the five-hundred-unit run until the label signs off on the listening notes?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Chloe, can you check whether the matte gatefold jackets cleared the litho printer on time?"},
+        {"id": "p7", "speaker": "You", "text": "I weighed the virgin black compound pellets in hopper three and we have enough for two full shifts."},
+        {"id": "p8", "speaker": "Speaker 3", "text": "Any idea whether the translucent amber pellets need a lower steam temperature?"},
+        {"id": "p9", "speaker": "You", "text": "Yes, drop the mold cycle by four degrees for amber or the edges warp slightly."},
+        {"id": "p10", "speaker": "Speaker 1", "text": "And did the plating shop return the backup mother plate for the folk reissue?"},
+        {"id": "p11", "speaker": "You", "text": "They couriered the backup mother yesterday and I stored it in vault drawer nine."},
+        {"id": "p12", "speaker": "Speaker 2", "text": "Could you possibly email the QC sheet to the mastering engineer before four?"},
+        {"id": "p13", "speaker": "You", "text": "Sure, I will export the listening log as a PDF and send it right after lunch."},
+        {"id": "p14", "speaker": "Speaker 1", "text": "Is there anything else we need to settle before we release press two, once Nora emails the QC sheet?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Can you verify...' follow-up right after You's test-pressing report."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') immediately after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Chloe."},
+        "p8": {"asked_you": true, "pattern": "indirect_polite", "reason": "Direct 'Do you happen to know...' follow-up right after You's pellet report."},
+        "p10": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the plating shop immediately after You."},
+        "p12": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite 'Could you possibly...' request right after You without repeating Nora."},
+        "p14": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Wrap-up group question mentioning Nora in the third person."}
+      }
+    },
+    {
+      "id": "v32-coach-en-06-kayak-rental",
+      "split": "train",
+      "language": "en",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Morning from the boathouse, Tessa here. Let us check Saturday tide charts, touring kayaks, and drysuit seals."},
+        {"id": "p2", "speaker": "You", "text": "Hi Tessa, Paul here on the dock. I patched the keel scuff on two tandem boats and replaced three frayed deck lines."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Nice work. Can you also inspect the rudder cables on the red sea kayaks before the ten o'clock tour?"},
+        {"id": "p4", "speaker": "You", "text": "I will run through the rudder pins as soon as we pull the boats onto the gravel."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Should we move the beginners' paddle lesson into the sheltered cove if the west swell picks up?"},
+        {"id": "p6", "speaker": "Speaker 3", "text": "I sorted forty neoprene spray skirts by cockpit size and hung the damp ones on the cedar rail."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Can you check whether the extra youth life jackets passed their buckle inspection?"},
+        {"id": "p8", "speaker": "You", "text": "I checked the coastguard marine forecast and the ebb current peaks around one fifteen."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Could I ask you to brief the guest guides on that shoal eddy before launch?"},
+        {"id": "p10", "speaker": "You", "text": "Happy to, I will sketch the eddy line on the boathouse whiteboard."},
+        {"id": "p11", "speaker": "Speaker 3", "text": "And are the waterproof VHF radios fully charged in the dock locker?"},
+        {"id": "p12", "speaker": "You", "text": "All six handhelds showed green lights when I unlocked the shed."},
+        {"id": "p13", "speaker": "Speaker 1", "text": "Paul, can you also send the waiver totals to our weekend insurer after the afternoon group returns?"},
+        {"id": "p14", "speaker": "You", "text": "Yes, I will tally the signed waivers and email them before closing."},
+        {"id": "p15", "speaker": "Speaker 2", "text": "What do you think about offering a sunrise coffee paddle on calm Sundays?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed turn-order 'Can you also...' right after You in a noname meeting."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Can you check...' directed at Speaker 3 right after Speaker 3's gear update."},
+        "p9": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite request ('Would it be possible for you to...') right after You."},
+        "p11": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about dock equipment right after You."},
+        "p13": {"asked_you": true, "pattern": "window_named_noname", "reason": "Window-resolved named question to Paul (You self-introduced in p2, inside the 12-turn window)."},
+        "p15": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'What do you think...' follow-up right after You in a noname meeting."}
+      }
+    },
+    {
+      "id": "v32-coach-en-07-print-bindery",
+      "split": "train",
+      "language": "en",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Let us review the hardcover monograph run, brass foil dies, and carton palletizing."},
+        {"id": "p2", "speaker": "You", "text": "Diane here at the sewing line. I verified the paper grain direction on the cream text stock and started folding signature one."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Could you also check whether the linen bookcloth swatches matched the publisher's approved sample?"},
+        {"id": "p4", "speaker": "You", "text": "The slate-blue roll matches cleanly; the olive bolt looked slightly warm under north light."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Who wouldn't want zero glue squeeze-out on a linen spine, right?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Martin, can you set the foil press dwell time to half a second before we stamp the title blocks?"},
+        {"id": "p7", "speaker": "You", "text": "I spoke with the carton supplier about double-walled corner protectors for the art-book shipment."},
+        {"id": "p8", "speaker": "Speaker 2", "text": "Did they promise delivery before Thursday afternoon?"},
+        {"id": "p9", "speaker": "You", "text": "Yes, the pallet is booked on Wednesday morning's freight van."},
+        {"id": "p10", "speaker": "Speaker 3", "text": "Have you heard whether the endpapers need extra curing time before casing-in?"},
+        {"id": "p11", "speaker": "You", "text": "Give the heavy cotton endpapers six hours under nipping weights."},
+        {"id": "p12", "speaker": "Speaker 1", "text": "Diene, could you pull two advance bound copies aside for the author's studio review?"},
+        {"id": "p13", "speaker": "You", "text": "Sure, I will tag the first two clean copies from the press."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Does anyone else have concerns about the shrink-wrap heat tunnel?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Could you also...' right after You in a noname meeting."},
+        "p5": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical question right after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Martin."},
+        "p8": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the supplier call You just reported."},
+        "p10": {"asked_you": true, "pattern": "indirect_polite", "reason": "Direct 'Do you happen to know...' follow-up right after You."},
+        "p12": {"asked_you": true, "pattern": "window_named_asr_noname", "reason": "Window-resolved ASR spelling ('Diene' for Diane, introduced in p2 within the 12-turn window)."},
+        "p14": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Does anyone else...') right after You."}
+      }
+    },
+    {
+      "id": "v32-coach-en-08-roastery-cafe",
+      "split": "train",
+      "language": "en",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Morning team, Claire is out today so let us cover the green-bean cupping table and espresso grinder burrs."},
+        {"id": "p2", "speaker": "You", "text": "Malik here on the roaster. I dropped two test batches of the washed Ethiopian lot and logged first crack at eight minutes forty."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Sounds crisp. Can you also roast a small sample of the decaf sugarcane lot for tomorrow's tasting?"},
+        {"id": "p4", "speaker": "You", "text": "I will run a two-kilo sample batch right after the main drum cools down."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Should we switch the house espresso bags to compostable valves starting next month?"},
+        {"id": "p6", "speaker": "Speaker 2", "text": "I swapped the flat burrs on bar grinder one and dialed a nineteen-gram dose at twenty-eight seconds."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Can you check whether the water softener cartridge behind the bar is due for regeneration?"},
+        {"id": "p8", "speaker": "You", "text": "I checked the warehouse moisture meter on the Colombian burlap sacks and everything reads eleven percent."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Any chance you could label the cupping bowls before the wholesale buyers walk in at eleven?"},
+        {"id": "p10", "speaker": "You", "text": "Already lined up the spoons and numbered cards on the table."},
+        {"id": "p11", "speaker": "Speaker 1", "text": "And did the freight broker clear the Kenya micro-lot from customs yet?"},
+        {"id": "p12", "speaker": "You", "text": "It cleared inspection this morning and arrives on Friday."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "Malik, could you share the roast curve chart with the new apprentice after cupping?"},
+        {"id": "p14", "speaker": "You", "text": "Happy to walk him through the airflow drop points this afternoon."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "How do you feel about trimming the dark-roast blend from five kilos to three on slow Mondays?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Can you also...' right after You in a noname meeting."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') immediately after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Can you check...' directed at Speaker 2 right after Speaker 2's bar grinder update."},
+        "p9": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite request ('Any chance you could...') right after You."},
+        "p11": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about green-bean freight right after You."},
+        "p13": {"asked_you": true, "pattern": "window_named_noname", "reason": "Window-resolved named question to Malik (self-introduced in p2, inside the 12-turn window)."},
+        "p15": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'What do you think...' follow-up right after You in a noname meeting."}
+      }
+    },
+    {
+      "id": "v32-coach-da-01-cykelvaerksted",
+      "split": "train",
+      "language": "da",
+      "user_name": "Morten Bjerre",
+      "speakers": {
+        "You": "Morten",
+        "Speaker 1": "Sofie",
+        "Speaker 2": "Mikkel",
+        "Speaker 3": "Hanne"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Godmorgen på værkstedet. Lad os hurtigt vende elmotor-reklamationerne på ladcyklerne og vinterdæk til udlejningen."},
+        {"id": "p2", "speaker": "You", "text": "Jeg har udlæst fejlkoden på de tre krankmotorer og bestilt nye momentsensorer fra grossisten."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Godt gået. Kan du også tjekke om vi har nok hydraulisk bremsevæske til resten af ugen?"},
+        {"id": "p4", "speaker": "You", "text": "Ja, der står to uåbnede dunke under arbejdsbordet, så vi er dækket ind."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Skal vi sætte en fast pris på vintereftersyn af ladcykler i november?"},
+        {"id": "p6", "speaker": "Speaker 3", "text": "Jeg har skiftet kæde og kassette på fire kundecykler og sat dem ud i afhentningsstativet."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Kan du huske at sende sms til ejerne, så stativet ikke bliver fyldt op inden lukketid?"},
+        {"id": "p8", "speaker": "You", "text": "Jeg ringede også til dækleverandøren omkring pigdæk i størrelse tyve tommer."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Har du mulighed for lige at lægge ti ekstra slanger med i samme kasse?"},
+        {"id": "p10", "speaker": "You", "text": "Selvfølgelig, jeg når at rette ordren inden klokken elleve."},
+        {"id": "p11", "speaker": "Speaker 3", "text": "Og lovede de levering inden torsdag morgen?"},
+        {"id": "p12", "speaker": "You", "text": "Ja, fragtmanden kører dem direkte til baggården torsdag klokken otte."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "Hvad siger du til at rykke opladerskabet tættere på porten?"},
+        {"id": "p14", "speaker": "You", "text": "Det sparer en masse slæberi med de tunge batterier."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Skal vi vente med at bestille nye kalechebøjler til Morten har talt op på loftet?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct Danish 'Kan du også...' follow-up right after You in a withname meeting without naming Morten."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Kan du huske...' directed at Speaker 3 after Speaker 3 finished the four customer bikes."},
+        "p9": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Kunne det lade sig gøre at du...') right after You."},
+        "p11": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the supplier call You just reported."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad tænker du...' follow-up right after You without naming Morten."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question referencing Morten in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-da-02-keramik-skole",
+      "split": "train",
+      "language": "da",
+      "user_name": "Rikke",
+      "speakers": {
+        "You": "Rikke",
+        "Speaker 1": "Bodil",
+        "Speaker 2": "Anders",
+        "Speaker 3": "Mette"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Hej holdet. Vi skal lige koordinere forglødningen i den store keramikoven og nye spande med hvid glasur."},
+        {"id": "p2", "speaker": "You", "text": "Jeg har tømt ovn to fra tirsdagens glasurbrænding og stillet kursisternes skåle på udleveringsreolen."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Måske du kunne tjekke om varmeelementet i bunden stadig bliver lige så varmt som toppen?"},
+        {"id": "p4", "speaker": "You", "text": "Jeg lægger en testkegle på nederste plade ved næste kørsel."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Hvem drømmer ikke om nul revnede krus efter en lang weekend, ikke?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Anders, kan du hente ti sække stentøjsler i skuret inden aftenholdet møder ind?"},
+        {"id": "p7", "speaker": "You", "text": "Jeg har også blandet en ny balje med mat koboltblå og målt vægtfylden til halvanden."},
+        {"id": "p8", "speaker": "Speaker 2", "text": "Har du styr på om der er nok svampe og drejeskinner til begynderholdet i morgen?"},
+        {"id": "p9", "speaker": "You", "text": "Der ligger femten rene sæt i den blå kasse ved vasken."},
+        {"id": "p10", "speaker": "Speaker 1", "text": "Er der andre der mangler nøglebrik til bagdøren efter låseskiftet?"},
+        {"id": "p11", "speaker": "You", "text": "Jeg snakkede med aftenskolekontoret om at forlænge forårskurset med to tirsdage."},
+        {"id": "p12", "speaker": "Speaker 3", "text": "Var der plads i lokalet til de to ekstra uger?"},
+        {"id": "p13", "speaker": "You", "text": "Ja, lokalet står tomt tirsdag aften helt frem til juni."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Kan du også lige hænge den opdaterede brændingsplan op ved døren?"},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Skal vi først bestille nye ovnplader når Rikke har tjekket testkeglen?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish indirect request ('Måske du kunne...') right after You without repeating Rikke."},
+        "p5": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark immediately after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Anders."},
+        "p8": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Har du styr på...' follow-up right after You."},
+        "p10": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Er der andre der...') right after You."},
+        "p12": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the evening-school office conversation You just reported."},
+        "p14": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Kan du også lige...' right after You without repeating Rikke."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question referencing Rikke in the third person."}
+      }
+    },
+    {
+      "id": "v32-coach-da-03-sejlklub-havn",
+      "split": "train",
+      "language": "da",
+      "user_name": "Søren Kjeldsen",
+      "speakers": {
+        "You": "Søren",
+        "Speaker 1": "Karin",
+        "Speaker 2": "Per",
+        "Speaker 3": "Maja"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Velkommen til bestyrelsesmødet i sejlklubben. Vi gennemgår forårssøsætning, kranvagt og ungdomsjollerne."},
+        {"id": "p2", "speaker": "Speaker 2", "text": "Jeg har tjekket mastekranens wire og smurt blokkene, så den er klar til lørdag morgen."},
+        {"id": "p3", "speaker": "Speaker 3", "text": "Kan du også se efter om redningskransen på bro tre har fået ny kasteline?"},
+        {"id": "p4", "speaker": "You", "text": "Jeg har samlet kranlisten med tyve både og lagt de dybeste kølbåde ved højvande klokken ti."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Fint. Kan du også sende kranrækkefølgen ud på klubbens opslagstavle i aften?"},
+        {"id": "p6", "speaker": "You", "text": "Ja, jeg hænger den i udhængsskabet og lægger den i medlemsmailen."},
+        {"id": "p7", "speaker": "Speaker 2", "text": "Skal vi åbne standerhejsningen med morgenkaffe klokken ni som sidste år?"},
+        {"id": "p8", "speaker": "You", "text": "Jeg var forbi bådebyggeriet angående de to ungdomsjoller med bløde ror."},
+        {"id": "p9", "speaker": "Speaker 3", "text": "Blev epoxy-reparationen færdig til tiden?"},
+        {"id": "p10", "speaker": "You", "text": "Begge ror er hærdet færdige og klar til at blive hentet i morgen."},
+        {"id": "p11", "speaker": "Speaker 1", "text": "Kunne du eventuelt tage de nye svømmeveste med ud i jolleskuret når du henter rorene?"},
+        {"id": "p12", "speaker": "You", "text": "Det gør jeg gerne, der er plads i bagagerummet."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "Hvad synes du om at rykke onsdagskapsejladsen en halv time frem i april?"},
+        {"id": "p14", "speaker": "You", "text": "En halv time tidligere giver bedre dagslys ved sidste mærke."},
+        {"id": "p15", "speaker": "Speaker 3", "text": "Skal vi vente med at bekræfte gæstepladserne til Søren har lagt den endelige kranliste ud?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Kan du også...' directed at Speaker 2 right after Speaker 2 checked the mast crane."},
+        "p5": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Kan du også...' follow-up right after You built the crane list."},
+        "p7": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the boatyard repair You just reported."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Kunne du eventuelt...') right after You."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad synes du...' follow-up right after You without repeating Søren."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question referencing Søren in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-da-04-bageri-levering",
+      "split": "train",
+      "language": "da",
+      "user_name": "Ida",
+      "speakers": {
+        "You": "Ida",
+        "Speaker 1": "Niels",
+        "Speaker 2": "Signe"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Morgenrunden i bageriet. Lad os tage frokostkasserne til kantinerne og det nye kasseapparat i butikken."},
+        {"id": "p2", "speaker": "You", "text": "Jeg har kodet alle morgenbrødsknapperne ind på den nye skærm og testet bonprinteren."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Super. Har du mulighed for lige at tjekke om MobilePay-terminalen også slår igennem på dagsrapporten?"},
+        {"id": "p4", "speaker": "You", "text": "Jeg laver en prøvetransaktion på to kroner så snart disken åbner."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Skal vi bage tyve ekstra tebirkes til fredagens håndværkerkø?"},
+        {"id": "p6", "speaker": "Speaker 2", "text": "Jeg har smurt alle rugbrødsformene og vejet kernerne af til natteholdet."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Kan du også pakke femten poser med daggammelt brød til madspildsordningen?"},
+        {"id": "p8", "speaker": "You", "text": "Jeg talte med kantinen ved havnen om deres ekstra bestilling på fyrre sandwich på onsdag."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Ville de have dem leveret før klokken halv elleve?"},
+        {"id": "p10", "speaker": "You", "text": "Ja, de vil gerne have kasserne stående senest ti tredive."},
+        {"id": "p11", "speaker": "Speaker 1", "text": "Måske du kunne skrive det ind på køreplanen i udleveringen, så chaufføren ser det med det samme?"},
+        {"id": "p12", "speaker": "You", "text": "Det noterer jeg med rød tusch lige efter mødet."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "Hvad tænker du om at skifte smørpapiret ud med genbrugspapir på franskbrødene?"},
+        {"id": "p14", "speaker": "You", "text": "Så længe skorpen forbliver sprød, synes jeg vi skal prøve det."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Hvem elsker ikke duften af nybagt kardemomme klokken fem om morgenen, ikke?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Har du mulighed for...') right after You without repeating Ida."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Kan du også...' directed at Speaker 2 after Speaker 2's baking prep update."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the canteen order You just discussed."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite 'Måske du kunne...' request right after You without repeating Ida."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad tænker du...' follow-up right after You."},
+        "p15": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark immediately after You."}
+      }
+    },
+    {
+      "id": "v32-coach-da-05-fysioterapi-klinik",
+      "split": "train",
+      "language": "da",
+      "user_name": "Jesper Holm",
+      "speakers": {
+        "You": "Jesper",
+        "Speaker 1": "Louise",
+        "Speaker 2": "Claus",
+        "Speaker 3": "Trine"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Hej alle i klinikken. Vi skal hurtigt gennemgå knæholdet om torsdagen, briks-service og bookingkalenderen."},
+        {"id": "p2", "speaker": "You", "text": "Jeg har gennemgået de tre hæve-sænke-brikse og bestilt en ny fodpedal til behandlingsrum to."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Fint. Kan du også se om elastikbåndene i træningssalen skal udskiftes inden det nye hold starter?"},
+        {"id": "p4", "speaker": "You", "text": "De to grønne bånd er ved at mørne, så jeg lægger friske frem fra skabet."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Skal vi åbne for online venteliste på fredagstiderne i november?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Claus, kan du overtage ryg-holdet torsdag klokken seksten mens Trine er på kursus?"},
+        {"id": "p7", "speaker": "You", "text": "Jeg har også talt med kommunen om henvisningerne til det nye balancehold for seniorer."},
+        {"id": "p8", "speaker": "Speaker 3", "text": "Gav de grønt lys til tolv deltagere per hold?"},
+        {"id": "p9", "speaker": "You", "text": "De godkendte ti deltagere så vi stadig kan nå individuel vejledning."},
+        {"id": "p10", "speaker": "Speaker 2", "text": "Gider du lige opdatere holdteksten på hjemmesiden med det nye deltagerantal?"},
+        {"id": "p11", "speaker": "You", "text": "Ja, jeg retter teksten i eftermiddag når jeg lukker journalerne."},
+        {"id": "p12", "speaker": "Speaker 1", "text": "Hvad tænker du om at lægge ti minutters ekstra luft mellem første konsultationer?"},
+        {"id": "p13", "speaker": "You", "text": "Ti minutters luft gør journalarbejdet langt roligere."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Mangler vi andre punkter før vi bestiller nye håndklæder, når Jesper har talt skabet op?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct 'Kan du også...' follow-up right after You without repeating Jesper."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Claus."},
+        "p8": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the municipality call You just reported."},
+        "p10": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Kunne det lade sig gøre at du...') right after You."},
+        "p12": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad tænker du...' follow-up right after You without repeating Jesper."},
+        "p14": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Wrap-up group question mentioning Jesper in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-da-06-bryggeri-tapning",
+      "split": "train",
+      "language": "da",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Godmorgen i bryghuset, det er Emil. Vi runder dåsetapningen i morgen, humleleveringen og kølerummet."},
+        {"id": "p2", "speaker": "You", "text": "Hej Emil, Lene her ved gæringstankene. Jeg har målt kulsyreniveauet i pilsnertanken og kølet den ned til to grader."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Perfekt. Kan du også tjekke om vi har nok fyldte CO2-flasker til hele tapningen i morgen?"},
+        {"id": "p4", "speaker": "You", "text": "Der står tre fulde flasker i stativet, så vi løber ikke tør."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Skal vi skrue pilsner-etiketterne over på den matte folie fra næste batch?"},
+        {"id": "p6", "speaker": "Speaker 3", "text": "Jeg har skyllet tappelinjen igennem med varmt vand og skiftet pakninger på to fyldehoveder."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Kan du dobbelttjekke trykventilen på dåselukkeren inden vi går hjem?"},
+        {"id": "p8", "speaker": "You", "text": "Jeg ringede til humlegrossisten om forsinkelsen på de nyhøstede Citra-piller."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Når sækken frem inden vi skal tørhumle på fredag?"},
+        {"id": "p10", "speaker": "You", "text": "Ja, den lander med kølebilen torsdag formiddag."},
+        {"id": "p11", "speaker": "Speaker 3", "text": "Måske du kunne tage en prøvedåse fra til laboratoriet efter de første halvtreds dåser?"},
+        {"id": "p12", "speaker": "You", "text": "Det husker jeg, prøveflaskerne står allerede på stålbordet."},
+        {"id": "p13", "speaker": "Speaker 1", "text": "Lene, kan du også sende brygloggen til vores eksportpartner når tapningen er afsluttet?"},
+        {"id": "p14", "speaker": "You", "text": "Klart, jeg sender PDF'en så snart pallen er pakket."},
+        {"id": "p15", "speaker": "Speaker 2", "text": "Hvad tænker du om at sænke kølerummet én grad mere over weekenden?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Kan du også...' right after You in a noname meeting."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Kan du dobbelttjekke...' directed at Speaker 3 right after Speaker 3's bottling-line prep."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the hops delivery You just checked."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite 'Måske du kunne...' request right after You."},
+        "p13": {"asked_you": true, "pattern": "window_named_noname", "reason": "Window-resolved named question to Lene (You self-introduced in p2, inside the 12-turn window)."},
+        "p15": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad tænker du...' follow-up right after You in a noname meeting."}
+      }
+    },
+    {
+      "id": "v32-coach-da-07-spejder-lejr",
+      "split": "train",
+      "language": "da",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Hej ledergruppe. Vi skal have styr på patruljeteltene, bålbrændet og førstehjælpskasserne før sommerlejren."},
+        {"id": "p2", "speaker": "You", "text": "Thomas her fra grejgruppen. Jeg har rejst de fire store telte på plænen og imprægneret sømmene på to af oversejlene."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Dejligt. Kunne du også tjekke om alle teltpløkker og barduner ligger samlet i de grønne poser?"},
+        {"id": "p4", "speaker": "You", "text": "Jeg har talt dem op og mangler kun seks stormpløkker til det ældste telt."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Hvem gider overhovedet slå telt op i øsende regn uden ordentlige pløkker, ikke?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Karsten, kan du hente traileren med tørt bøgebrænde hos skovfogeden på torsdag?"},
+        {"id": "p7", "speaker": "You", "text": "Jeg gennemgik også begge førstehjælpskasser og udskiftede de udløbne forbindinger."},
+        {"id": "p8", "speaker": "Speaker 2", "text": "Har du mulighed for lige at lægge flåttænger i begge kasser inden pakkedagen?"},
+        {"id": "p9", "speaker": "You", "text": "Jeg køber to ekstra på apoteket i eftermiddag."},
+        {"id": "p10", "speaker": "Speaker 3", "text": "Og fik du bekræftet om spejderhytten har nok drikkevandsdunke til alle patruljer?"},
+        {"id": "p11", "speaker": "You", "text": "Ja, der står ti rene tyvelitersdunke i depotet."},
+        {"id": "p12", "speaker": "Speaker 1", "text": "Tomas, kan du sende pakkelisten ud til forældrene så snart regntøjsafsnittet er rettet?"},
+        {"id": "p13", "speaker": "You", "text": "Den ryger ud på forældreintra i aften."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Er der andre der har forslag til aftenaktiviteten ved det sidste lejrbål?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Kunne du også...' right after You in a noname meeting."},
+        "p5": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark immediately after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Karsten."},
+        "p8": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Har du mulighed for...') right after You."},
+        "p10": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Direct follow-up ('Og fik du bekræftet...') right after You."},
+        "p12": {"asked_you": true, "pattern": "window_named_asr_noname", "reason": "Window-resolved ASR spelling ('Tomas' for Thomas, introduced in p2 within the 12-turn window)."},
+        "p14": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Er der andre der...') right after You."}
+      }
+    },
+    {
+      "id": "v32-coach-da-08-fotostudie-book",
+      "split": "train",
+      "language": "da",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Godmorgen i studiet. Lad os vende portrætsessionerne i morgen, baggrundsruller og de nye blitzbatterier."},
+        {"id": "p2", "speaker": "You", "text": "Kirsten her ved lysbordet. Jeg har hængt den sandfarvede papirrulle op og skåret den slidte kant af gulvet."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Godt. Kan du også tjekke om softboksen på stativ to har fået den nye diffuser på?"},
+        {"id": "p4", "speaker": "You", "text": "Ja, begge diffusere sidder stramt og giver helt blødt lys."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Skal vi sætte en halv time mere af til børneportrætterne om lørdagen?"},
+        {"id": "p6", "speaker": "Speaker 2", "text": "Jeg har kalibreret retoucheringsskærmen og eksporteret prøvebillederne til bryllupsparret."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Kan du huske at lægge vandmærke på galleriet inden du sender linket?"},
+        {"id": "p8", "speaker": "You", "text": "Jeg ringede til rammeværkstedet om de seks egerammer i halvtreds gange halvfjerds."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Var antirefleksglasset kommet på lager igen?"},
+        {"id": "p10", "speaker": "You", "text": "Ja, de samler alle seks rammer i morgen formiddag."},
+        {"id": "p11", "speaker": "Speaker 1", "text": "Vil du have tid til at sætte reservebatterierne til opladning inden du går?"},
+        {"id": "p12", "speaker": "You", "text": "De sidder allerede i ladestationen ved væggen."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "Kirsten, kan du også sende fakturaen til forlaget når bogforsiden er godkendt?"},
+        {"id": "p14", "speaker": "You", "text": "Det sørger jeg for så snart de kvitterer på mailen."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Hvad siger du til at skaffe en mørkegrøn lærredsbaggrund til efterårets kampagner?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Kan du også...' right after You in a noname meeting."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Kan du huske...' directed at Speaker 2 right after Speaker 2 exported the proofs."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the frame-shop call You just reported."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Kunne det lade sig gøre at du...') right after You."},
+        "p13": {"asked_you": true, "pattern": "window_named_noname", "reason": "Window-resolved named question to Kirsten (self-introduced in p2, inside the 12-turn window)."},
+        "p15": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad tænker du...' follow-up right after You in a noname meeting."}
+      }
+    },
+    {
+      "id": "v32-coach-en-09-pottery-shipping",
+      "split": "val",
+      "language": "en",
+      "user_name": "Elena Vance",
+      "speakers": {
+        "You": "Elena",
+        "Speaker 1": "Malcolm",
+        "Speaker 2": "Priya",
+        "Speaker 3": "Hugo"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Let us check export crate packing for the stoneware dinner sets and the customs paperwork."},
+        {"id": "p2", "speaker": "You", "text": "I wrapped all eighty dinner plates in corrugated sleeves and weighed crate one at forty-two kilos."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Can you also mark the fragile orientation arrows on the plywood lid before sealing?"},
+        {"id": "p4", "speaker": "You", "text": "Yes, the stencil roller is sitting right next to the banding tape."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Should we insure the Oslo hotel order for full retail value or wholesale cost?"},
+        {"id": "p6", "speaker": "Speaker 3", "text": "I printed the three commercial invoice copies and clipped the certificate of origin to the pouch."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Can you double-check that the HS tariff code matches glazed ceramic tableware?"},
+        {"id": "p8", "speaker": "You", "text": "I spoke with the freight forwarder about booking a tailgate lift truck for Friday pickup."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Did they confirm an afternoon collection window?"},
+        {"id": "p10", "speaker": "You", "text": "They locked in two to four o'clock on Friday."},
+        {"id": "p11", "speaker": "Speaker 3", "text": "Do you mind snapping a photo of the pallet strapping for the buyer?"},
+        {"id": "p12", "speaker": "You", "text": "Sure, I will take two angles before the truck pulls in."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "What do you think about switching our mug dividers to molded pulp trays next quarter?"},
+        {"id": "p14", "speaker": "You", "text": "Molded pulp stacks flatter and cuts packing time noticeably."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Can we finalize the summer kiln schedule once Elena sends over the breakage counts?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Can you also...' right after You in a withname val meeting."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Can you double-check...' directed at Speaker 3 right after Speaker 3 printed the customs docs."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the freight forwarder call You just reported."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite request ('Would it be possible for you to...') right after You."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'What do you think...' follow-up right after You without repeating Elena."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question mentioning Elena in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-en-10-climbing-gym",
+      "split": "val",
+      "language": "en",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Morning setters, Simone here. Let us align on the north wall reset, hold washing, and crash-pad covers."},
+        {"id": "p2", "speaker": "You", "text": "Victor here from the route crew. I stripped the overhang slab and pressure-washed six crates of polyurethane holds."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Awesome. Could you also check whether the impact driver batteries are charging in the tool cage?"},
+        {"id": "p4", "speaker": "You", "text": "Three packs are full and the fourth is blinking green now."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Who wouldn't want spotless chalk-free footholds on opening night, right?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Mateo, can you grade-test the two green slab problems before we open the mats at noon?"},
+        {"id": "p7", "speaker": "You", "text": "I called the upholstery shop about stitching the torn corner seam on mat four."},
+        {"id": "p8", "speaker": "Speaker 2", "text": "Are they able to turn that cover around before Saturday's youth comp?"},
+        {"id": "p9", "speaker": "You", "text": "Yes, they promised it back by Thursday afternoon."},
+        {"id": "p10", "speaker": "Speaker 3", "text": "Do you know offhand whether we have spare T-nuts left in the three-eighths bin?"},
+        {"id": "p11", "speaker": "You", "text": "Half a bucket is still sealed on the lower rack."},
+        {"id": "p12", "speaker": "Speaker 1", "text": "Victor, could you upload the new circuit map to the reception screen once the overhang is bolted?"},
+        {"id": "p13", "speaker": "You", "text": "Will do, I will post the updated color legend before lunch."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Should we keep the cave section taped off until five while the crew sets?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed 'Could you also...' right after You in a noname val meeting."},
+        "p5": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark right after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Mateo."},
+        "p8": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the upholstery shop You just called."},
+        "p10": {"asked_you": true, "pattern": "indirect_polite", "reason": "Direct 'Do you happen to know...' right after You."},
+        "p12": {"asked_you": true, "pattern": "window_named_noname", "reason": "Window-resolved named question to Victor (introduced in p2 within the 12-turn window)."},
+        "p14": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Should we...') right after You."}
+      }
+    },
+    {
+      "id": "v32-coach-da-09-blomster-grossist",
+      "split": "val",
+      "language": "da",
+      "user_name": "Bente Krogh",
+      "speakers": {
+        "You": "Bente",
+        "Speaker 1": "Henrik",
+        "Speaker 2": "Lise",
+        "Speaker 3": "Keld"
+      },
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Godmorgen i pakkehallen. Vi gennemgår tulipankasserne til blomsterbutikkerne, spandevasken og kølebilen."},
+        {"id": "p2", "speaker": "You", "text": "Jeg har stillet fyrre spande med friske tulipaner på køl og skåret stænglerne til på første sending."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Kan du også tjekke om næringsposen er sat fast på alle gavebuketterne til hotellet?"},
+        {"id": "p4", "speaker": "You", "text": "Ja, alle tolv hotelbuketter fik sat både næring og kort på."},
+        {"id": "p5", "speaker": "Speaker 1", "text": "Skal vi skrue temperaturen i pakkerummet ned til seks grader inden påske?"},
+        {"id": "p6", "speaker": "Speaker 3", "text": "Jeg har vasket transportspandene i maskinen og sat to tomme rulleborde klar ved rampen."},
+        {"id": "p7", "speaker": "Speaker 1", "text": "Kan du lige kigge på dæktrykket på rullebord fire, det ene hjul piber lidt?"},
+        {"id": "p8", "speaker": "You", "text": "Jeg talte med gartneriet på Fyn om leveringen af hvide pæoner næste uge."},
+        {"id": "p9", "speaker": "Speaker 2", "text": "Kunne de levere fuldt antal trods nattefrosten?"},
+        {"id": "p10", "speaker": "You", "text": "De sender hele ordren tirsdag morgen uden afkortning."},
+        {"id": "p11", "speaker": "Speaker 3", "text": "Kan jeg lokke dig til at skrive pæon-prisen på tavlen til sælgerne?"},
+        {"id": "p12", "speaker": "You", "text": "Det skriver jeg op så snart vi er færdige her."},
+        {"id": "p13", "speaker": "Speaker 2", "text": "Hvad tænker du om at skifte indpakningspapiret over til kraftpapir på alle engrosbundter?"},
+        {"id": "p14", "speaker": "You", "text": "Kraftpapir holder sig pænere i fugten end tyndt silkepapir."},
+        {"id": "p15", "speaker": "Speaker 1", "text": "Skal vi vente med at bekræfte ugens rabatkasser til Bente har talt lageret i kølerum to?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed Danish 'Kan du også...' right after You in a withname val meeting."},
+        "p5": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group question ('Skal vi...') right after You."},
+        "p7": {"asked_you": false, "pattern": "other_turn_order_2p", "reason": "Unnamed 'Kan du lige...' directed at Speaker 3 right after Speaker 3 set up the trolleys."},
+        "p9": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the nursery call You just reported."},
+        "p11": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Kunne det lade sig gøre at du...') right after You."},
+        "p13": {"asked_you": true, "pattern": "opinion_followup", "reason": "Direct 'Hvad tænker du...' right after You without repeating Bente."},
+        "p15": {"asked_you": false, "pattern": "third_person_you_name", "reason": "Group question referencing Bente in third person."}
+      }
+    },
+    {
+      "id": "v32-coach-da-10-skakklub-turnering",
+      "split": "val",
+      "language": "da",
+      "passages": [
+        {"id": "p1", "speaker": "Speaker 1", "text": "Hej udvalg, det er Jørgen. Lad os gennemgå weekendens skakturnering, de digitale ure og kantinevagten."},
+        {"id": "p2", "speaker": "You", "text": "Flemming her fra turneringsledelsen. Jeg har stillet tyve brætter op i salen og indstillet urene på halvfems minutter plus tredive sekunder."},
+        {"id": "p3", "speaker": "Speaker 2", "text": "Flot. Kan du også tjekke om vi har ekstra AAA-batterier ved dommerbordet?"},
+        {"id": "p4", "speaker": "You", "text": "Der ligger to uåbnede pakker i den sorte kuffert ved scenen."},
+        {"id": "p5", "speaker": "Speaker 3", "text": "Hvem drømmer ikke om en turnering hvor ingen glemmer at trykke på uret, ikke?"},
+        {"id": "p6", "speaker": "Speaker 1", "text": "Birgit, kan du åbne kaffemaskinen klokken halv ni så første runde kan starte til tiden?"},
+        {"id": "p7", "speaker": "You", "text": "Jeg har talt med ungdomsforeningen om deres otte ekstra tilmeldinger i basisgruppen."},
+        {"id": "p8", "speaker": "Speaker 2", "text": "Har alle otte fået oprettet deres ratingtal i parringsprogrammet?"},
+        {"id": "p9", "speaker": "You", "text": "Ja, jeg lagde dem ind i går aftes og tjekkede seedningen."},
+        {"id": "p10", "speaker": "Speaker 3", "text": "Måske du kunne printe bordkortene ud inden vi låser hallen af i aften?"},
+        {"id": "p11", "speaker": "You", "text": "De ligger klar i printerbakken lige om lidt."},
+        {"id": "p12", "speaker": "Speaker 1", "text": "Fleming, kan du også sende resultatskemaet til unionen søndag aften?"},
+        {"id": "p13", "speaker": "You", "text": "Det uploader jeg så snart præmieoverrækkelsen er slut."},
+        {"id": "p14", "speaker": "Speaker 2", "text": "Mangler vi at vende flere detaljer om frokostpausen før vi lukker mødet?"}
+      ],
+      "labels": {
+        "p3": {"asked_you": true, "pattern": "turn_order_2p", "reason": "Unnamed Danish 'Kan du også...' right after You in a noname val meeting."},
+        "p5": {"asked_you": false, "pattern": "rhetorical_after_you", "reason": "Rhetorical remark right after You."},
+        "p6": {"asked_you": false, "pattern": "named_other", "reason": "Explicitly addressed to Birgit."},
+        "p8": {"asked_you": true, "pattern": "followup_no_pronoun", "reason": "Direct follow-up about the youth signups You just handled."},
+        "p10": {"asked_you": true, "pattern": "indirect_polite", "reason": "Polite Danish request ('Måske du kunne...') right after You."},
+        "p12": {"asked_you": true, "pattern": "window_named_asr_noname", "reason": "Window-resolved ASR spelling ('Fleming' for Flemming, introduced in p2 within the 12-turn window)."},
+        "p14": {"asked_you": false, "pattern": "group_after_you", "reason": "Open group wrap-up question immediately after You."}
+      }
+    }
+  ]
+}
