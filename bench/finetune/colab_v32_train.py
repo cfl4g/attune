@@ -627,28 +627,37 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
                 check=False,
             )
             done_val = local_vm_rc.read_text(encoding="utf-8").strip() if (dl_rc.returncode == 0 and local_vm_rc.exists()) else ""
-            print(f"[{utc_now()}] [v3.2-poll #{poll_n}] done={done_val!r} tail={tail}", flush=True)
+            # Every 2nd poll (~3 min) and on poll #1, run a real Jupyter kernel
+            # execution heartbeat (with text=True and explicit HB_OK verification)
+            # so Colab's 30-min idle-kernel reaper never reclaims the VM while
+            # detached training runs.
+            hb_status = "-"
+            if poll_n == 1 or poll_n % 2 == 0:
+                try:
+                    hb_res = subprocess.run(
+                        ["colab", "exec", "-s", SESSION],
+                        input="print('HB_OK')\n",
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    hb_status = "ok" if (hb_res.returncode == 0 and "HB_OK" in (hb_res.stdout or "")) else f"fail({hb_res.returncode})"
+                except Exception as hb_exc:
+                    hb_status = f"err({type(hb_exc).__name__})"
+            print(f"[{utc_now()}] [v3.2-poll #{poll_n}] done={done_val!r} hb={hb_status} tail={tail}", flush=True)
             if done_val:
                 rc = int(done_val) if done_val.isdigit() else 1
                 break
-            # Every 2nd poll (~3 min), send a lightweight kernel heartbeat so Colab's
-            # idle-kernel reaper does not reclaim the VM while detached training runs.
-            if poll_n % 2 == 0:
-                try:
-                    subprocess.run(
-                        ["colab", "exec", "-s", SESSION],
-                        input="print('hb')\n",
-                        env=env,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=45,
-                        check=False,
-                    )
-                except Exception:
-                    pass
         except Exception as exc:
             consec_err += 1
             print(f"[{utc_now()}] [v3.2-poll #{poll_n}] HTTP poll error #{consec_err}: {exc}", flush=True)
+            if "File or directory not found" in str(exc) and consec_err >= 3:
+                sess_chk = subprocess.run(["colab", "sessions"], env=env, capture_output=True, text=True, timeout=45, check=False)
+                if "No active sessions" in (sess_chk.stdout + sess_chk.stderr):
+                    print(f"[{utc_now()}] [v3.2] FATAL: Colab session disappeared from server; exiting.", flush=True)
+                    return 8
             if consec_err >= 40:
                 print(f"[{utc_now()}] [v3.2] 40 consecutive poll errors (~60m); stopping session.", flush=True)
                 stop_session("v32_poll_lost")
