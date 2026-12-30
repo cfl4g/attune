@@ -30,6 +30,7 @@ from colab_phase_c_archive import (  # noqa: E402
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    make_watchdog_run_id,
     mark_local_artifacts_verified,
     parse_sha_file,
     run_1gb_probe,
@@ -64,13 +65,12 @@ def main() -> int:
             return 6
 
     overall_cap_s = 14400  # 4.0h backstop (releases ONLY once local artifacts are hash-verified)
-    verified_flag = "/content/v31a_local_verified.flag"
+    run_id = make_watchdog_run_id("stage-a")
     watchdog_snippet = build_verified_watchdog_shell(
         cap_s=overall_cap_s,
-        verified_flag=verified_flag,
-        pid_file="/content/vm_watchdog_stage_a.pid",
         log_file="/content/vm_watchdog_stage_a.log",
         label="Stage A",
+        run_id=run_id,
     )
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.filtered_tar), "/content/v3-cache-filtered.tar.gz"], env=env, check=True, timeout=180)
@@ -218,7 +218,7 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
         "VM", "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v31a/best_lora", env
     )
     post_checks_passed = len(post_check_errors) == 0
-    mark_local_artifacts_verified(verified_flag, env)
+    mark_local_artifacts_verified(run_id, env)
 
     # Refresh manifest.json preserving existing metadata + recording Stage A run
     mpath = args.archive_dir / "manifest.json"

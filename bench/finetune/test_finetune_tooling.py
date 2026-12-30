@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import colab_phase_c_archive  # noqa: E402
+import colab_stage_b_label  # noqa: E402
 import colab_stage_b_train  # noqa: E402
 import colab_v32_train  # noqa: E402
 import vm_parity_check  # noqa: E402
@@ -324,19 +325,24 @@ class TestVerifiedWatchdog(unittest.TestCase):
             unassign_marker = root / "unassign.called"
             verified_flag = root / "local_verified.flag"
             pid_file = root / "watchdog.pid"
+            run_id_file = root / "watchdog.run_id"
             log_file = root / "watchdog.log"
             mirror_log = root / "live.log"
             env = self._make_stub_curl_env(root, unassign_marker)
 
             snippet = colab_phase_c_archive.build_verified_watchdog_shell(
                 cap_s=0.05,
-                verified_flag=str(verified_flag),
-                pid_file=str(pid_file),
                 log_file=str(log_file),
                 label="v3.2 test",
+                run_id="v32-test-001",
                 session="test-sess-42",
                 warn_interval_s=0.08,
                 mirror_log=str(mirror_log),
+                pid_file=str(pid_file),
+                run_id_file=str(run_id_file),
+                verified_flag=str(verified_flag),
+                legacy_pid_files=(),
+                legacy_flags=(),
             )
             try:
                 subprocess.run(["bash", "-c", snippet], env=env, check=True)
@@ -360,9 +366,9 @@ class TestVerifiedWatchdog(unittest.TestCase):
                     self.assertIn("colab stop -s test-sess-42", w)
                 self.assertIn("[vm-watchdog] WARNING:", mirror_log.read_text(encoding="utf-8"))
 
-                # Once local download + SHA-256 verification finishes and writes verified_flag,
+                # Once local download + SHA-256 verification finishes and writes run-scoped verified_flag,
                 # watchdog releases cleanly without racing the earlier download window.
-                verified_flag.write_text("ok\n", encoding="utf-8")
+                verified_flag.write_text("run_id=v32-test-001\n", encoding="utf-8")
                 deadline = time.time() + 2.0
                 while time.time() < deadline and not unassign_marker.exists():
                     time.sleep(0.05)
@@ -377,24 +383,30 @@ class TestVerifiedWatchdog(unittest.TestCase):
             unassign_marker = root / "unassign.called"
             verified_flag = root / "local_verified.flag"
             pid_file = root / "watchdog.pid"
+            run_id_file = root / "watchdog.run_id"
             log_file = root / "watchdog.log"
             env = self._make_stub_curl_env(root, unassign_marker)
 
             snippet = colab_phase_c_archive.build_verified_watchdog_shell(
                 cap_s=0.2,
-                verified_flag=str(verified_flag),
-                pid_file=str(pid_file),
                 log_file=str(log_file),
                 label="v3.2 test",
+                run_id="v32-test-002",
                 session="test-sess-99",
                 warn_interval_s=0.05,
+                pid_file=str(pid_file),
+                run_id_file=str(run_id_file),
+                verified_flag=str(verified_flag),
+                legacy_pid_files=(),
+                legacy_flags=(),
             )
             try:
                 # Seed a stale flag BEFORE startup so the assertion below proves startup removes it
-                verified_flag.write_text("stale\n", encoding="utf-8")
+                verified_flag.write_text("run_id=v32-test-002\n", encoding="utf-8")
                 subprocess.run(["bash", "-c", snippet], env=env, check=True)
                 self.assertFalse(verified_flag.exists(), "Watchdog startup failed to clear stale verified flag")
-                verified_flag.write_text("verified\n", encoding="utf-8")
+                self.assertEqual(run_id_file.read_text(encoding="utf-8").strip(), "v32-test-002")
+                verified_flag.write_text("run_id=v32-test-002\n", encoding="utf-8")
                 deadline = time.time() + 2.0
                 while time.time() < deadline and not unassign_marker.exists():
                     time.sleep(0.05)
@@ -405,6 +417,138 @@ class TestVerifiedWatchdog(unittest.TestCase):
                 self.assertNotIn("WARNING:", log_txt)
             finally:
                 self._kill_pid_file(pid_file)
+
+    def test_runner_a_verified_watchdog_does_not_release_after_runner_b_starts(self) -> None:
+        """Warm-session handoff: Runner A's verified watchdog (and any legacy per-runner watchdog)
+        must be stopped and cleared before Runner B starts, so Runner A cannot release the VM
+        during Runner B's run."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            unassign_marker = root / "unassign.called"
+            shared_pid = root / "vm_watchdog.pid"
+            shared_run_id = root / "vm_watchdog.run_id"
+            shared_flag = root / "vm_local_verified.flag"
+            legacy_pid = root / "vm_watchdog_stage_b.pid"
+            legacy_flag = root / "stage_b_local_verified.flag"
+            log_a = root / "watchdog_a.log"
+            log_b = root / "watchdog_b.log"
+            log_legacy = root / "watchdog_legacy.log"
+            env = self._make_stub_curl_env(root, unassign_marker)
+
+            # Start Runner A (short 0.3s cap) AND a legacy per-runner watchdog (short 0.3s cap)
+            snippet_a = colab_phase_c_archive.build_verified_watchdog_shell(
+                cap_s=0.3,
+                log_file=str(log_a),
+                label="Stage B label",
+                run_id="stage-b-run-a",
+                session="warm-sess-1",
+                warn_interval_s=0.05,
+                pid_file=str(shared_pid),
+                run_id_file=str(shared_run_id),
+                verified_flag=str(shared_flag),
+                legacy_pid_files=(str(legacy_pid),),
+                legacy_flags=(str(legacy_flag),),
+            )
+            snippet_legacy = colab_phase_c_archive.build_verified_watchdog_shell(
+                cap_s=0.3,
+                log_file=str(log_legacy),
+                label="Legacy runner",
+                run_id="legacy-run-0",
+                session="warm-sess-1",
+                warn_interval_s=0.05,
+                pid_file=str(legacy_pid),
+                run_id_file=str(root / "legacy.run_id"),
+                verified_flag=str(legacy_flag),
+                legacy_pid_files=(),
+                legacy_flags=(),
+            )
+            snippet_b = colab_phase_c_archive.build_verified_watchdog_shell(
+                cap_s=10.0,
+                log_file=str(log_b),
+                label="Stage B train",
+                run_id="stage-b-train-run-b",
+                session="warm-sess-1",
+                warn_interval_s=0.1,
+                pid_file=str(shared_pid),
+                run_id_file=str(shared_run_id),
+                verified_flag=str(shared_flag),
+                legacy_pid_files=(str(legacy_pid),),
+                legacy_flags=(str(legacy_flag),),
+            )
+            try:
+                subprocess.run(["bash", "-c", snippet_a], env=env, check=True)
+                subprocess.run(["bash", "-c", snippet_legacy], env=env, check=True)
+                # Runner A finishes --dev-only --keep-session and marks its own run verified
+                shared_flag.write_text("run_id=stage-b-run-a\n", encoding="utf-8")
+                legacy_flag.write_text("run_id=legacy-run-0\n", encoding="utf-8")
+
+                # Runner B starts on the same warm session BEFORE Runner A's cap expires
+                subprocess.run(["bash", "-c", snippet_b], env=env, check=True)
+                self.assertFalse(shared_flag.exists(), "Runner B did not clear Runner A's verified flag")
+                self.assertFalse(legacy_flag.exists(), "Runner B did not clear legacy verified flag")
+                self.assertFalse(legacy_pid.exists(), "Runner B did not clear legacy PID file")
+                self.assertEqual(shared_run_id.read_text(encoding="utf-8").strip(), "stage-b-train-run-b")
+
+                # Wait well past Runner A's and legacy's 0.3s cap; VM must NOT be released
+                time.sleep(0.6)
+                self.assertFalse(
+                    unassign_marker.exists(),
+                    "Runner A or legacy watchdog released the VM after Runner B started!",
+                )
+            finally:
+                self._kill_pid_file(shared_pid)
+                self._kill_pid_file(legacy_pid)
+
+    def test_foreign_run_id_flag_does_not_authorize_release(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            unassign_marker = root / "unassign.called"
+            shared_pid = root / "vm_watchdog.pid"
+            shared_run_id = root / "vm_watchdog.run_id"
+            shared_flag = root / "vm_local_verified.flag"
+            log_b = root / "watchdog_b.log"
+            env = self._make_stub_curl_env(root, unassign_marker)
+
+            snippet_b = colab_phase_c_archive.build_verified_watchdog_shell(
+                cap_s=0.05,
+                log_file=str(log_b),
+                label="Stage B train",
+                run_id="run-b-expected",
+                session="warm-sess-2",
+                warn_interval_s=0.06,
+                pid_file=str(shared_pid),
+                run_id_file=str(shared_run_id),
+                verified_flag=str(shared_flag),
+                legacy_pid_files=(),
+                legacy_flags=(),
+            )
+            try:
+                subprocess.run(["bash", "-c", snippet_b], env=env, check=True)
+                # Write a flag belonging to a DIFFERENT run_id
+                shared_flag.write_text("run_id=run-a-foreign\n", encoding="utf-8")
+
+                warn_deadline = time.time() + 3.0
+                warnings: list[str] = []
+                while time.time() < warn_deadline:
+                    if log_b.exists():
+                        warnings = [
+                            ln for ln in log_b.read_text(encoding="utf-8").splitlines() if "[vm-watchdog] WARNING:" in ln
+                        ]
+                        if len(warnings) >= 2:
+                            break
+                    time.sleep(0.05)
+
+                self.assertGreaterEqual(len(warnings), 2)
+                self.assertFalse(unassign_marker.exists(), "Watchdog accepted a foreign run_id flag!")
+
+                # Now write the matching run_id -> watchdog must release cleanly
+                shared_flag.write_text("run_id=run-b-expected\n", encoding="utf-8")
+                deadline = time.time() + 2.0
+                while time.time() < deadline and not unassign_marker.exists():
+                    time.sleep(0.05)
+                self.assertTrue(unassign_marker.exists(), "Watchdog did not release after matching run_id was written")
+            finally:
+                self._kill_pid_file(shared_pid)
 
 
 class TestColabV32Durability(unittest.TestCase):
@@ -479,8 +623,8 @@ class TestColabV32Durability(unittest.TestCase):
                 return False
             return colab_v32_train.sha256_file(local) == expected_sha
 
-        def fake_mark_verified(flag_path, env):
-            events.append(f"mark_verified:{flag_path}")
+        def fake_mark_verified(run_id, env):
+            events.append(f"mark_verified:{run_id}")
             return True
 
         def default_post_checks(out_dir, env, gguf_name=gguf_name, **kw):
@@ -528,6 +672,7 @@ class TestColabV32Durability(unittest.TestCase):
             mock.patch.object(colab_v32_train.subprocess, "run", side_effect=fake_subproc_run),
             mock.patch.object(colab_v32_train, "download_and_verify", side_effect=fake_dl_verify),
             mock.patch.object(colab_v32_train, "check_min_free_gib", return_value=None),
+            mock.patch.object(colab_v32_train, "read_vm_watchdog_run_id", return_value="v32-mon-run"),
             mock.patch.object(colab_v32_train, "mark_local_artifacts_verified", side_effect=fake_mark_verified),
             mock.patch.object(
                 colab_v32_train,
@@ -555,7 +700,7 @@ class TestColabV32Durability(unittest.TestCase):
                 "download:lightning_v32_imatrix.tar.gz",
                 "download:attune-lightning-4b-v3.2-Q5_K_M.gguf",
                 "post_checks:attune-lightning-4b-v3.2-Q5_K_M.gguf",
-                "mark_verified:/content/v32_local_verified.flag",
+                "mark_verified:v32-mon-run",
                 "manifest",
                 "stop:lightning_v32_verified",
             ],
@@ -762,8 +907,13 @@ class TestColabV32Durability(unittest.TestCase):
                 mock.patch.object(colab_stage_b_train, "check_min_free_gib", return_value=None),
                 mock.patch.object(
                     colab_stage_b_train,
+                    "make_watchdog_run_id",
+                    return_value="stage-b-train-fixed",
+                ),
+                mock.patch.object(
+                    colab_stage_b_train,
                     "mark_local_artifacts_verified",
-                    side_effect=lambda f, e: events.append(f"mark:{f}") or True,
+                    side_effect=lambda rid, e: events.append(f"mark:{rid}") or True,
                 ),
                 mock.patch.object(
                     colab_stage_b_train,
@@ -790,11 +940,241 @@ class TestColabV32Durability(unittest.TestCase):
             self.assertEqual(
                 events,
                 [
-                    "mark:/content/v31b_local_verified.flag",
+                    "mark:stage-b-train-fixed",
                     "manifest:False",
                     "stop:stage_b_v31b_artifacts_verified_post_checks_failed",
                 ],
             )
+
+    def test_stage_b_dev_only_hash_mismatch_neither_sets_flag_nor_releases(self) -> None:
+        good_json = json.dumps({"summary": {"loop": {"acc": 0.95}}}).encode("utf-8")
+        corrupt_json = json.dumps({"summary": {"loop": {"acc": 0.12}}}).encode("utf-8")
+        good_sha = hashlib.sha256(good_json).hexdigest()
+
+        for keep_session in (True, False):
+            with self.subTest(keep_session=keep_session), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                out_dir = root / "out"
+                out_dir.mkdir()
+                finetune_zip = root / "finetune.zip"
+                finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+                export_bin = root / "export-prompts"
+                export_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+                def fake_subproc_run(cmd, **kwargs):
+                    if cmd[:2] == ["colab", "download"]:
+                        remote, local = cmd[-2], Path(cmd[-1])
+                        if remote.endswith("teacher_dev_scores.sha256"):
+                            local.write_text(f"{good_sha}  teacher_dev_scores.json\n", encoding="utf-8")
+                            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+                def fake_stream(remote, local, max_attempts=10):
+                    local.write_bytes(corrupt_json)
+                    return True, 10.0
+
+                argv = [
+                    "colab_stage_b_label.py",
+                    "--repo-root", str(root),
+                    "--out-dir", str(out_dir),
+                    "--finetune-zip", str(finetune_zip),
+                    "--export-bin", str(export_bin),
+                    "--reuse-vm",
+                    "--dev-only",
+                ]
+                if keep_session:
+                    argv.append("--keep-session")
+
+                with (
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(colab_stage_b_label.subprocess, "run", side_effect=fake_subproc_run),
+                    mock.patch.object(colab_stage_b_label, "run_remote_bash", return_value=0),
+                    mock.patch.object(colab_phase_c_archive, "stream_download_resumable", side_effect=fake_stream),
+                    mock.patch.object(colab_stage_b_label, "mark_local_artifacts_verified") as m_mark,
+                    mock.patch.object(colab_stage_b_label, "stop_session") as m_stop,
+                ):
+                    rc = colab_stage_b_label.main()
+
+                self.assertEqual(rc, 5)
+                m_mark.assert_not_called()
+                m_stop.assert_not_called()
+
+    def test_stage_b_dev_only_hash_match_sets_flag_and_honors_keep_session(self) -> None:
+        good_json = json.dumps({"summary": {"loop": {"acc": 0.95}}}).encode("utf-8")
+        good_sha = hashlib.sha256(good_json).hexdigest()
+
+        for keep_session in (True, False):
+            with self.subTest(keep_session=keep_session), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                out_dir = root / "out"
+                out_dir.mkdir()
+                finetune_zip = root / "finetune.zip"
+                finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+                export_bin = root / "export-prompts"
+                export_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+                def fake_subproc_run(cmd, **kwargs):
+                    if cmd[:2] == ["colab", "download"] and cmd[-2].endswith("teacher_dev_scores.sha256"):
+                        Path(cmd[-1]).write_text(f"{good_sha}  teacher_dev_scores.json\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+                def fake_stream(remote, local, max_attempts=10):
+                    local.write_bytes(good_json)
+                    return True, 10.0
+
+                argv = [
+                    "colab_stage_b_label.py",
+                    "--repo-root", str(root),
+                    "--out-dir", str(out_dir),
+                    "--finetune-zip", str(finetune_zip),
+                    "--export-bin", str(export_bin),
+                    "--reuse-vm",
+                    "--dev-only",
+                ]
+                if keep_session:
+                    argv.append("--keep-session")
+
+                with (
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(colab_stage_b_label.subprocess, "run", side_effect=fake_subproc_run),
+                    mock.patch.object(colab_stage_b_label, "run_remote_bash", return_value=0),
+                    mock.patch.object(colab_stage_b_label, "make_watchdog_run_id", return_value="stage-b-dev-run"),
+                    mock.patch.object(colab_phase_c_archive, "stream_download_resumable", side_effect=fake_stream),
+                    mock.patch.object(colab_stage_b_label, "mark_local_artifacts_verified", return_value=True) as m_mark,
+                    mock.patch.object(colab_stage_b_label, "stop_session") as m_stop,
+                ):
+                    rc = colab_stage_b_label.main()
+
+                self.assertEqual(rc, 0)
+                m_mark.assert_called_once_with("stage-b-dev-run", mock.ANY)
+                if keep_session:
+                    m_stop.assert_not_called()
+                else:
+                    m_stop.assert_called_once_with("stage_b_dev_only_done")
+
+    def test_stage_b_monitor_only_reads_vm_run_id_and_skips_bogus_id_when_missing(self) -> None:
+        labels_tar = _make_tar_bytes({"live_map.jsonl": b'{"id":1}\n'})
+        labels_sha = hashlib.sha256(labels_tar).hexdigest()
+        real_run = subprocess.run
+
+        for vm_run_id in ("stage-b-live-99", None):
+            with self.subTest(vm_run_id=vm_run_id), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                out_dir = root / "out"
+                out_dir.mkdir()
+                finetune_zip = root / "finetune.zip"
+                finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+                export_bin = root / "export-prompts"
+                export_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+                def fake_subproc_run(cmd, **kwargs):
+                    if cmd[:2] == ["tar", "-xzf"]:
+                        return real_run(cmd, **kwargs)
+                    if cmd[:2] == ["colab", "download"]:
+                        remote, local = cmd[-2], Path(cmd[-1])
+                        if remote == "/content/work/stage_b_detached.log":
+                            local.write_text("done\n", encoding="utf-8")
+                            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                        if remote == "/content/work/stage_b_detached.rc":
+                            local.write_text("0\n", encoding="utf-8")
+                            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                        if remote == "/content/work/stage_b_sha256.txt":
+                            local.write_text(f"{labels_sha}  stage_b_labels_final.tar.gz\n", encoding="utf-8")
+                            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="missing")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+                def fake_dl_verify(remote, local, expected_sha, env):
+                    local.write_bytes(labels_tar)
+                    return True
+
+                argv = [
+                    "colab_stage_b_label.py",
+                    "--repo-root", str(root),
+                    "--out-dir", str(out_dir),
+                    "--finetune-zip", str(finetune_zip),
+                    "--export-bin", str(export_bin),
+                    "--monitor-only",
+                ]
+                with (
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(colab_stage_b_label.subprocess, "run", side_effect=fake_subproc_run),
+                    mock.patch.object(colab_stage_b_label, "download_and_verify", side_effect=fake_dl_verify),
+                    mock.patch.object(colab_stage_b_label, "read_vm_watchdog_run_id", return_value=vm_run_id),
+                    mock.patch.object(colab_stage_b_label, "mark_local_artifacts_verified", return_value=True) as m_mark,
+                    mock.patch.object(colab_stage_b_label, "stop_session") as m_stop,
+                    mock.patch.object(colab_stage_b_label.time, "sleep", return_value=None),
+                ):
+                    rc = colab_stage_b_label.main()
+
+                self.assertEqual(rc, 0)
+                m_stop.assert_called_once_with("stage_b_labels_ready_for_review")
+                if vm_run_id is not None:
+                    m_mark.assert_called_once_with(vm_run_id, mock.ANY)
+                else:
+                    m_mark.assert_not_called()
+
+    def test_mark_and_read_watchdog_run_id_roundtrip_with_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            flag_dest = root / "vm_local_verified.flag"
+            run_id_src = root / "vm_watchdog.run_id"
+            run_id_src.write_text("v32-real-roundtrip\n", encoding="utf-8")
+
+            # 1. read_vm_watchdog_run_id reads valid single-line run_id and rejects multiline
+            def fake_dl_run_id(cmd, **kwargs):
+                Path(cmd[-1]).write_text(run_id_src.read_text(encoding="utf-8"), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch.object(colab_phase_c_archive.subprocess, "run", side_effect=fake_dl_run_id):
+                self.assertEqual(
+                    colab_phase_c_archive.read_vm_watchdog_run_id({}, run_id_file=str(run_id_src)),
+                    "v32-real-roundtrip",
+                )
+            run_id_src.write_text("bad\nmultiline\n", encoding="utf-8")
+            with mock.patch.object(colab_phase_c_archive.subprocess, "run", side_effect=fake_dl_run_id):
+                self.assertIsNone(colab_phase_c_archive.read_vm_watchdog_run_id({}, run_id_file=str(run_id_src)))
+
+            # 2. mark_local_artifacts_verified upload path writes exact `run_id=...` line
+            def fake_upload_ok(cmd, **kwargs):
+                if cmd[:2] == ["colab", "upload"]:
+                    flag_dest.write_text(Path(cmd[-2]).read_text(encoding="utf-8"), encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                raise AssertionError(f"Unexpected fallback call: {cmd}")
+
+            with mock.patch.object(colab_phase_c_archive.subprocess, "run", side_effect=fake_upload_ok):
+                self.assertTrue(
+                    colab_phase_c_archive.mark_local_artifacts_verified(
+                        "v32-real-roundtrip", {}, verified_flag=str(flag_dest)
+                    )
+                )
+            self.assertIn("run_id=v32-real-roundtrip\n", flag_dest.read_text(encoding="utf-8"))
+
+            # 3. Timeout on upload falls back cleanly to colab exec
+            exec_inputs: list[str] = []
+
+            def fake_upload_timeout(cmd, **kwargs):
+                if cmd[:2] == ["colab", "upload"]:
+                    raise subprocess.TimeoutExpired(cmd, 60)
+                if cmd[:2] == ["colab", "exec"]:
+                    exec_inputs.append(kwargs["input"])
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+            with mock.patch.object(colab_phase_c_archive.subprocess, "run", side_effect=fake_upload_timeout):
+                self.assertTrue(
+                    colab_phase_c_archive.mark_local_artifacts_verified(
+                        "v32-real-roundtrip", {}, verified_flag=str(flag_dest)
+                    )
+                )
+            self.assertEqual(len(exec_inputs), 1)
+            self.assertIn("run_id=v32-real-roundtrip", exec_inputs[0])
+
+            # 4. Invalid run_id (empty or multiline) is rejected
+            with self.assertRaises(ValueError):
+                colab_phase_c_archive.mark_local_artifacts_verified("bad\nid", {})
+            with self.assertRaises(ValueError):
+                colab_phase_c_archive.build_verified_watchdog_shell(1, "/tmp/l", "x", run_id="  \n ")
 
 
 class TestPublicRepoHygiene(unittest.TestCase):

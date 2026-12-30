@@ -32,8 +32,10 @@ from colab_phase_c_archive import (  # noqa: E402
     build_verified_watchdog_shell,
     download_and_verify,
     env_with_path,
+    make_watchdog_run_id,
     mark_local_artifacts_verified,
     parse_sha_file,
+    read_vm_watchdog_run_id,
     run_remote_bash,
     sanitize_log_file,
     stop_session,
@@ -50,6 +52,7 @@ def _monitor_and_finish(
     labels_dir: Path,
     v2_out: Path,
     has_v2_queue: bool,
+    run_id: str | None = None,
 ) -> int:
     """Polls detached Stage B job via pure HTTP downloads, syncs every 4m, downloads finals, and releases GPU."""
     poll_n = 0
@@ -196,7 +199,15 @@ def _monitor_and_finish(
     if tlog.exists():
         sanitize_log_file(tlog)
 
-    mark_local_artifacts_verified("/content/stage_b_local_verified.flag", env)
+    effective_run_id = run_id or read_vm_watchdog_run_id(env)
+    if effective_run_id is not None:
+        mark_local_artifacts_verified(effective_run_id, env)
+    else:
+        print(
+            f"[{utc_now()}] [stage-b] WARN: could not read active VM watchdog run_id; "
+            "skipping verified flag write (proceeding directly to stop_session).",
+            flush=True,
+        )
     post_check_errors: list[str] = []
     ok_files = [p for p in sorted(labels_dir.glob("*.jsonl")) if not p.name.endswith((".conflicts.jsonl", ".rejected.jsonl"))]
     if not ok_files:
@@ -274,7 +285,7 @@ def main() -> int:
     has_v2_queue = bool(args.v2_relabel_queue and args.v2_relabel_queue.exists())
 
     if args.monitor_only:
-        return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue)
+        return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue, run_id=None)
 
     dev_file = args.repo_root / "bench/finetune/dev/dev_en_da_v31_v2.json"
 
@@ -290,9 +301,17 @@ def main() -> int:
 
     # Setup VM, build llama-server CUDA, download 31B Q8_0, verify 61/61 GPU offload
     cap_s = 1800 if (args.dev_only and args.keep_session) else 28800  # 30m dev-hold or 8h hard backstop
+    run_id = make_watchdog_run_id("stage-b-label")
+    watchdog_snippet = build_verified_watchdog_shell(
+        cap_s=cap_s,
+        log_file="/content/vm_watchdog_stage_b.log",
+        label="Stage B",
+        run_id=run_id,
+    )
     if args.reuse_vm:
         reuse_cmd = f"""
 set -euo pipefail
+{watchdog_snippet}
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
 pkill -9 -f "[s]tage_b_dataset.py" || true
@@ -301,9 +320,9 @@ mkdir -p "$ATTUNE_DIR" "$WORK_DIR/stage_b"
 unzip -q /content/finetune.zip -d "$ATTUNE_DIR"
 pkill -9 llama-server || true
 sleep 2
-"$WORK_DIR/llama.cpp/build/bin/llama-server" \
-  -m "$WORK_DIR/gguf/{TEACHER_FILE}" \
-  --host 127.0.0.1 --port 8000 -ngl 99 -c 32768 --parallel {args.parallel} \
+"$WORK_DIR/llama.cpp/build/bin/llama-server" \\
+  -m "$WORK_DIR/gguf/{TEACHER_FILE}" \\
+  --host 127.0.0.1 --port 8000 -ngl 99 -c 32768 --parallel {args.parallel} \\
   --flash-attn on --jinja --reasoning-budget 0 -lv 4 > "$WORK_DIR/teacher_stage_b.log" 2>&1 &
 for i in $(seq 1 180); do
   if curl -sf http://127.0.0.1:8000/health >/dev/null; then break; fi
@@ -315,7 +334,6 @@ if ! grep -q "offloaded 61/61 layers to GPU" "$WORK_DIR/teacher_stage_b.log"; th
   echo "FATAL: 31B did not offload 61/61 layers to GPU!"
   exit 7
 fi
-{build_verified_watchdog_shell(cap_s=cap_s, verified_flag="/content/stage_b_local_verified.flag", pid_file="/content/vm_watchdog_stage_b.pid", log_file="/content/vm_watchdog_stage_b.log", label="Stage B")}
 echo "REUSE_VM_OK"
 """
         rc = run_remote_bash(reuse_cmd, env)
@@ -326,7 +344,7 @@ echo "REUSE_VM_OK"
     else:
         boot_cmd = f"""
 set -euo pipefail
-{build_verified_watchdog_shell(cap_s=cap_s, verified_flag="/content/stage_b_local_verified.flag", pid_file="/content/vm_watchdog_stage_b.pid", log_file="/content/vm_watchdog_stage_b.log", label="Stage B")}
+{watchdog_snippet}
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -378,7 +396,11 @@ echo "TEACHER_31B_READY_61_61"
         rc = run_remote_bash(boot_cmd, env)
         if rc != 0:
             if args.keep_session:
-                print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; holding VM (30m failsafe) for fix/retry.", flush=True)
+                print(
+                    f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; holding VM for fix/retry "
+                    f"(release manually when done with: colab stop -s {SESSION}).",
+                    flush=True,
+                )
             else:
                 print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
                 stop_session("stage_b_boot_failed")
@@ -395,24 +417,46 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
   --model gemma-4-31b-it \
   --concurrency 4 \
   --out /content/work/stage_b/teacher_dev_scores.json
+(
+  cd /content/work/stage_b
+  sha256sum teacher_dev_scores.json
+) > /content/work/stage_b/teacher_dev_scores.sha256
 """
         rc = run_remote_bash(dev_cmd, env)
         if rc != 0:
             stop_session("stage_b_dev_score_failed")
             return rc
-        subprocess.run(
-            ["colab", "download", "-s", SESSION, "/content/work/stage_b/teacher_dev_scores.json", str(args.out_dir / "teacher_dev_scores.json")],
+        dev_sha_path = args.out_dir / "teacher_dev_scores.sha256"
+        dl_sha = subprocess.run(
+            ["colab", "download", "-s", SESSION, "/content/work/stage_b/teacher_dev_scores.sha256", str(dev_sha_path)],
             env=env,
-            check=True,
+            capture_output=True,
+            text=True,
             timeout=60,
+            check=False,
         )
-        dev_scores = json.loads((args.out_dir / "teacher_dev_scores.json").read_text(encoding="utf-8"))
+        dev_shas = parse_sha_file(dev_sha_path) if (dl_sha.returncode == 0 and dev_sha_path.exists()) else {}
+        expected_dev_sha = dev_shas.get("teacher_dev_scores.json", "")
+        local_dev_scores = args.out_dir / "teacher_dev_scores.json"
+        if not expected_dev_sha or not download_and_verify(
+            "/content/work/stage_b/teacher_dev_scores.json",
+            local_dev_scores,
+            expected_dev_sha,
+            env,
+        ):
+            print(
+                f"[{utc_now()}] [stage-b] ERROR: teacher_dev_scores.json SHA-256 verification failed; "
+                "HOLDING GPU without setting verified flag.",
+                flush=True,
+            )
+            return 5
+        dev_scores = json.loads(local_dev_scores.read_text(encoding="utf-8"))
         weak = {k: v for k, v in dev_scores["summary"].items() if v["acc"] < args.min_dev_acc}
-        print(f"[{utc_now()}] [stage-b] Teacher dev scores saved; tasks below {args.min_dev_acc}: {list(weak.keys())}", flush=True)
+        print(f"[{utc_now()}] [stage-b] Teacher dev scores SHA-256 verified and saved; tasks below {args.min_dev_acc}: {list(weak.keys())}", flush=True)
         if args.dev_only:
+            mark_local_artifacts_verified(run_id, env)
             if args.keep_session:
-                mark_local_artifacts_verified("/content/stage_b_local_verified.flag", env)
-                print(f"[{utc_now()}] [stage-b] --dev-only --keep-session: dev scores saved locally; holding warm 31B VM (30m failsafe).", flush=True)
+                print(f"[{utc_now()}] [stage-b] --dev-only --keep-session: dev scores hash-verified locally; holding warm 31B VM (30m failsafe).", flush=True)
             else:
                 stop_session("stage_b_dev_only_done")
             return 0
@@ -542,7 +586,7 @@ echo "DETACHED_PID=$(cat /content/work/stage_b_detached.pid)"
         stop_session("stage_b_launch_detached_failed")
         return rc
 
-    return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue)
+    return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue, run_id=run_id)
 
 
 if __name__ == "__main__":

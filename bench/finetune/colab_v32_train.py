@@ -42,8 +42,10 @@ from colab_phase_c_archive import (  # noqa: E402
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    make_watchdog_run_id,
     mark_local_artifacts_verified,
     parse_sha_file,
+    read_vm_watchdog_run_id,
     run_1gb_probe,
     sanitize_log_file,
     sha256_file,
@@ -460,14 +462,17 @@ def main() -> int:
             subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v32-val.jsonl.gz"], env=env, check=True, timeout=180)
 
     overall_cap_s = 25200  # 7.0h hard backstop (releases ONLY once local artifacts are hash-verified)
-    verified_flag = "/content/v32_local_verified.flag"
-    watchdog_snippet = build_verified_watchdog_shell(
-        cap_s=overall_cap_s,
-        verified_flag=verified_flag,
-        pid_file="/content/vm_watchdog_v32.pid",
-        log_file="/content/vm_watchdog_v32.log",
-        label="v3.2",
-        mirror_log="/content/v32_vm.log",
+    run_id: str | None = read_vm_watchdog_run_id(env) if args.monitor_only else make_watchdog_run_id("v3.2")
+    watchdog_snippet = (
+        build_verified_watchdog_shell(
+            cap_s=overall_cap_s,
+            log_file="/content/vm_watchdog_v32.log",
+            label="v3.2",
+            run_id=run_id,
+            mirror_log="/content/v32_vm.log",
+        )
+        if not args.monitor_only
+        else ""
     )
     setup_cmd = f"""
 set -euo pipefail
@@ -946,7 +951,15 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
 
     # Mark local artifacts hash-verified AFTER VM post-checks finish so an expired watchdog
     # can neither race Phase 2 downloads nor terminate the VM mid-post-check.
-    mark_local_artifacts_verified(verified_flag, env)
+    effective_run_id = run_id or read_vm_watchdog_run_id(env)
+    if effective_run_id is not None:
+        mark_local_artifacts_verified(effective_run_id, env)
+    else:
+        print(
+            f"[{utc_now()}] [v3.2] WARN: could not read active VM watchdog run_id; "
+            "skipping verified flag write (proceeding to manifest/stop).",
+            flush=True,
+        )
 
     mpath = args.archive_dir / "manifest.json"
     existing_meta: dict = {}

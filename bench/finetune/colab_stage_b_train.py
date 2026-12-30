@@ -35,6 +35,7 @@ from colab_phase_c_archive import (  # noqa: E402
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    make_watchdog_run_id,
     mark_local_artifacts_verified,
     parse_sha_file,
     run_adapter_load_post_check,
@@ -78,13 +79,12 @@ def main() -> int:
         subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v31b-val.jsonl.gz"], env=env, check=True, timeout=180)
 
     overall_cap_s = 16200  # 4.5h hard backstop (releases ONLY once local artifacts are hash-verified)
-    verified_flag = "/content/v31b_local_verified.flag"
+    run_id = make_watchdog_run_id("stage-b-train")
     watchdog_snippet = build_verified_watchdog_shell(
         cap_s=overall_cap_s,
-        verified_flag=verified_flag,
-        pid_file="/content/vm_watchdog_v31b.pid",
         log_file="/content/vm_watchdog_v31b.log",
         label="Stage B train",
+        run_id=run_id,
     )
     setup_cmd = f"""
 set -euo pipefail
@@ -284,7 +284,7 @@ cat "$WORK_DIR/lightning_v31b_sha256.txt"
         "VM", "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v31b/best_lora", env
     )
     post_checks_passed = len(post_check_errors) == 0
-    mark_local_artifacts_verified(verified_flag, env)
+    mark_local_artifacts_verified(run_id, env)
 
     mpath = args.archive_dir / "manifest.json"
     existing_meta: dict = {}
