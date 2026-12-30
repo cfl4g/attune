@@ -30,6 +30,7 @@ from colab_phase_c_archive import (  # noqa: E402
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    log_hold_session,
     make_watchdog_run_id,
     parse_sha_file,
     run_1gb_probe,
@@ -60,7 +61,7 @@ def main() -> int:
     if not args.skip_probe:
         mb_s = run_1gb_probe(args.repo_root, env)
         if mb_s < 3.0:
-            print(f"[{utc_now()}] [stage-a] FATAL: download speed {mb_s:.2f} MiB/s < 3.0; holding VM.", flush=True)
+            log_hold_session("stage-a", f"download speed {mb_s:.2f} MiB/s < 3.0")
             return 6
 
     overall_cap_s = 14400  # 4.0h overtime warning threshold (warn-only; never auto-releases VM)
@@ -101,7 +102,7 @@ fi
 """
     rc = run_remote_bash(setup_cmd, env)
     if rc != 0:
-        print(f"[{utc_now()}] [stage-a] Setup failed rc={rc}; holding VM.", flush=True)
+        log_hold_session("stage-a", f"setup failed rc={rc}")
         return rc
 
     quants_str = " ".join(quants)
@@ -191,7 +192,7 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
 """
     rc = run_remote_bash(train_cmd, env, check_dataset_gate=True)
     if rc != 0:
-        print(f"[{utc_now()}] [stage-a] Training/export failed rc={rc}; holding VM.", flush=True)
+        log_hold_session("stage-a", f"training/export failed rc={rc}")
         return rc
 
     out_dir = args.archive_dir / "lightning-v3.1a"
@@ -200,6 +201,7 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
     shas = parse_sha_file(out_dir / "lightning_v31a_sha256.txt")
 
     if not download_and_verify("/content/work/lightning_v31a_bundle.tar.gz", out_dir / "lightning_v31a_bundle.tar.gz", shas["lightning_v31a_bundle.tar.gz"], env):
+        log_hold_session("stage-a", "bundle download/SHA-256 verification failed")
         return 5
     subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v31a_bundle.tar.gz"), "-C", str(out_dir)], check=True)
     (out_dir / "lightning_v31a_bundle.tar.gz").unlink(missing_ok=True)
@@ -211,6 +213,7 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
     check_min_free_gib(args.archive_dir, 15.0, "Lightning v3.1a GGUFs")
     for gname in gguf_names:
         if not download_and_verify(f"/content/work/gguf/{gname}", out_dir / gname, shas[gname], env):
+            log_hold_session("stage-a", f"GGUF {gname} download/SHA-256 verification failed")
             return 5
 
     adapter_ok, post_check_errors = run_adapter_load_post_check(

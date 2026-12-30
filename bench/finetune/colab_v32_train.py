@@ -43,6 +43,7 @@ from colab_phase_c_archive import (  # noqa: E402
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    log_hold_session,
     make_watchdog_run_id,
     parse_sha_file,
     read_vm_watchdog_run_id,
@@ -54,16 +55,27 @@ from colab_phase_c_archive import (  # noqa: E402
 )
 
 
-def acquire_a100_80gb(env: dict[str, str], max_hours: float = 24.0) -> str:
-    """Acquire a single SHAPE_HIGHMEM A100 80 GB session via Colab Public API."""
+def acquire_a100_80gb(env: dict[str, str], max_hours: float = 24.0) -> tuple[str, bool]:
+    """Acquire a single SHAPE_HIGHMEM A100 80 GB session.
+
+    Returns `(gpu_info, is_fresh_session)` where `is_fresh_session` is `True` only
+    when this call allocated a brand-new session (zero prior work on the VM).
+    """
     deadline = time.time() + max_hours * 3600.0
     attempt = 0
     backoff_429 = 600
 
-    # Ensure zero active sessions before starting
+    # Check whether SESSION already exists before allocating a fresh one
     sess_out = subprocess.run(
         ["colab", "sessions"], env=env, capture_output=True, text=True, timeout=45, check=False
     )
+    if sess_out.returncode != 0:
+        safe_err = TOKEN_URL_SCRUB_RE.sub(
+            "[REDACTED]", (sess_out.stdout or "") + "\n" + (sess_out.stderr or "")
+        ).strip()
+        raise RuntimeError(
+            f"colab sessions failed (rc={sess_out.returncode}); refusing to assume fresh session: {safe_err[-300:]}"
+        )
     if "No active sessions" not in (sess_out.stdout + sess_out.stderr) and SESSION in (
         sess_out.stdout + sess_out.stderr
     ):
@@ -114,7 +126,7 @@ def acquire_a100_80gb(env: dict[str, str], max_hours: float = 24.0) -> str:
                 mem_mib = int(m.group(1)) if m else 0
                 print(f"[{utc_now()}] [acquire] GPU detected: {gpu_line!r} ({mem_mib} MiB)", flush=True)
                 if mem_mib >= 75000:
-                    return gpu_line
+                    return gpu_line, True
                 print(
                     f"[{utc_now()}] [acquire] GPU memory {mem_mib} MiB < 75000 MiB (no fallback to 40 GB); releasing and retrying.",
                     flush=True,
@@ -166,9 +178,12 @@ def acquire_a100_80gb(env: dict[str, str], max_hours: float = 24.0) -> str:
     m = re.search(r"(\d+)\s*MiB", gpu_line)
     mem_mib = int(m.group(1)) if m else 0
     if mem_mib < 75000:
-        stop_session("existing_below_80gb")
-        raise RuntimeError(f"Existing session GPU {gpu_line!r} < 75000 MiB; stopped.")
-    return gpu_line
+        log_hold_session("acquire", f"existing session GPU {gpu_line!r} < 75000 MiB (or nvidia-smi unavailable)")
+        raise RuntimeError(
+            f"Existing session GPU {gpu_line!r} < 75000 MiB; holding session {SESSION} "
+            f"(stop manually when safe with: colab stop -s {SESSION})."
+        )
+    return gpu_line, False
 
 
 def run_vm_post_checks_detached(
@@ -438,15 +453,18 @@ def main() -> int:
         flush=True,
     )
 
-    gpu_info = acquire_a100_80gb(env)
-    print(f"[{utc_now()}] [v3.2] GPU_ALLOCATED: {gpu_info}", flush=True)
+    gpu_info, is_fresh_session = acquire_a100_80gb(env)
+    print(f"[{utc_now()}] [v3.2] GPU_ALLOCATED: {gpu_info} (fresh={is_fresh_session})", flush=True)
 
     probe_mb_s: float | None = args.probe_mib_s
     if not args.skip_probe:
         probe_mb_s = run_1gb_probe(args.repo_root, env)
         if probe_mb_s < 3.0:
-            print(f"[{utc_now()}] [v3.2] FATAL: download speed {probe_mb_s:.2f} MiB/s < 3.0; releasing GPU.", flush=True)
-            stop_session("v32_probe_too_slow")
+            if is_fresh_session:
+                print(f"[{utc_now()}] [v3.2] FATAL: download speed {probe_mb_s:.2f} MiB/s < 3.0 on fresh session; releasing GPU.", flush=True)
+                stop_session("v32_probe_too_slow")
+            else:
+                log_hold_session("v3.2", f"download speed {probe_mb_s:.2f} MiB/s < 3.0 on reused session")
             return 6
 
     if not args.skip_upload:
@@ -702,8 +720,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
                 break
             time.sleep(5)
         else:
-            print(f"[{utc_now()}] [v3.2] FATAL: failed to launch detached VM script; releasing GPU.", flush=True)
-            stop_session("v32_launch_failed")
+            log_hold_session("v3.2", "failed to confirm detached VM script launch")
             return 4
 
     # Poll /content/v32_vm.log and /content/v32_vm.rc purely over HTTP (immune to WebSocket drops)
@@ -859,11 +876,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
 
     local_vm_rc.unlink(missing_ok=True)
     if rc != 0:
-        print(
-            f"[{utc_now()}] [v3.2] VM script exited rc={rc}; HOLDING GPU for inspection/rescue "
-            "(in-VM 7h watchdog remains active; never release GPU on error).",
-            flush=True,
-        )
+        log_hold_session("v3.2", f"VM training/export script exited rc={rc}")
         return rc
 
     # Phase 2 (local): Download & SHA-256 verify ALL artifacts BEFORE any post-train checks,
@@ -888,7 +901,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
         shas["lightning_v32_adapters_logs.tar.gz"],
         env,
     ):
-        print(f"[{utc_now()}] [v3.2] ERROR: adapters/logs bundle download failed; HOLDING GPU.", flush=True)
+        log_hold_session("v3.2", "adapters/logs bundle download/SHA-256 verification failed")
         return 5
     subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v32_adapters_logs.tar.gz"), "-C", str(out_dir)], check=True)
     (out_dir / "lightning_v32_adapters_logs.tar.gz").unlink(missing_ok=True)
@@ -903,7 +916,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
         shas["lightning_v32_imatrix.tar.gz"],
         env,
     ):
-        print(f"[{utc_now()}] [v3.2] ERROR: imatrix download failed; HOLDING GPU.", flush=True)
+        log_hold_session("v3.2", "imatrix download/SHA-256 verification failed")
         return 5
     subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v32_imatrix.tar.gz"), "-C", str(out_dir)], check=True)
     (out_dir / "lightning_v32_imatrix.tar.gz").unlink(missing_ok=True)
@@ -912,7 +925,7 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
     check_min_free_gib(args.archive_dir, 15.0, "Lightning v3.2 GGUFs")
     for gname in gguf_files:
         if not download_and_verify(f"/content/work/gguf/{gname}", out_dir / gname, shas[gname], env):
-            print(f"[{utc_now()}] [v3.2] ERROR: GGUF {gname} download failed; HOLDING GPU.", flush=True)
+            log_hold_session("v3.2", f"GGUF {gname} download/SHA-256 verification failed")
             return 5
 
     print(f"[{utc_now()}] [v3.2] ALL ADAPTERS, LOGS, IMATRIX, AND GGUFS VERIFIED LOCALLY. Running Phase 3 VM checks...", flush=True)

@@ -211,6 +211,15 @@ def run_adapter_load_post_check(
     return False, [msg]
 
 
+def log_hold_session(tag: str, reason: str) -> None:
+    """Log that the session is intentionally held after a failure with the manual stop command."""
+    print(
+        f"[{utc_now()}] [{tag}] ERROR: {reason}; HOLDING session {SESSION} "
+        f"(release manually when safe with: colab stop -s {SESSION}).",
+        flush=True,
+    )
+
+
 def stop_session(reason: str) -> None:
     print(f"[{utc_now()}] [phase-c] Stopping Colab session {SESSION} ({reason})...", flush=True)
     subprocess.run(["colab", "stop", "-s", SESSION], env=env_with_path(), timeout=90, check=False)
@@ -527,7 +536,7 @@ def main() -> int:
     # Step 0: Prove 1 GiB resumable download path BEFORE spending training time
     mb_s = run_1gb_probe(args.repo_root, env)
     if mb_s < 3.0:
-        print(f"[{utc_now()}] [probe] FATAL: speed {mb_s:.2f} MiB/s < 3.0 MiB/s; holding VM for diagnosis.", flush=True)
+        log_hold_session("phase-c", f"download speed {mb_s:.2f} MiB/s < 3.0 MiB/s")
         return 6
 
     # Size overall backstop cap from measured download speed + training (~4h train + 4x download time, min 8h, max 12h)
@@ -605,7 +614,7 @@ PY
 """
     rc = run_remote_bash(setup_cmd, env)
     if rc != 0:
-        print(f"[{utc_now()}] [phase-c] Setup failed rc={rc}; holding VM.", flush=True)
+        log_hold_session("phase-c", f"setup failed rc={rc}")
         return rc
 
     # Step 2: Train Gemma 4 E4B v3 FIRST, verify adapter loads on base model, export GGUFs, download & verify!
@@ -674,7 +683,7 @@ cat "$WORK_DIR/e4b_sha256.txt"
 """
     rc = run_remote_bash(e4b_cmd, env, check_dataset_gate=True)
     if rc != 0:
-        print(f"[{utc_now()}] [phase-c] E4B training/export failed rc={rc}; holding VM.", flush=True)
+        log_hold_session("phase-c", f"E4B training/export failed rc={rc}")
         return rc
 
     # Download & verify ALL E4B artifacts BEFORE starting Lightning!
@@ -684,9 +693,11 @@ cat "$WORK_DIR/e4b_sha256.txt"
     e4b_shas = parse_sha_file(e4b_dir / "e4b_sha256.txt")
 
     if not download_and_verify("/content/work/env_provenance.json", args.archive_dir / "env_provenance.json", e4b_shas["env_provenance.json"], env):
+        log_hold_session("phase-c", "env_provenance.json download/verification failed")
         return 5
     # Adapter + splits + imatrix + logs FIRST!
     if not download_and_verify("/content/work/e4b_rerun1_bundle.tar.gz", e4b_dir / "e4b_rerun1_bundle.tar.gz", e4b_shas["e4b_rerun1_bundle.tar.gz"], env):
+        log_hold_session("phase-c", "e4b_rerun1_bundle.tar.gz download/verification failed")
         return 5
     # Extract E4B bundle directly into e4b-rerun1/ and sanitize logs
     subprocess.run(["tar", "-xzf", str(e4b_dir / "e4b_rerun1_bundle.tar.gz"), "-C", str(e4b_dir)], check=True)
@@ -697,6 +708,7 @@ cat "$WORK_DIR/e4b_sha256.txt"
     check_min_free_gib(args.archive_dir, 25.0, "E4B GGUFs")
     for gname in e4b_gguf_names:
         if not download_and_verify(f"/content/work/gguf/{gname}", e4b_dir / gname, e4b_shas[gname], env):
+            log_hold_session("phase-c", f"{gname} download/verification failed")
             return 5
     post_check_errors: list[str] = []
     e4b_adapter_ok, e4b_errs = run_adapter_load_post_check(
@@ -802,7 +814,7 @@ cat "$WORK_DIR/lightning_sha256.txt"
 """
         rc = run_remote_bash(lgt_cmd, env, check_dataset_gate=True)
         if rc != 0:
-            print(f"[{utc_now()}] [phase-c] Lightning rerun failed rc={rc}; E4B is ALREADY verified on Mac; holding VM.", flush=True)
+            log_hold_session("phase-c", f"Lightning rerun failed rc={rc}; E4B is already verified on Mac")
             return rc
 
         lgt_dir = args.archive_dir / "lightning-rerun1"
@@ -811,6 +823,7 @@ cat "$WORK_DIR/lightning_sha256.txt"
         lgt_shas = parse_sha_file(lgt_dir / "lightning_sha256.txt")
 
         if not download_and_verify("/content/work/lightning_rerun1_bundle.tar.gz", lgt_dir / "lightning_rerun1_bundle.tar.gz", lgt_shas["lightning_rerun1_bundle.tar.gz"], env):
+            log_hold_session("phase-c", "lightning_rerun1_bundle.tar.gz download/verification failed")
             return 5
         subprocess.run(["tar", "-xzf", str(lgt_dir / "lightning_rerun1_bundle.tar.gz"), "-C", str(lgt_dir)], check=True)
         (lgt_dir / "lightning_rerun1_bundle.tar.gz").unlink(missing_ok=True)
@@ -820,6 +833,7 @@ cat "$WORK_DIR/lightning_sha256.txt"
         check_min_free_gib(args.archive_dir, 12.0, "Lightning GGUFs")
         for gname in lgt_gguf_names:
             if not download_and_verify(f"/content/work/gguf/{gname}", lgt_dir / gname, lgt_shas[gname], env):
+                log_hold_session("phase-c", f"{gname} download/verification failed")
                 return 5
         lgt_adapter_ok, lgt_errs = run_adapter_load_post_check(
             "Lightning", "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v3/best_lora", env

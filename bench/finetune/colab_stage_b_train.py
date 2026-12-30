@@ -35,6 +35,7 @@ from colab_phase_c_archive import (  # noqa: E402
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    log_hold_session,
     make_watchdog_run_id,
     parse_sha_file,
     run_adapter_load_post_check,
@@ -128,8 +129,7 @@ PY
 """
     rc = run_remote_bash(setup_cmd, env)
     if rc != 0:
-        print(f"[{utc_now()}] [v3.1b] Setup failed rc={rc}; releasing GPU.", flush=True)
-        stop_session("v31b_setup_failed")
+        log_hold_session("v3.1b", f"setup failed on reused session rc={rc}")
         return rc
 
     quants_str = " ".join(quants)
@@ -244,7 +244,7 @@ cat "$WORK_DIR/lightning_v31b_sha256.txt"
 """
     rc = run_remote_bash(train_cmd, env, check_dataset_gate=True)
     if rc != 0:
-        print(f"[{utc_now()}] [v3.1b] Training/export failed rc={rc}; HOLDING GPU for inspection/rescue.", flush=True)
+        log_hold_session("v3.1b", f"training/export failed rc={rc}")
         return rc
 
     out_dir = args.archive_dir / "lightning-v3.1b"
@@ -263,7 +263,7 @@ cat "$WORK_DIR/lightning_v31b_sha256.txt"
         shas["lightning_v31b_bundle.tar.gz"],
         env,
     ):
-        print(f"[{utc_now()}] [v3.1b] ERROR: bundle download failed; HOLDING GPU.", flush=True)
+        log_hold_session("v3.1b", "bundle download/SHA-256 verification failed")
         return 5
     subprocess.run(["tar", "-xzf", str(out_dir / "lightning_v31b_bundle.tar.gz"), "-C", str(out_dir)], check=True)
     (out_dir / "lightning_v31b_bundle.tar.gz").unlink(missing_ok=True)
@@ -276,7 +276,7 @@ cat "$WORK_DIR/lightning_v31b_sha256.txt"
     check_min_free_gib(args.archive_dir, 15.0, "Lightning v3.1b GGUFs")
     for gname in gguf_files:
         if not download_and_verify(f"/content/work/gguf/{gname}", out_dir / gname, shas[gname], env):
-            print(f"[{utc_now()}] [v3.1b] ERROR: GGUF {gname} download failed; HOLDING GPU.", flush=True)
+            log_hold_session("v3.1b", f"GGUF {gname} download/SHA-256 verification failed")
             return 5
 
     adapter_ok, post_check_errors = run_adapter_load_post_check(

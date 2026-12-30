@@ -457,7 +457,7 @@ class TestColabV32Durability(unittest.TestCase):
         with (
             mock.patch.object(sys, "argv", argv),
             mock.patch.object(colab_v32_train.subprocess, "check_output", return_value="abc123def456\n"),
-            mock.patch.object(colab_v32_train, "acquire_a100_80gb", return_value="NVIDIA A100-SXM4-80GB, 81920 MiB"),
+            mock.patch.object(colab_v32_train, "acquire_a100_80gb", return_value=("NVIDIA A100-SXM4-80GB, 81920 MiB", False)),
             mock.patch.object(colab_v32_train.subprocess, "run", side_effect=fake_subproc_run),
             mock.patch.object(colab_v32_train, "download_and_verify", side_effect=fake_dl_verify),
             mock.patch.object(colab_v32_train, "check_min_free_gib", return_value=None),
@@ -800,6 +800,164 @@ class TestColabV32Durability(unittest.TestCase):
                     m_stop.assert_called_once_with("stage_b_labels_ready_for_review")
                 else:
                     m_stop.assert_not_called()
+
+    def test_stage_b_generation_failure_after_partial_output_holds_session(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            finetune_zip = root / "finetune.zip"
+            finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+            export_bin = root / "export-prompts"
+            export_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+            def fake_remote_bash(cmd, env, **kwargs):
+                if "generate-stateful" in cmd:
+                    # Simulate stage_b_dataset.py failing mid-run after writing partial corpus lines
+                    return 1
+                return 0
+
+            argv = [
+                "colab_stage_b_label.py",
+                "--repo-root", str(root),
+                "--out-dir", str(out_dir),
+                "--finetune-zip", str(finetune_zip),
+                "--export-bin", str(export_bin),
+                "--skip-dev",
+            ]
+            buf = io.StringIO()
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(colab_stage_b_label.subprocess, "run", return_value=subprocess.CompletedProcess(["colab"], 0, stdout="", stderr="")),
+                mock.patch.object(colab_stage_b_label, "run_remote_bash", side_effect=fake_remote_bash),
+                mock.patch.object(colab_stage_b_label, "stop_session") as m_stop,
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = colab_stage_b_label.main()
+            self.assertEqual(rc, 1)
+            self.assertIn(f"colab stop -s {colab_phase_c_archive.SESSION}", buf.getvalue())
+            m_stop.assert_not_called()
+
+    def test_failure_on_reused_session_holds_without_releasing(self) -> None:
+        # 1. Stage B --reuse-vm failure holds without calling stop_session
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            finetune_zip = root / "finetune.zip"
+            finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+            export_bin = root / "export-prompts"
+            export_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+            argv = [
+                "colab_stage_b_label.py",
+                "--repo-root", str(root),
+                "--out-dir", str(out_dir),
+                "--finetune-zip", str(finetune_zip),
+                "--export-bin", str(export_bin),
+                "--reuse-vm",
+                "--skip-dev",
+            ]
+            buf = io.StringIO()
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(colab_stage_b_label.subprocess, "run", return_value=subprocess.CompletedProcess(["colab"], 0, stdout="", stderr="")),
+                mock.patch.object(colab_stage_b_label, "run_remote_bash", return_value=7),
+                mock.patch.object(colab_stage_b_label, "stop_session") as m_stop,
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = colab_stage_b_label.main()
+            self.assertEqual(rc, 7)
+            self.assertIn(f"colab stop -s {colab_phase_c_archive.SESSION}", buf.getvalue())
+            m_stop.assert_not_called()
+
+        # 2. v3.2 existing/reused session with GPU < 75 GiB holds without calling stop_session
+        def fake_existing_40gb(cmd, **kwargs):
+            if cmd[:2] == ["colab", "sessions"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"active: {colab_phase_c_archive.SESSION}\n", stderr="")
+            if cmd[:2] == ["colab", "exec"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="NVIDIA A100-SXM4-40GB, 40960 MiB\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        buf2 = io.StringIO()
+        with (
+            mock.patch.object(colab_v32_train.subprocess, "run", side_effect=fake_existing_40gb),
+            mock.patch.object(colab_v32_train, "stop_session") as m_stop2,
+            contextlib.redirect_stdout(buf2),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                colab_v32_train.acquire_a100_80gb({})
+        self.assertIn(f"colab stop -s {colab_phase_c_archive.SESSION}", str(ctx.exception))
+        self.assertIn(f"colab stop -s {colab_phase_c_archive.SESSION}", buf2.getvalue())
+        m_stop2.assert_not_called()
+
+        # 3. v3.2 slow download probe holds on a reused session, releases only on a fresh session
+        for is_fresh, expect_stop in ((False, False), (True, True)):
+            with self.subTest(is_fresh=is_fresh), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                archive_dir = root / "archive"
+                archive_dir.mkdir()
+                train_jsonl, val_jsonl, finetune_zip = root / "train.jsonl", root / "val.jsonl", root / "finetune.zip"
+                train_jsonl.write_text('{"a":1}\n', encoding="utf-8")
+                val_jsonl.write_text('{"a":2}\n', encoding="utf-8")
+                finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+                argv = [
+                    "colab_v32_train.py",
+                    "--repo-root", str(root),
+                    "--archive-dir", str(archive_dir),
+                    "--train-jsonl", str(train_jsonl),
+                    "--val-jsonl", str(val_jsonl),
+                    "--finetune-zip", str(finetune_zip),
+                ]
+                buf3 = io.StringIO()
+                with (
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(colab_v32_train.subprocess, "check_output", return_value="abc123def456\n"),
+                    mock.patch.object(colab_v32_train, "acquire_a100_80gb", return_value=("NVIDIA A100-SXM4-80GB, 81920 MiB", is_fresh)),
+                    mock.patch.object(colab_v32_train, "run_1gb_probe", return_value=1.2),
+                    mock.patch.object(colab_v32_train, "stop_session") as m_stop3,
+                    contextlib.redirect_stdout(buf3),
+                ):
+                    rc = colab_v32_train.main()
+                self.assertEqual(rc, 6)
+                if expect_stop:
+                    m_stop3.assert_called_once_with("v32_probe_too_slow")
+                else:
+                    m_stop3.assert_not_called()
+                    self.assertIn(f"colab stop -s {colab_phase_c_archive.SESSION}", buf3.getvalue())
+
+        # 4. Stage B train setup failure on reused session holds without calling stop_session
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive_dir = root / "archive"
+            archive_dir.mkdir()
+            train_jsonl, val_jsonl, finetune_zip = root / "train.jsonl", root / "val.jsonl", root / "finetune.zip"
+            train_jsonl.write_text('{"a":1}\n', encoding="utf-8")
+            val_jsonl.write_text('{"a":2}\n', encoding="utf-8")
+            finetune_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+            argv = [
+                "colab_stage_b_train.py",
+                "--repo-root", str(root),
+                "--archive-dir", str(archive_dir),
+                "--train-jsonl", str(train_jsonl),
+                "--val-jsonl", str(val_jsonl),
+                "--finetune-zip", str(finetune_zip),
+            ]
+            buf4 = io.StringIO()
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.object(colab_stage_b_train.subprocess, "check_output", return_value="deadbeef\n"),
+                mock.patch.object(colab_stage_b_train.subprocess, "run", return_value=subprocess.CompletedProcess(["colab"], 0, stdout="", stderr="")),
+                mock.patch.object(colab_stage_b_train, "run_remote_bash", return_value=2),
+                mock.patch.object(colab_stage_b_train, "stop_session") as m_stop4,
+                contextlib.redirect_stdout(buf4),
+            ):
+                rc = colab_stage_b_train.main()
+            self.assertEqual(rc, 2)
+            self.assertIn(f"colab stop -s {colab_phase_c_archive.SESSION}", buf4.getvalue())
+            m_stop4.assert_not_called()
 
 
 class TestPublicRepoHygiene(unittest.TestCase):

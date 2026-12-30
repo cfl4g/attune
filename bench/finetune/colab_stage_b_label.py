@@ -33,6 +33,7 @@ from colab_phase_c_archive import (  # noqa: E402
     can_monitor_release_session,
     download_and_verify,
     env_with_path,
+    log_hold_session,
     make_watchdog_run_id,
     parse_sha_file,
     read_vm_watchdog_run_id,
@@ -346,8 +347,7 @@ echo "REUSE_VM_OK"
 """
         rc = run_remote_bash(reuse_cmd, env)
         if rc != 0:
-            print(f"[{utc_now()}] [stage-b] Warm VM reuse failed rc={rc}; releasing GPU.", flush=True)
-            stop_session("stage_b_reuse_failed")
+            log_hold_session("stage-b", f"warm VM reuse failed rc={rc}")
             return rc
     else:
         boot_cmd = f"""
@@ -403,15 +403,7 @@ echo "TEACHER_31B_READY_61_61"
 """
         rc = run_remote_bash(boot_cmd, env)
         if rc != 0:
-            if args.keep_session:
-                print(
-                    f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; holding VM for fix/retry "
-                    f"(release manually when done with: colab stop -s {SESSION}).",
-                    flush=True,
-                )
-            else:
-                print(f"[{utc_now()}] [stage-b] Teacher boot failed rc={rc}; releasing GPU.", flush=True)
-                stop_session("stage_b_boot_failed")
+            log_hold_session("stage-b", f"teacher boot failed rc={rc}")
             return rc
 
     # Step 1: Score 31B teacher on hand-labelled dev_en_da_v31_v2.json FIRST!
@@ -432,7 +424,7 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
 """
         rc = run_remote_bash(dev_cmd, env)
         if rc != 0:
-            stop_session("stage_b_dev_score_failed")
+            log_hold_session("stage-b", f"teacher dev scoring failed rc={rc}")
             return rc
         dev_sha_path = args.out_dir / "teacher_dev_scores.sha256"
         dl_sha = subprocess.run(
@@ -452,10 +444,7 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
             expected_dev_sha,
             env,
         ):
-            print(
-                f"[{utc_now()}] [stage-b] ERROR: teacher_dev_scores.json SHA-256 verification failed; HOLDING GPU.",
-                flush=True,
-            )
+            log_hold_session("stage-b", "teacher_dev_scores.json SHA-256 verification failed")
             return 5
         dev_scores = json.loads(local_dev_scores.read_text(encoding="utf-8"))
         weak = {k: v for k, v in dev_scores["summary"].items() if v["acc"] < args.min_dev_acc}
@@ -485,13 +474,13 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
                 subprocess.run(["colab", "upload", "-s", SESSION, str(req_gz), "/content/work/stage_b/v31-stateful-requests.jsonl.gz"], env=env, check=True, timeout=180)
             rc = run_remote_bash("set -euo pipefail; gunzip -f /content/work/stage_b/v31-stateful-requests.jsonl.gz; wc -l /content/work/stage_b/v31-stateful-corpus.jsonl /content/work/stage_b/v31-stateful-requests.jsonl", env)
             if rc != 0:
-                stop_session("stage_b_upload_existing_failed")
+                log_hold_session("stage-b", f"upload/decompress of existing Stage B inputs failed rc={rc}")
                 return rc
-        except Exception:
-            stop_session("stage_b_skip_generate_failed")
+        except Exception as exc:
+            log_hold_session("stage-b", f"--skip-generate preparation failed: {exc}")
             raise
     else:
-        # Step 2: Generate 80 stateful EN+DA meetings on 31B, download to Mac, check overlap & export Rust requests locally!
+        # Step 2: Generate 80 stateful EN+DA meetings on 31B, download locally, check overlap & export Rust requests!
         gen_cmd = f"""
 set -euo pipefail
 python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-stateful \
@@ -504,12 +493,12 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-statefu
 """
         rc = run_remote_bash(gen_cmd, env)
         if rc != 0:
-            stop_session("stage_b_generate_failed")
+            log_hold_session("stage-b", f"corpus generation failed rc={rc} (partial corpus may exist on VM)")
             return rc
 
         subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b/v31-stateful-corpus.jsonl", str(local_corpus)], env=env, check=True, timeout=120)
 
-        # Local gate-fixture overlap check + exact Rust stateful export on Mac
+        # Local gate-fixture overlap check + exact Rust stateful export
         try:
             subprocess.run([sys.executable, str(HERE / "check_overlap.py"), str(local_corpus)], check=True)
             meetings_list = [json.loads(l) for l in local_corpus.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -518,8 +507,8 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py generate-statefu
             subprocess.run([str(args.export_bin), str(corpus_json), f"--out={local_reqs}"], check=True)
             corpus_json.unlink(missing_ok=True)
             subprocess.run(["colab", "upload", "-s", SESSION, str(local_reqs), "/content/work/stage_b/v31-stateful-requests.jsonl"], env=env, check=True, timeout=300)
-        except Exception:
-            stop_session("stage_b_local_export_or_overlap_failed")
+        except Exception as exc:
+            log_hold_session("stage-b", f"local export or overlap check failed after corpus generation: {exc}")
             raise
 
     # Seed any partial local cache on VM for seamless resume
@@ -593,7 +582,7 @@ echo "DETACHED_PID=$(cat /content/work/stage_b_detached.pid)"
 """
     rc = run_remote_bash(launch_cmd, env)
     if rc != 0:
-        stop_session("stage_b_launch_detached_failed")
+        log_hold_session("stage-b", f"detached labelling launch failed rc={rc}")
         return rc
 
     return _monitor_and_finish(args, env, labels_dir, v2_out, has_v2_queue, run_id=run_id)
