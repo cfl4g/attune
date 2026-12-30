@@ -29,11 +29,11 @@ sys.path.insert(0, str(HERE))
 from colab_phase_c_archive import (  # noqa: E402
     LLAMA_COMMIT,
     SESSION,
-    build_verified_watchdog_shell,
+    build_overtime_watchdog_shell,
+    can_monitor_release_session,
     download_and_verify,
     env_with_path,
     make_watchdog_run_id,
-    mark_local_artifacts_verified,
     parse_sha_file,
     read_vm_watchdog_run_id,
     run_remote_bash,
@@ -156,6 +156,9 @@ def _monitor_and_finish(
         )
         return final_rc
 
+    # For --monitor-only, snapshot the active run_id BEFORE downloading so release is
+    # authorized only if the same run is still active on the VM immediately before release.
+    monitor_pre_download_run_id = read_vm_watchdog_run_id(env) if run_id is None else run_id
     sha_file = args.out_dir / "stage_b_sha256.txt"
     subprocess.run(
         ["colab", "download", "-s", SESSION, "/content/work/stage_b_sha256.txt", str(sha_file)],
@@ -199,15 +202,6 @@ def _monitor_and_finish(
     if tlog.exists():
         sanitize_log_file(tlog)
 
-    effective_run_id = run_id or read_vm_watchdog_run_id(env)
-    if effective_run_id is not None:
-        mark_local_artifacts_verified(effective_run_id, env)
-    else:
-        print(
-            f"[{utc_now()}] [stage-b] WARN: could not read active VM watchdog run_id; "
-            "skipping verified flag write (proceeding directly to stop_session).",
-            flush=True,
-        )
     post_check_errors: list[str] = []
     ok_files = [p for p in sorted(labels_dir.glob("*.jsonl")) if not p.name.endswith((".conflicts.jsonl", ".rejected.jsonl"))]
     if not ok_files:
@@ -240,19 +234,33 @@ def _monitor_and_finish(
         encoding="utf-8",
     )
 
-    stop_session(
-        "stage_b_labels_ready_for_review"
-        if post_checks_passed
-        else "stage_b_labels_downloaded_overlap_check_failed"
-    )
-    subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
-    subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
+    released_gpu = False
+    if run_id is None and not can_monitor_release_session(monitor_pre_download_run_id, env):
+        print(
+            f"[{utc_now()}] [stage-b] WARN: --monitor-only refusing to release session {SESSION} "
+            f"(VM run_id missing or changed from {monitor_pre_download_run_id!r}); stop manually if safe.",
+            flush=True,
+        )
+    else:
+        stop_session(
+            "stage_b_labels_ready_for_review"
+            if post_checks_passed
+            else "stage_b_labels_downloaded_overlap_check_failed"
+        )
+        released_gpu = True
+        subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
+        subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
     if post_checks_passed:
-        print(f"[{utc_now()}] STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED", flush=True)
+        print(
+            f"[{utc_now()}] "
+            + ("STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED" if released_gpu else "STAGE_B_LABELS_COMPLETE_GPU_KEPT"),
+            flush=True,
+        )
         return 0
+    gpu_status = "GPU released" if released_gpu else "GPU kept"
     print(
         f"[{utc_now()}] STAGE_B_LABELS_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
-        "(labels verified and kept; GPU released)",
+        f"(labels verified and kept; {gpu_status})",
         flush=True,
     )
     return 9
@@ -300,9 +308,9 @@ def main() -> int:
     subprocess.run(["colab", "upload", "-s", SESSION, str(dev_reqs), "/content/dev_en_da_v31_requests.jsonl"], env=env, check=True, timeout=180)
 
     # Setup VM, build llama-server CUDA, download 31B Q8_0, verify 61/61 GPU offload
-    cap_s = 1800 if (args.dev_only and args.keep_session) else 28800  # 30m dev-hold or 8h hard backstop
+    cap_s = 1800 if (args.dev_only and args.keep_session) else 28800  # 30m dev-hold warning or 8h warning
     run_id = make_watchdog_run_id("stage-b-label")
-    watchdog_snippet = build_verified_watchdog_shell(
+    watchdog_snippet = build_overtime_watchdog_shell(
         cap_s=cap_s,
         log_file="/content/vm_watchdog_stage_b.log",
         label="Stage B",
@@ -445,8 +453,7 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
             env,
         ):
             print(
-                f"[{utc_now()}] [stage-b] ERROR: teacher_dev_scores.json SHA-256 verification failed; "
-                "HOLDING GPU without setting verified flag.",
+                f"[{utc_now()}] [stage-b] ERROR: teacher_dev_scores.json SHA-256 verification failed; HOLDING GPU.",
                 flush=True,
             )
             return 5
@@ -454,9 +461,12 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
         weak = {k: v for k, v in dev_scores["summary"].items() if v["acc"] < args.min_dev_acc}
         print(f"[{utc_now()}] [stage-b] Teacher dev scores SHA-256 verified and saved; tasks below {args.min_dev_acc}: {list(weak.keys())}", flush=True)
         if args.dev_only:
-            mark_local_artifacts_verified(run_id, env)
             if args.keep_session:
-                print(f"[{utc_now()}] [stage-b] --dev-only --keep-session: dev scores hash-verified locally; holding warm 31B VM (30m failsafe).", flush=True)
+                print(
+                    f"[{utc_now()}] [stage-b] --dev-only --keep-session: dev scores hash-verified locally; "
+                    f"holding warm 31B VM (stop manually when done: colab stop -s {SESSION}).",
+                    flush=True,
+                )
             else:
                 stop_session("stage_b_dev_only_done")
             return 0

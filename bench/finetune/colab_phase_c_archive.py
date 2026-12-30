@@ -34,25 +34,7 @@ from pathlib import Path
 
 SESSION = "attune-v3-label"
 LLAMA_COMMIT = "3ab385146cad1a374dadc40e042dcc50edceb046"
-WATCHDOG_PID_FILE = "/content/vm_watchdog.pid"
 WATCHDOG_RUN_ID_FILE = "/content/vm_watchdog.run_id"
-WATCHDOG_VERIFIED_FLAG = "/content/vm_local_verified.flag"
-LEGACY_WATCHDOG_PID_FILES: tuple[str, ...] = (
-    "/content/vm_watchdog_archive.pid",
-    "/content/vm_watchdog_stage_a.pid",
-    "/content/vm_watchdog_stage_b.pid",
-    "/content/vm_watchdog_v2_repro.pid",
-    "/content/vm_watchdog_v31b.pid",
-    "/content/vm_watchdog_v32.pid",
-)
-LEGACY_WATCHDOG_FLAGS: tuple[str, ...] = (
-    "/content/phase_c_local_verified.flag",
-    "/content/v31a_local_verified.flag",
-    "/content/stage_b_local_verified.flag",
-    "/content/v2_repro_local_verified.flag",
-    "/content/v31b_local_verified.flag",
-    "/content/v32_local_verified.flag",
-)
 TOKEN_URL_SCRUB_RE = re.compile(
     r"(https://[0-9]+-gpu-[^\s'\"<>]+|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|ya29\.[A-Za-z0-9._-]{20,})"
 )
@@ -99,7 +81,7 @@ def _validate_watchdog_run_id(run_id: str) -> str:
     return cleaned
 
 
-def build_verified_watchdog_shell(
+def build_overtime_watchdog_shell(
     cap_s: int | float,
     log_file: str,
     label: str,
@@ -107,84 +89,45 @@ def build_verified_watchdog_shell(
     session: str = SESSION,
     warn_interval_s: int | float = 300,
     mirror_log: str | None = None,
-    pid_file: str = WATCHDOG_PID_FILE,
     run_id_file: str = WATCHDOG_RUN_ID_FILE,
-    verified_flag: str = WATCHDOG_VERIFIED_FLAG,
-    legacy_pid_files: tuple[str, ...] = LEGACY_WATCHDOG_PID_FILES,
-    legacy_flags: tuple[str, ...] = LEGACY_WATCHDOG_FLAGS,
 ) -> str:
-    """Return a bash snippet starting a session-wide VM watchdog gated by a run-ID flag.
+    """Return a bash snippet starting a warn-only VM overtime watchdog.
 
-    Before any new work starts:
-      1. Clears EVERY earlier verified flag (both the session-wide flag and all
-         legacy per-runner flags) before tearing down earlier watchdogs.
-      2. Stops EVERY earlier watchdog (both the session-wide PID file and all
-         legacy per-runner PID files, validating positive integer PIDs) and removes
-         those PID files.
-      3. Records `run_id` in `run_id_file` and launches the new watchdog.
-
-    At cap expiry, the watchdog releases the VM ONLY if `verified_flag` exists AND
-    contains the exact line `run_id=<run_id>` matching THIS run. Otherwise it keeps
-    the session alive and emits repeated warnings with the session name, elapsed
-    time, and manual release command.
+    Never releases the VM and never kills PIDs from files. Writes `run_id`
+    atomically to `run_id_file`; any older watchdog exits on its next loop
+    once `run_id_file` no longer matches its own `run_id`. After `cap_s`,
+    emits repeated warnings with the session name, elapsed time, and manual
+    stop command until superseded or stopped by the operator.
     """
     effective_run_id = _validate_watchdog_run_id(run_id) if run_id is not None else make_watchdog_run_id(label)
-    q_flag = shlex.quote(verified_flag)
-    q_pid = shlex.quote(pid_file)
     q_run_id_file = shlex.quote(run_id_file)
+    q_run_id_tmp = shlex.quote(f"{run_id_file}.tmp")
     q_run_id = shlex.quote(effective_run_id)
     q_log = shlex.quote(log_file)
     q_label = shlex.quote(label)
     q_session = shlex.quote(session)
-    all_pids = " ".join(shlex.quote(p) for p in dict.fromkeys((pid_file, *legacy_pid_files)))
-    all_flags = " ".join(shlex.quote(f) for f in dict.fromkeys((verified_flag, *legacy_flags)))
     mirror_line = f'  echo "$msg" >> {shlex.quote(mirror_log)} 2>/dev/null || true\n' if mirror_log else ""
     return (
-        f"rm -f {all_flags} {q_run_id_file}\n"
-        f"for _wd_pf in {all_pids}; do\n"
-        f'  if [ -f "$_wd_pf" ]; then\n'
-        f'    _wd_old_pid=$(cat "$_wd_pf" 2>/dev/null || true)\n'
-        f'    case "$_wd_old_pid" in\n'
-        f"      ''|*[!0-9]*|0) ;;\n"
-        f"      *)\n"
-        f'        kill -TERM "$_wd_old_pid" 2>/dev/null || true\n'
-        f'        kill -KILL "$_wd_old_pid" 2>/dev/null || true\n'
-        f"        ;;\n"
-        f"    esac\n"
-        f'    rm -f "$_wd_pf"\n'
-        f"  fi\n"
-        f"done\n"
-        f"printf '%s\\n' {q_run_id} > {q_run_id_file}\n"
-        f"self_unassign() {{\n"
-        f'  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then\n'
-        f'    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true\n'
-        f"  else\n"
-        f"    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true\n"
-        f"  fi\n"
-        f"}}\n"
+        f"printf '%s\\n' {q_run_id} > {q_run_id_tmp} && mv -f {q_run_id_tmp} {q_run_id_file}\n"
         f"(\n"
         f"  wd_label={q_label}\n"
         f"  wd_session={q_session}\n"
         f"  wd_run_id={q_run_id}\n"
-        f"  wd_flag={q_flag}\n"
+        f"  wd_run_id_file={q_run_id_file}\n"
         f"  start_ts=$(date +%s)\n"
         f"  sleep {cap_s}\n"
         f"  while true; do\n"
-        f"    elapsed=$(( $(date +%s) - start_ts ))\n"
-        f'    if [ -f "$wd_flag" ] && grep -qxF "run_id=${{wd_run_id}}" "$wd_flag" 2>/dev/null; then\n'
-        f'      msg="[vm-watchdog] ${{wd_label}} (run_id=${{wd_run_id}}) cap reached (${{elapsed}}s elapsed); local artifacts are hash-verified — releasing session ${{wd_session}}."\n'
-        f'      echo "$msg"\n'
-        f"{mirror_line}"
-        f"      self_unassign\n"
+        f'    cur_id=$(cat "$wd_run_id_file" 2>/dev/null || true)\n'
+        f'    if [ "$cur_id" != "$wd_run_id" ]; then\n'
         f"      exit 0\n"
         f"    fi\n"
-        f'    msg="[vm-watchdog] WARNING: ${{wd_label}} (run_id=${{wd_run_id}}) cap reached (${{elapsed}}s elapsed) for session ${{wd_session}}, but local artifacts are NOT hash-verified yet. Keeping session alive; release manually when safe with: colab stop -s ${{wd_session}}"\n'
+        f"    elapsed=$(( $(date +%s) - start_ts ))\n"
+        f'    msg="[vm-watchdog] WARNING: ${{wd_label}} (run_id=${{wd_run_id}}) cap reached (${{elapsed}}s elapsed) for session ${{wd_session}}. Session stays active and continues using compute credit until stopped manually: colab stop -s ${{wd_session}}"\n'
         f'    echo "$msg"\n'
         f"{mirror_line}"
         f"    sleep {warn_interval_s}\n"
         f"  done\n"
         f") >>{q_log} 2>&1 &\n"
-        f"echo $! > {q_pid}\n"
     )
 
 
@@ -193,7 +136,7 @@ def read_vm_watchdog_run_id(
     run_id_file: str = WATCHDOG_RUN_ID_FILE,
     session: str = SESSION,
 ) -> str | None:
-    """Read the active VM watchdog's run_id (used by --monitor-only sessions)."""
+    """Read the active session run_id from the VM."""
     try:
         with tempfile.TemporaryDirectory() as td:
             local_p = Path(td) / "vm_watchdog.run_id"
@@ -214,45 +157,17 @@ def read_vm_watchdog_run_id(
     return None
 
 
-def mark_local_artifacts_verified(
-    run_id: str,
+def can_monitor_release_session(
+    initial_run_id: str | None,
     env: dict[str, str],
-    verified_flag: str = WATCHDOG_VERIFIED_FLAG,
+    run_id_file: str = WATCHDOG_RUN_ID_FILE,
     session: str = SESSION,
 ) -> bool:
-    """Write the run-scoped VM verified marker ONLY after local SHA-256 verification succeeds."""
-    clean_run_id = _validate_watchdog_run_id(run_id)
-    payload = f"run_id={clean_run_id}\nverified_at_utc={utc_now()}\n"
-    try:
-        with tempfile.TemporaryDirectory() as td:
-            local_flag = Path(td) / "verified.flag"
-            local_flag.write_text(payload, encoding="utf-8")
-            res = subprocess.run(
-                ["colab", "upload", "-s", session, str(local_flag), verified_flag],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-            if res.returncode == 0:
-                return True
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        print(f"[{utc_now()}] [verify] WARN: colab upload of {verified_flag} failed ({exc}); falling back to colab exec.", flush=True)
-    try:
-        fallback = subprocess.run(
-            ["colab", "exec", "-s", session, "--timeout", "0"],
-            input=f"import pathlib; pathlib.Path({verified_flag!r}).write_text({payload!r}, encoding='utf-8')\n",
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        return fallback.returncode == 0
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        print(f"[{utc_now()}] [verify] WARN: failed to mark {verified_flag} on VM ({exc}); proceeding with local manifest/stop.", flush=True)
+    """Authorize a --monitor-only release ONLY if the VM run_id is unchanged from pre-download to now."""
+    if not initial_run_id:
         return False
+    current_run_id = read_vm_watchdog_run_id(env, run_id_file=run_id_file, session=session)
+    return current_run_id == initial_run_id
 
 
 def run_adapter_load_post_check(
@@ -625,7 +540,7 @@ def main() -> int:
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.filtered_tar), "/content/v3-cache-filtered.tar.gz"], env=env, check=True, timeout=180)
 
     run_id = make_watchdog_run_id("phase-c-archive")
-    watchdog_snippet = build_verified_watchdog_shell(
+    watchdog_snippet = build_overtime_watchdog_shell(
         cap_s=overall_cap_s,
         log_file="/content/vm_watchdog_archive.log",
         label="Phase C archive",
@@ -912,7 +827,6 @@ cat "$WORK_DIR/lightning_sha256.txt"
         post_check_errors.extend(lgt_errs)
         print(f"[{utc_now()}] [phase-c] LIGHTNING RERUN1 100% VERIFIED LOCALLY!", flush=True)
 
-    mark_local_artifacts_verified(run_id, env)
     post_checks_passed = len(post_check_errors) == 0
 
     # Step 4: Build & verify manifest.json across entire archive BEFORE releasing GPU!

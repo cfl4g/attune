@@ -56,3 +56,7 @@ The live decision model (`/v1/systemone`) pipeline lives beside its benchmark ha
    ```
    Python scripts load exact prompts and `prompt_sha256` hashes through `bench/finetune/common/rust_prompts.py` (requires a repo checkout with `cargo`, or `ATTUNE_EXPORT_PROMPTS_BIN` pointing to a matching `export-prompts` binary).
 3. **Upload to Colab:** run `bench/finetune/pack.sh` to refresh `target/finetune.zip`.
+
+## Colab session safety
+
+The in-VM overtime watchdog (`build_overtime_watchdog_shell`) is warn-only and **never** releases the VM automatically: it emits repeated warnings naming the session, elapsed time, and `colab stop -s <session>` command. Only the orchestrator that launched the work (or `--monitor-only` when the session's `run_id` is unchanged from before download to immediately before release) stops the session after local SHA-256 verification succeeds. **An unattended session keeps using compute credit until the operator stops it manually.**

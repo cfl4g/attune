@@ -38,12 +38,12 @@ from colab_phase_c_archive import (  # noqa: E402
     SESSION,
     TOKEN_URL_SCRUB_RE,
     build_and_verify_manifest,
-    build_verified_watchdog_shell,
+    build_overtime_watchdog_shell,
+    can_monitor_release_session,
     check_min_free_gib,
     download_and_verify,
     env_with_path,
     make_watchdog_run_id,
-    mark_local_artifacts_verified,
     parse_sha_file,
     read_vm_watchdog_run_id,
     run_1gb_probe,
@@ -461,10 +461,10 @@ def main() -> int:
             subprocess.run(["colab", "upload", "-s", SESSION, str(tr_gz), "/content/v32-train.jsonl.gz"], env=env, check=True, timeout=180)
             subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v32-val.jsonl.gz"], env=env, check=True, timeout=180)
 
-    overall_cap_s = 25200  # 7.0h hard backstop (releases ONLY once local artifacts are hash-verified)
+    overall_cap_s = 25200  # 7.0h overtime warning threshold (warn-only; never auto-releases VM)
     run_id: str | None = read_vm_watchdog_run_id(env) if args.monitor_only else make_watchdog_run_id("v3.2")
     watchdog_snippet = (
-        build_verified_watchdog_shell(
+        build_overtime_watchdog_shell(
             cap_s=overall_cap_s,
             log_file="/content/vm_watchdog_v32.log",
             label="v3.2",
@@ -871,6 +871,9 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
     #   1) final/best adapter, all epoch adapters, trainer_state.pt, logs, splits
     #   2) imatrix.dat + calib.txt
     #   3) Q4_K_M GGUF(s)
+    # For --monitor-only, snapshot the active run_id BEFORE download so release is only
+    # allowed if the same run is still active on the VM immediately before release.
+    monitor_pre_download_run_id = run_id or (read_vm_watchdog_run_id(env) if args.monitor_only else None)
     subprocess.run(
         ["colab", "download", "-s", SESSION, "/content/work/lightning_v32_sha256.txt", str(out_dir / "lightning_v32_sha256.txt")],
         env=env,
@@ -949,18 +952,6 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
             post_check_errors.append("VM parity check did not pass or had zero comparisons")
     post_checks_passed = len(post_check_errors) == 0
 
-    # Mark local artifacts hash-verified AFTER VM post-checks finish so an expired watchdog
-    # can neither race Phase 2 downloads nor terminate the VM mid-post-check.
-    effective_run_id = run_id or read_vm_watchdog_run_id(env)
-    if effective_run_id is not None:
-        mark_local_artifacts_verified(effective_run_id, env)
-    else:
-        print(
-            f"[{utc_now()}] [v3.2] WARN: could not read active VM watchdog run_id; "
-            "skipping verified flag write (proceeding to manifest/stop).",
-            flush=True,
-        )
-
     mpath = args.archive_dir / "manifest.json"
     existing_meta: dict = {}
     if mpath.exists():
@@ -990,18 +981,27 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
     }
     build_and_verify_manifest(args.archive_dir, existing_meta)
 
+    released_gpu = False
     if not args.keep_session:
-        stop_session(
-            "lightning_v32_verified"
-            if post_checks_passed
-            else "lightning_v32_artifacts_verified_post_checks_failed"
-        )
-        subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
-        subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
+        if args.monitor_only and not can_monitor_release_session(monitor_pre_download_run_id, env):
+            print(
+                f"[{utc_now()}] [v3.2] WARN: --monitor-only refusing to release session {SESSION} "
+                f"(VM run_id missing or changed from {monitor_pre_download_run_id!r}); stop manually if safe.",
+                flush=True,
+            )
+        else:
+            stop_session(
+                "lightning_v32_verified"
+                if post_checks_passed
+                else "lightning_v32_artifacts_verified_post_checks_failed"
+            )
+            released_gpu = True
+            subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
+            subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
     if post_checks_passed:
         print(f"[{utc_now()}] LIGHTNING_V32_COMPLETE", flush=True)
         return 0
-    gpu_status = "GPU kept (--keep-session)" if args.keep_session else "GPU released"
+    gpu_status = "GPU released" if released_gpu else "GPU kept"
     print(
         f"[{utc_now()}] LIGHTNING_V32_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
         f"(artifacts verified and kept; {gpu_status})",
