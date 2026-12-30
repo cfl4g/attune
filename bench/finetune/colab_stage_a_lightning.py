@@ -26,16 +26,18 @@ from colab_phase_c_archive import (  # noqa: E402
     LLAMA_COMMIT,
     SESSION,
     build_and_verify_manifest,
+    build_verified_watchdog_shell,
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    mark_local_artifacts_verified,
     parse_sha_file,
     run_1gb_probe,
+    run_adapter_load_post_check,
     run_remote_bash,
     sanitize_log_file,
     stop_session,
     utc_now,
-    verify_adapter_load_on_vm,
 )
 
 
@@ -61,24 +63,21 @@ def main() -> int:
             print(f"[{utc_now()}] [stage-a] FATAL: download speed {mb_s:.2f} MiB/s < 3.0; holding VM.", flush=True)
             return 6
 
-    overall_cap_s = 14400  # 4.0h backstop for ~1.2h Stage A run + downloads
+    overall_cap_s = 14400  # 4.0h backstop (releases ONLY once local artifacts are hash-verified)
+    verified_flag = "/content/v31a_local_verified.flag"
+    watchdog_snippet = build_verified_watchdog_shell(
+        cap_s=overall_cap_s,
+        verified_flag=verified_flag,
+        pid_file="/content/vm_watchdog_stage_a.pid",
+        log_file="/content/vm_watchdog_stage_a.log",
+        label="Stage A",
+    )
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.filtered_tar), "/content/v3-cache-filtered.tar.gz"], env=env, check=True, timeout=180)
 
     setup_cmd = f"""
 set -euo pipefail
-self_unassign() {{
-  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
-    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
-  else
-    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
-  fi
-}}
-(
-  sleep {overall_cap_s}
-  echo "[vm-watchdog] Stage A hard cap reached; releasing VM."
-  self_unassign
-) >/content/vm_watchdog_stage_a.log 2>&1 &
+{watchdog_snippet}
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -215,7 +214,11 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
         if not download_and_verify(f"/content/work/gguf/{gname}", out_dir / gname, shas[gname], env):
             return 5
 
-    adapter_ok = verify_adapter_load_on_vm("h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v31a/best_lora", env)
+    adapter_ok, post_check_errors = run_adapter_load_post_check(
+        "VM", "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v31a/best_lora", env
+    )
+    post_checks_passed = len(post_check_errors) == 0
+    mark_local_artifacts_verified(verified_flag, env)
 
     # Refresh manifest.json preserving existing metadata + recording Stage A run
     mpath = args.archive_dir / "manifest.json"
@@ -230,14 +233,27 @@ cat "$WORK_DIR/lightning_v31a_sha256.txt"
         "command": "train_lora.py --base-model h2oai/h2o-lightning-4b --epochs 2 --batch-size 4 --grad-accum 8 --lr 6e-5 --lora-r 16 --lora-alpha 32 --pos-weight 1.0 --kl-alpha 0.0 --label-smoothing 0.05 --max-length 3072 --seed 42 --merge",
         "export": f"export_gguf.py --quants {' '.join(quants)} --name attune-lightning-4b-v3.1a",
         "adapter_load_verified": adapter_ok,
+        "post_checks_passed": post_checks_passed,
+        "post_check_errors": post_check_errors,
     }
     build_and_verify_manifest(args.archive_dir, existing_meta)
 
-    stop_session("stage_a_lightning_v31a_verified")
+    stop_session(
+        "stage_a_lightning_v31a_verified"
+        if post_checks_passed
+        else "stage_a_lightning_v31a_artifacts_verified_post_checks_failed"
+    )
     subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
     subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
-    print(f"[{utc_now()}] STAGE_A_LIGHTNING_V31A_COMPLETE_AND_RELEASED", flush=True)
-    return 0
+    if post_checks_passed:
+        print(f"[{utc_now()}] STAGE_A_LIGHTNING_V31A_COMPLETE_AND_RELEASED", flush=True)
+        return 0
+    print(
+        f"[{utc_now()}] STAGE_A_LIGHTNING_V31A_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
+        "(artifacts verified and kept; GPU released)",
+        flush=True,
+    )
+    return 9
 
 
 if __name__ == "__main__":

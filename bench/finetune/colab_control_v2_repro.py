@@ -27,15 +27,17 @@ from colab_phase_c_archive import (  # noqa: E402
     LLAMA_COMMIT,
     SESSION,
     build_and_verify_manifest,
+    build_verified_watchdog_shell,
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    mark_local_artifacts_verified,
     parse_sha_file,
+    run_adapter_load_post_check,
     run_remote_bash,
     sanitize_log_file,
     stop_session,
     utc_now,
-    verify_adapter_load_on_vm,
 )
 
 
@@ -62,7 +64,15 @@ def main() -> int:
         subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
         subprocess.run(["colab", "upload", "-s", SESSION, str(gz_path), "/content/lightning-v2-synth-raw.jsonl.gz"], env=env, check=True, timeout=180)
 
-    overall_cap_s = 16200  # 4.5h hard backstop
+    overall_cap_s = 16200  # 4.5h hard backstop (releases ONLY once local artifacts are hash-verified)
+    verified_flag = "/content/v2_repro_local_verified.flag"
+    watchdog_snippet = build_verified_watchdog_shell(
+        cap_s=overall_cap_s,
+        verified_flag=verified_flag,
+        pid_file="/content/vm_watchdog_v2_repro.pid",
+        log_file="/content/vm_watchdog_v2_repro.log",
+        label="Control v2-repro",
+    )
     setup_cmd = f"""
 set -euo pipefail
 pkill -9 llama-server || true
@@ -70,19 +80,7 @@ sleep 2
 if [ -f /content/vm_watchdog_stage_b.pid ]; then
   kill -9 "$(cat /content/vm_watchdog_stage_b.pid)" 2>/dev/null || true
 fi
-self_unassign() {{
-  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
-    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
-  else
-    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
-  fi
-}}
-(
-  sleep {overall_cap_s}
-  echo "[vm-watchdog] Control v2-repro hard cap reached; releasing VM."
-  self_unassign
-) >/content/vm_watchdog_v2_repro.log 2>&1 &
-echo $! > /content/vm_watchdog_v2_repro.pid
+{watchdog_snippet}
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -210,7 +208,11 @@ cat "$WORK_DIR/lightning_v2_repro_sha256.txt"
             print(f"[{utc_now()}] [v2-repro] ERROR: GGUF {gname} download failed; HOLDING GPU.", flush=True)
             return 5
 
-    adapter_ok = verify_adapter_load_on_vm("h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v2_repro/best_lora", env)
+    adapter_ok, post_check_errors = run_adapter_load_post_check(
+        "VM", "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v2_repro/best_lora", env
+    )
+    post_checks_passed = len(post_check_errors) == 0
+    mark_local_artifacts_verified(verified_flag, env)
 
     mpath = args.archive_dir / "manifest.json"
     existing_meta: dict = {}
@@ -224,15 +226,29 @@ cat "$WORK_DIR/lightning_v2_repro_sha256.txt"
         "command": "train_lora.py --base-model h2oai/h2o-lightning-4b --epochs 3 --batch-size 2 --grad-accum 16 --lr 1e-4 --lora-r 16 --lora-alpha 32 --label-smoothing 0.05 --pos-weight 2.0 --kl-alpha 0.35 --pad-multiple 256 --seed 42 --merge",
         "export": f"export_gguf.py --quants {' '.join(quants)} --name attune-lightning-4b-v2-repro",
         "adapter_load_verified": adapter_ok,
+        "post_checks_passed": post_checks_passed,
+        "post_check_errors": post_check_errors,
     }
     build_and_verify_manifest(args.archive_dir, existing_meta)
 
     if not args.keep_session:
-        stop_session("control_v2_repro_verified")
+        stop_session(
+            "control_v2_repro_verified"
+            if post_checks_passed
+            else "control_v2_repro_artifacts_verified_post_checks_failed"
+        )
         subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
         subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
-    print(f"[{utc_now()}] CONTROL_LIGHTNING_V2_REPRO_COMPLETE", flush=True)
-    return 0
+    if post_checks_passed:
+        print(f"[{utc_now()}] CONTROL_LIGHTNING_V2_REPRO_COMPLETE", flush=True)
+        return 0
+    gpu_status = "GPU kept (--keep-session)" if args.keep_session else "GPU released"
+    print(
+        f"[{utc_now()}] CONTROL_LIGHTNING_V2_REPRO_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
+        f"(artifacts verified and kept; {gpu_status})",
+        flush=True,
+    )
+    return 9
 
 
 if __name__ == "__main__":

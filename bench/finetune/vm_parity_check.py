@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -111,6 +112,98 @@ def pick_indices(rows: list[dict]) -> list[int]:
     return picked
 
 
+DEFAULT_MIN_AGREEMENT = 0.90
+DEFAULT_MAX_MEAN_PROB_DIFF = 0.05
+
+
+def evaluate_parity(
+    out_rows: list[dict],
+    min_agreement: float = DEFAULT_MIN_AGREEMENT,
+    max_mean_prob_diff: float = DEFAULT_MAX_MEAN_PROB_DIFF,
+) -> dict:
+    """Evaluate HF-vs-GGUF parity rows against acceptance thresholds.
+
+    Fails when there are zero comparisons, any row is missing valid probability
+    vectors, agreement falls below `min_agreement`, or the mean absolute
+    probability difference exceeds `max_mean_prob_diff`.
+    """
+    n = len(out_rows)
+    fail_reasons: list[str] = []
+    if n == 0:
+        fail_reasons.append("zero comparisons (expected at least 1)")
+        return {
+            "n": 0,
+            "agree": 0,
+            "agreement": 0.0,
+            "mean_abs_prob_diff": None,
+            "max_prob_diff": None,
+            "min_agreement": min_agreement,
+            "max_mean_prob_diff": max_mean_prob_diff,
+            "passed": False,
+            "fail_reasons": fail_reasons,
+        }
+
+    abs_diffs: list[float] = []
+    agree = 0
+    for idx, row in enumerate(out_rows):
+        match_val = row.get("match")
+        if not isinstance(match_val, bool):
+            fail_reasons.append(f"row {idx} missing boolean 'match' field")
+        elif match_val:
+            agree += 1
+        hp = row.get("hf_probs")
+        gp = row.get("gguf_probs")
+        if not isinstance(hp, list) or not isinstance(gp, list) or not hp or len(hp) != len(gp):
+            fail_reasons.append(f"row {idx} missing valid hf_probs/gguf_probs comparison")
+            continue
+        row_valid = True
+        row_diffs: list[float] = []
+        for a, b in zip(hp, gp):
+            try:
+                fa, fb = float(a), float(b)
+            except (TypeError, ValueError):
+                row_valid = False
+                break
+            if not (math.isfinite(fa) and math.isfinite(fb)):
+                row_valid = False
+                break
+            row_diffs.append(abs(fa - fb))
+        if not row_valid:
+            fail_reasons.append(f"row {idx} contains non-finite or non-numeric probabilities")
+            continue
+        abs_diffs.extend(row_diffs)
+
+    agreement = agree / n
+    if not abs_diffs:
+        fail_reasons.append("no valid probability comparisons")
+        mean_abs_prob_diff: float | None = None
+        max_prob_diff: float | None = None
+    else:
+        mean_abs_prob_diff = sum(abs_diffs) / len(abs_diffs)
+        max_prob_diff = max(abs_diffs)
+
+    if agreement < min_agreement:
+        fail_reasons.append(
+            f"agreement {agree}/{n} ({agreement:.4f}) < min_agreement ({min_agreement:.4f})"
+        )
+    if mean_abs_prob_diff is not None and mean_abs_prob_diff > max_mean_prob_diff:
+        fail_reasons.append(
+            f"mean_abs_prob_diff {mean_abs_prob_diff:.4f} > max_mean_prob_diff ({max_mean_prob_diff:.4f})"
+        )
+
+    return {
+        "n": n,
+        "agree": agree,
+        "agreement": round(agreement, 4),
+        "mean_abs_prob_diff": round(mean_abs_prob_diff, 4) if mean_abs_prob_diff is not None else None,
+        "max_prob_diff": round(max_prob_diff, 4) if max_prob_diff is not None else None,
+        "min_agreement": min_agreement,
+        "max_mean_prob_diff": max_mean_prob_diff,
+        "passed": len(fail_reasons) == 0,
+        "fail_reasons": fail_reasons,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--val-jsonl", type=Path, required=True)
@@ -119,11 +212,35 @@ def main() -> int:
     ap.add_argument("--llama-server", type=Path, required=True)
     ap.add_argument("--out-json", type=Path, required=True)
     ap.add_argument("--port", type=int, default=18089)
+    ap.add_argument(
+        "--min-agreement",
+        type=float,
+        default=DEFAULT_MIN_AGREEMENT,
+        help=f"Minimum fraction of matching top-1 answers required to pass (default: {DEFAULT_MIN_AGREEMENT})",
+    )
+    ap.add_argument(
+        "--max-mean-prob-diff",
+        type=float,
+        default=DEFAULT_MAX_MEAN_PROB_DIFF,
+        help=f"Maximum allowed mean absolute probability difference (default: {DEFAULT_MAX_MEAN_PROB_DIFF})",
+    )
     ap.add_argument("--gguf-only", action="store_true", help="Smoke-test /v1/systemone GGUF path without loading HF weights")
     args = ap.parse_args()
 
+    if not math.isfinite(args.min_agreement) or not (0.0 < args.min_agreement <= 1.0):
+        raise ValueError(f"--min-agreement must be a finite value in (0, 1], got {args.min_agreement}")
+    if not math.isfinite(args.max_mean_prob_diff) or args.max_mean_prob_diff < 0.0:
+        raise ValueError(f"--max-mean-prob-diff must be a finite value >= 0, got {args.max_mean_prob_diff}")
+
     rows = [json.loads(line) for line in args.val_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
     sample_indices = pick_indices(rows)
+    if len(sample_indices) == 0:
+        args.out_json.parent.mkdir(parents=True, exist_ok=True)
+        summary = evaluate_parity([], args.min_agreement, args.max_mean_prob_diff)
+        report = {"device": None, "endpoint": "/v1/systemone", **summary, "rows": []}
+        args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"VM_PARITY_FAIL: {'; '.join(summary['fail_reasons'])}", flush=True)
+        return 1
     if len(sample_indices) != 10:
         raise ValueError(f"Expected 10 parity rows, got {len(sample_indices)}")
 
@@ -200,8 +317,6 @@ def main() -> int:
     model.eval()
 
     out_rows = []
-    agree = 0
-    max_dp = 0.0
     for idx in sample_indices:
         rec = rows[idx]
         g = gguf_res[idx]
@@ -216,10 +331,7 @@ def main() -> int:
         pred_idx = max(range(n_opts), key=lambda j: probs[j])
         pred_key = rec["option_keys"][pred_idx]
         matched = pred_key == g["pred_key"]
-        if matched:
-            agree += 1
         dp = max(abs(a - b) for a, b in zip(probs, g["probs"]))
-        max_dp = max(max_dp, dp)
         out_rows.append(
             {
                 "idx": idx,
@@ -246,18 +358,29 @@ def main() -> int:
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
+    summary = evaluate_parity(
+        out_rows,
+        min_agreement=args.min_agreement,
+        max_mean_prob_diff=args.max_mean_prob_diff,
+    )
     report = {
         "device": f"{device}_vm" if device == "cuda" else device,
         "endpoint": "/v1/systemone",
-        "n": len(out_rows),
-        "agree": agree,
-        "max_prob_diff": round(max_dp, 4),
+        **summary,
         "rows": out_rows,
     }
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"VM_PARITY_OK: {agree}/{len(out_rows)} agree, max_prob_diff={max_dp:.4f}", flush=True)
-    return 0
+    if summary["passed"]:
+        print(
+            f"VM_PARITY_OK: {summary['agree']}/{summary['n']} agree ({summary['agreement']:.1%}), "
+            f"mean_abs_prob_diff={summary['mean_abs_prob_diff']:.4f}, "
+            f"max_prob_diff={summary['max_prob_diff']:.4f}",
+            flush=True,
+        )
+        return 0
+    print(f"VM_PARITY_FAIL: {'; '.join(summary['fail_reasons'])}", flush=True)
+    return 1
 
 
 if __name__ == "__main__":

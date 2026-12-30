@@ -21,9 +21,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -62,6 +64,141 @@ def sanitize_log_file(path: Path) -> int:
     if n:
         path.write_text(cleaned, encoding="utf-8")
     return n
+
+
+def build_verified_watchdog_shell(
+    cap_s: int | float,
+    verified_flag: str,
+    pid_file: str,
+    log_file: str,
+    label: str,
+    session: str = SESSION,
+    warn_interval_s: int | float = 300,
+    mirror_log: str | None = None,
+) -> str:
+    """Return a bash snippet starting a VM watchdog that ONLY releases after local hash verification.
+
+    The watchdog clears any stale `verified_flag` at start, sleeps `cap_s`, and then
+    checks whether `verified_flag` has been written by the local orchestrator AFTER
+    all artifacts were downloaded and SHA-256 verified. If not verified at expiry,
+    it keeps the session alive (preventing any race with the download path) and emits
+    a repeated warning with the session name, elapsed time, and manual stop command.
+    """
+    q_flag = shlex.quote(verified_flag)
+    q_pid = shlex.quote(pid_file)
+    q_log = shlex.quote(log_file)
+    q_label = shlex.quote(label)
+    q_session = shlex.quote(session)
+    mirror_line = f'  echo "$msg" >> {shlex.quote(mirror_log)} 2>/dev/null || true\n' if mirror_log else ""
+    return (
+        f"if [ -f {q_pid} ]; then\n"
+        f'  kill -9 "$(cat {q_pid})" 2>/dev/null || true\n'
+        f"fi\n"
+        f"rm -f {q_flag}\n"
+        f"self_unassign() {{\n"
+        f'  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then\n'
+        f'    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true\n'
+        f"  else\n"
+        f"    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true\n"
+        f"  fi\n"
+        f"}}\n"
+        f"(\n"
+        f"  wd_label={q_label}\n"
+        f"  wd_session={q_session}\n"
+        f"  start_ts=$(date +%s)\n"
+        f"  sleep {cap_s}\n"
+        f"  while true; do\n"
+        f"    elapsed=$(( $(date +%s) - start_ts ))\n"
+        f"    if [ -f {q_flag} ]; then\n"
+        f'      msg="[vm-watchdog] ${{wd_label}} cap reached (${{elapsed}}s elapsed); local artifacts are hash-verified — releasing session ${{wd_session}}."\n'
+        f'      echo "$msg"\n'
+        f"{mirror_line}"
+        f"      self_unassign\n"
+        f"      exit 0\n"
+        f"    fi\n"
+        f'    msg="[vm-watchdog] WARNING: ${{wd_label}} cap reached (${{elapsed}}s elapsed) for session ${{wd_session}}, but local artifacts are NOT hash-verified yet. Keeping session alive; release manually when safe with: colab stop -s ${{wd_session}}"\n'
+        f'    echo "$msg"\n'
+        f"{mirror_line}"
+        f"    sleep {warn_interval_s}\n"
+        f"  done\n"
+        f") >>{q_log} 2>&1 &\n"
+        f"echo $! > {q_pid}\n"
+    )
+
+
+def mark_local_artifacts_verified(verified_flag: str, env: dict[str, str], session: str = SESSION) -> bool:
+    """Create the VM-side verified marker ONLY after local SHA-256 verification succeeds."""
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            local_flag = Path(td) / "verified.flag"
+            local_flag.write_text(f"verified_at_utc={utc_now()}\n", encoding="utf-8")
+            res = subprocess.run(
+                ["colab", "upload", "-s", session, str(local_flag), verified_flag],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if res.returncode == 0:
+                return True
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(f"[{utc_now()}] [verify] WARN: colab upload of {verified_flag} failed ({exc}); falling back to colab exec.", flush=True)
+    try:
+        fallback = subprocess.run(
+            ["colab", "exec", "-s", session, "--timeout", "0"],
+            input=f"import pathlib; pathlib.Path({verified_flag!r}).write_text('verified\\n')\n",
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return fallback.returncode == 0
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(f"[{utc_now()}] [verify] WARN: failed to mark {verified_flag} on VM ({exc}); proceeding with local manifest/stop.", flush=True)
+        return False
+
+
+def run_adapter_load_post_check(
+    label: str,
+    base_model: str,
+    adapter_dir: str,
+    env: dict[str, str],
+    trust_remote_code: bool = True,
+) -> tuple[bool, list[str]]:
+    """Run VM adapter-load verification after local artifacts are verified and return `(ok, errors)`."""
+    check_py = (
+        "import torch\n"
+        "from peft import PeftModel\n"
+        "from transformers import AutoModelForCausalLM, AutoTokenizer\n"
+        f"base = AutoModelForCausalLM.from_pretrained({base_model!r}, torch_dtype=torch.bfloat16, device_map='auto', trust_remote_code={trust_remote_code!r})\n"
+        f"tok = AutoTokenizer.from_pretrained({adapter_dir!r}, trust_remote_code={trust_remote_code!r})\n"
+        f"peft_m = PeftModel.from_pretrained(base, {adapter_dir!r})\n"
+        "assert peft_m is not None and len(tok) > 0\n"
+        f"print('ADAPTER_LOAD_OK:', {adapter_dir!r}, 'on', {base_model!r}, flush=True)\n"
+        "del peft_m, base\n"
+        "torch.cuda.empty_cache()\n"
+    )
+    try:
+        res = subprocess.run(
+            ["colab", "exec", "-s", SESSION, "--timeout", "0"],
+            input=check_py,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+    except Exception as exc:
+        msg = f"{label} adapter load check raised: {exc}"
+        print(f"[{utc_now()}] [verify] ERROR: {msg}; local artifacts are already verified.", flush=True)
+        return False, [msg]
+    if res.returncode == 0 and "ADAPTER_LOAD_OK:" in (res.stdout or ""):
+        return True, []
+    msg = f"{label} adapter load check failed (rc={res.returncode})"
+    print(f"[{utc_now()}] [verify] ERROR: {msg}; local artifacts are already verified.", flush=True)
+    return False, [msg]
 
 
 def stop_session(reason: str) -> None:
@@ -315,48 +452,10 @@ def verify_adapter_load_on_vm(
     env: dict[str, str],
     trust_remote_code: bool = True,
 ) -> bool:
-    """Verify on the VM that a saved LoRA adapter loads cleanly on its base model.
-
-    Always called AFTER the adapter bundle and GGUFs have been downloaded and
-    SHA-256 verified locally so a verification failure can never lose artifacts.
-    """
-    check_py = (
-        "import torch\n"
-        "from peft import PeftModel\n"
-        "from transformers import AutoModelForCausalLM, AutoTokenizer\n"
-        f"base = AutoModelForCausalLM.from_pretrained({base_model!r}, torch_dtype=torch.bfloat16, device_map='auto', trust_remote_code={trust_remote_code!r})\n"
-        f"tok = AutoTokenizer.from_pretrained({adapter_dir!r}, trust_remote_code={trust_remote_code!r})\n"
-        f"peft_m = PeftModel.from_pretrained(base, {adapter_dir!r})\n"
-        "assert peft_m is not None and len(tok) > 0\n"
-        f"print('ADAPTER_LOAD_OK:', {adapter_dir!r}, 'on', {base_model!r}, flush=True)\n"
-        "del peft_m, base\n"
-        "torch.cuda.empty_cache()\n"
-    )
-    try:
-        res = subprocess.run(
-            ["colab", "exec", "-s", SESSION, "--timeout", "0"],
-            input=check_py,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
-        ok = res.returncode == 0 and "ADAPTER_LOAD_OK:" in (res.stdout or "")
-        if not ok:
-            print(
-                f"[{utc_now()}] [verify] WARN: VM adapter load check failed (rc={res.returncode}); "
-                "local artifacts are already verified.",
-                flush=True,
-            )
-        return ok
-    except Exception as exc:
-        print(
-            f"[{utc_now()}] [verify] WARN: VM adapter load check exception: {exc}; "
-            "local artifacts are already verified.",
-            flush=True,
-        )
-        return False
+    """Verify on the VM that a saved LoRA adapter loads cleanly on its base model."""
+    return run_adapter_load_post_check(
+        "VM", base_model, adapter_dir, env, trust_remote_code=trust_remote_code
+    )[0]
 
 
 def parse_sha_file(path: Path) -> dict[str, str]:
@@ -430,20 +529,17 @@ def main() -> int:
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.finetune_zip), "/content/finetune.zip"], env=env, check=True, timeout=180)
     subprocess.run(["colab", "upload", "-s", SESSION, str(args.filtered_tar), "/content/v3-cache-filtered.tar.gz"], env=env, check=True, timeout=180)
 
+    verified_flag = "/content/phase_c_local_verified.flag"
+    watchdog_snippet = build_verified_watchdog_shell(
+        cap_s=overall_cap_s,
+        verified_flag=verified_flag,
+        pid_file="/content/vm_watchdog_archive.pid",
+        log_file="/content/vm_watchdog_archive.log",
+        label="Phase C archive",
+    )
     setup_cmd = f"""
 set -euo pipefail
-self_unassign() {{
-  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
-    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
-  else
-    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
-  fi
-}}
-(
-  sleep {overall_cap_s}
-  echo "[vm-watchdog] Overall hard cap reached; releasing VM."
-  self_unassign
-) >/content/vm_watchdog_archive.log 2>&1 &
+{watchdog_snippet}
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -593,9 +689,11 @@ cat "$WORK_DIR/e4b_sha256.txt"
     for gname in e4b_gguf_names:
         if not download_and_verify(f"/content/work/gguf/{gname}", e4b_dir / gname, e4b_shas[gname], env):
             return 5
-    e4b_adapter_ok = verify_adapter_load_on_vm(
-        "google/gemma-4-E4B-it", "/content/work/runs/gemma_e4b_v3/best_lora", env, trust_remote_code=False
+    post_check_errors: list[str] = []
+    e4b_adapter_ok, e4b_errs = run_adapter_load_post_check(
+        "E4B", "google/gemma-4-E4B-it", "/content/work/runs/gemma_e4b_v3/best_lora", env, trust_remote_code=False
     )
+    post_check_errors.extend(e4b_errs)
     print(f"[{utc_now()}] [phase-c] E4B RERUN1 100% VERIFIED LOCALLY BEFORE LIGHTNING STARTS!", flush=True)
 
     # Step 3: Train Attune Lightning 4B v3 SECOND (unless --skip-lightning)
@@ -714,10 +812,14 @@ cat "$WORK_DIR/lightning_sha256.txt"
         for gname in lgt_gguf_names:
             if not download_and_verify(f"/content/work/gguf/{gname}", lgt_dir / gname, lgt_shas[gname], env):
                 return 5
-        lgt_adapter_ok = verify_adapter_load_on_vm(
-            "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v3/best_lora", env
+        lgt_adapter_ok, lgt_errs = run_adapter_load_post_check(
+            "Lightning", "h2oai/h2o-lightning-4b", "/content/work/runs/lightning_v3/best_lora", env
         )
+        post_check_errors.extend(lgt_errs)
         print(f"[{utc_now()}] [phase-c] LIGHTNING RERUN1 100% VERIFIED LOCALLY!", flush=True)
+
+    mark_local_artifacts_verified(verified_flag, env)
+    post_checks_passed = len(post_check_errors) == 0
 
     # Step 4: Build & verify manifest.json across entire archive BEFORE releasing GPU!
     prov = json.loads((args.archive_dir / "env_provenance.json").read_text(encoding="utf-8"))
@@ -739,16 +841,25 @@ cat "$WORK_DIR/lightning_sha256.txt"
         },
         "e4b_adapter_load_verified": e4b_adapter_ok,
         "lightning_adapter_load_verified": lgt_adapter_ok,
+        "post_checks_passed": post_checks_passed,
+        "post_check_errors": post_check_errors,
         "provenance": prov,
     }
     build_and_verify_manifest(args.archive_dir, metadata)
 
-    # Step 5: Release GPU only after manifest & adapter load verification pass!
-    stop_session("phase_c_archive_verified")
+    # Step 5: Release GPU once artifacts & manifest are verified!
+    stop_session("phase_c_archive_verified" if post_checks_passed else "phase_c_archive_verified_post_checks_failed")
     subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
     subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
-    print(f"[{utc_now()}] PHASE_C_ARCHIVE_COMPLETE_AND_RELEASED", flush=True)
-    return 0
+    if post_checks_passed:
+        print(f"[{utc_now()}] PHASE_C_ARCHIVE_COMPLETE_AND_RELEASED", flush=True)
+        return 0
+    print(
+        f"[{utc_now()}] PHASE_C_ARCHIVE_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
+        "(artifacts verified and kept; GPU released)",
+        flush=True,
+    )
+    return 9
 
 
 if __name__ == "__main__":

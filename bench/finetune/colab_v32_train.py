@@ -38,9 +38,11 @@ from colab_phase_c_archive import (  # noqa: E402
     SESSION,
     TOKEN_URL_SCRUB_RE,
     build_and_verify_manifest,
+    build_verified_watchdog_shell,
     check_min_free_gib,
     download_and_verify,
     env_with_path,
+    mark_local_artifacts_verified,
     parse_sha_file,
     run_1gb_probe,
     sanitize_log_file,
@@ -173,18 +175,18 @@ def run_vm_post_checks_detached(
     gguf_name: str = "attune-lightning-4b-v3.2-Q4_K_M.gguf",
     poll_interval_s: float = 15.0,
     max_wait_s: float = 1200.0,
-) -> tuple[bool, dict]:
+) -> tuple[bool, dict, list[str]]:
     """Run adapter-load verification and /v1/systemone parity detached on the VM.
 
     Polls `/content/v32_parity.rc` and `/content/v32_parity.log` over HTTP
     (`colab download`) so `colab exec`'s default 30 s timeout and WebSocket drops
-    can never abort the check. Non-fatal: callers MUST invoke this ONLY after the
-    best adapter, checkpoints, and GGUF have already been downloaded and SHA-256
-    verified locally.
+    can never abort the check. Callers MUST invoke this ONLY after the best
+    adapter, checkpoints, and GGUF have already been downloaded and SHA-256
+    verified locally. Returns `(adapter_ok, parity_summary, errors)`.
     """
     parity_script = f"""#!/usr/bin/env bash
 set -uo pipefail
-rm -f /content/v32_parity.rc /content/v32_parity.sha256
+rm -f /content/v32_parity.rc /content/v32_parity.sha256 /content/work/runs/v32_hf_vs_gguf_10.json
 
 echo "=== Phase 3a: Verifying lightning-v3.2 LoRA adapter and trainer_state.pt ==="
 python3 - <<'PY'
@@ -224,7 +226,7 @@ python3 -u /content/attune-rs/bench/finetune/vm_parity_check.py \\
   --out-json /content/work/runs/v32_hf_vs_gguf_10.json \\
   --port 18089
 parity_rc=$?
-if [ "$parity_rc" -eq 0 ] && [ -f /content/work/runs/v32_hf_vs_gguf_10.json ]; then
+if [ -f /content/work/runs/v32_hf_vs_gguf_10.json ]; then
   sha256sum /content/work/runs/v32_hf_vs_gguf_10.json | awk '{{print $1}}' > /content/v32_parity.sha256
 fi
 final_rc=0
@@ -236,6 +238,7 @@ exit "$final_rc"
 """
     adapter_ok = False
     parity_summary: dict = {}
+    errors: list[str] = []
     try:
         with tempfile.TemporaryDirectory() as td:
             sp = Path(td) / "run_v32_parity.sh"
@@ -266,12 +269,13 @@ exit "$final_rc"
             check=False,
         )
         if launch.returncode != 0 or "PARITY_DETACHED_LAUNCH_OK" not in (launch.stdout or ""):
+            msg = f"failed to launch detached VM post-checks (rc={launch.returncode})"
+            errors.append(msg)
             print(
-                f"[{utc_now()}] [v3.2] WARN: failed to launch detached VM post-checks (rc={launch.returncode}); "
-                "adapters and GGUF are already verified locally.",
+                f"[{utc_now()}] [v3.2] ERROR: {msg}; adapters and GGUF are already verified locally.",
                 flush=True,
             )
-            return False, {}
+            return False, {}, errors
 
         local_log = out_dir / "v32_parity_vm.log"
         local_rc = out_dir / "v32_parity_vm.rc"
@@ -315,20 +319,32 @@ exit "$final_rc"
             timeout=60,
             check=False,
         )
+        log_txt = ""
         if local_log.exists():
             sanitize_log_file(local_log)
             log_txt = local_log.read_text(encoding="utf-8", errors="replace")
             print(log_txt[-1200:], flush=True)
-            adapter_ok = "ADAPTER_LOAD_OK:" in log_txt
         local_rc.unlink(missing_ok=True)
 
         if not rc_val:
+            msg = f"detached VM post-checks timed out after {max_wait_s:.0f}s"
+            errors.append(msg)
             print(
-                f"[{utc_now()}] [v3.2] WARN: detached VM post-checks timed out after {max_wait_s:.0f}s "
-                "(adapter + GGUF ARE already verified locally).",
+                f"[{utc_now()}] [v3.2] ERROR: {msg} (adapter + GGUF ARE already verified locally).",
                 flush=True,
             )
-            return adapter_ok, {}
+            return False, {}, errors
+
+        rc_parts = [p.strip() for p in rc_val.split(",")]
+        if len(rc_parts) == 3 and all(p.isdigit() for p in rc_parts):
+            adapter_rc, parity_rc, _final_rc = (int(rc_parts[0]), int(rc_parts[1]), int(rc_parts[2]))
+        else:
+            adapter_rc, parity_rc = -1, -1
+            errors.append(f"malformed VM post-checks rc ({rc_val!r})")
+
+        adapter_ok = adapter_rc == 0 and ("ADAPTER_LOAD_OK:" in log_txt)
+        if not adapter_ok:
+            errors.append(f"VM adapter load check failed (adapter_rc={adapter_rc})")
 
         dl_sha = subprocess.run(
             ["colab", "download", "-s", SESSION, "/content/v32_parity.sha256", str(local_sha)],
@@ -354,22 +370,35 @@ exit "$final_rc"
                         "endpoint": pd.get("endpoint"),
                         "n": pd.get("n"),
                         "agree": pd.get("agree"),
+                        "agreement": pd.get("agreement"),
+                        "mean_abs_prob_diff": pd.get("mean_abs_prob_diff"),
                         "max_prob_diff": pd.get("max_prob_diff"),
+                        "passed": bool(pd.get("passed")),
+                        "fail_reasons": pd.get("fail_reasons", []),
                     }
+
         if not parity_summary:
+            errors.append(f"VM parity did not produce a verified report (parity_rc={parity_rc})")
+        elif not parity_summary.get("passed") or not parity_summary.get("n"):
+            reasons = parity_summary.get("fail_reasons") or [f"passed={parity_summary.get('passed')} n={parity_summary.get('n')}"]
+            errors.append(f"VM parity check failed: {'; '.join(str(r) for r in reasons)}")
+        elif parity_rc != 0:
+            errors.append(f"VM parity exited non-zero (parity_rc={parity_rc})")
+
+        if errors:
             print(
-                f"[{utc_now()}] [v3.2] WARN: VM parity did not produce a verified report (rc={rc_val}; "
-                "adapter + GGUF ARE already verified locally).",
+                f"[{utc_now()}] [v3.2] ERROR: {'; '.join(errors)} (adapter + GGUF ARE already verified locally).",
                 flush=True,
             )
-        return adapter_ok, parity_summary
+        return adapter_ok, parity_summary, errors
     except Exception as p_exc:
+        msg = f"VM post-checks exception: {p_exc}"
+        errors.append(msg)
         print(
-            f"[{utc_now()}] [v3.2] WARN: VM post-checks exception: {p_exc} "
-            "(adapter + GGUF ARE already verified locally).",
+            f"[{utc_now()}] [v3.2] ERROR: {msg} (adapter + GGUF ARE already verified locally).",
             flush=True,
         )
-        return adapter_ok, parity_summary
+        return adapter_ok, parity_summary, errors
 
 
 def main() -> int:
@@ -430,24 +459,21 @@ def main() -> int:
             subprocess.run(["colab", "upload", "-s", SESSION, str(tr_gz), "/content/v32-train.jsonl.gz"], env=env, check=True, timeout=180)
             subprocess.run(["colab", "upload", "-s", SESSION, str(va_gz), "/content/v32-val.jsonl.gz"], env=env, check=True, timeout=180)
 
-    overall_cap_s = 25200  # 7.0h hard backstop (training + per-epoch sync + downloads + parity)
+    overall_cap_s = 25200  # 7.0h hard backstop (releases ONLY once local artifacts are hash-verified)
+    verified_flag = "/content/v32_local_verified.flag"
+    watchdog_snippet = build_verified_watchdog_shell(
+        cap_s=overall_cap_s,
+        verified_flag=verified_flag,
+        pid_file="/content/vm_watchdog_v32.pid",
+        log_file="/content/vm_watchdog_v32.log",
+        label="v3.2",
+        mirror_log="/content/v32_vm.log",
+    )
     setup_cmd = f"""
 set -euo pipefail
 pkill -9 llama-server || true
 sleep 2
-self_unassign() {{
-  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
-    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
-  else
-    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
-  fi
-}}
-(
-  sleep {overall_cap_s}
-  echo "[vm-watchdog] v3.2 hard cap reached; releasing VM."
-  self_unassign
-) >/content/vm_watchdog_v32.log 2>&1 &
-echo $! > /content/vm_watchdog_v32.pid
+{watchdog_snippet}
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -702,6 +728,9 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
             log_text = local_vm_log.read_text(encoding="utf-8", errors="replace")
             lines = [l for l in log_text.splitlines() if l.strip()]
             tail = " | ".join(lines[-3:])[-280:]
+            watchdog_warns = [l for l in lines if "[vm-watchdog] WARNING:" in l]
+            if watchdog_warns:
+                print(f"[{utc_now()}] [v3.2] {watchdog_warns[-1]}", flush=True)
 
             # Check truncated=0 skipped=0 gate across both train and val dataset lines
             m_bad = re.search(r"truncated=([1-9]\d*)|skipped=([1-9]\d*)", log_text)
@@ -893,9 +922,31 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
     # Phase 3 (VM, ONLY AFTER best adapter + GGUF are verified locally):
     # Run adapter-load verification and 10-row HF-vs-GGUF parity via /v1/systemone
     # detached on the VM and poll over HTTP so colab exec's 30 s timeout cannot abort it.
-    adapter_load_verified, parity_summary = run_vm_post_checks_detached(
-        out_dir, env, gguf_name=primary_gguf_name
-    )
+    post_check_errors: list[str] = []
+    parity_summary: dict = {}
+    adapter_load_verified = False
+    try:
+        adapter_load_verified, parity_summary, post_check_errors = run_vm_post_checks_detached(
+            out_dir, env, gguf_name=primary_gguf_name
+        )
+    except Exception as exc:
+        post_check_errors = [f"VM post-checks crashed: {exc}"]
+        print(
+            f"[{utc_now()}] [v3.2] ERROR: VM post-checks crashed: {exc} "
+            "(adapter + GGUF ARE already verified locally).",
+            flush=True,
+        )
+
+    if not post_check_errors:
+        if not adapter_load_verified:
+            post_check_errors.append("VM adapter load check did not succeed")
+        if not parity_summary or not parity_summary.get("passed") or not parity_summary.get("n"):
+            post_check_errors.append("VM parity check did not pass or had zero comparisons")
+    post_checks_passed = len(post_check_errors) == 0
+
+    # Mark local artifacts hash-verified AFTER VM post-checks finish so an expired watchdog
+    # can neither race Phase 2 downloads nor terminate the VM mid-post-check.
+    mark_local_artifacts_verified(verified_flag, env)
 
     mpath = args.archive_dir / "manifest.json"
     existing_meta: dict = {}
@@ -921,15 +972,29 @@ cat "$WORK_DIR/lightning_v32_sha256.txt"
         ),
         "exported_ggufs": gguf_files,
         "adapter_load_verified": adapter_load_verified,
+        "post_checks_passed": post_checks_passed,
+        "post_check_errors": post_check_errors,
     }
     build_and_verify_manifest(args.archive_dir, existing_meta)
 
     if not args.keep_session:
-        stop_session("lightning_v32_verified")
+        stop_session(
+            "lightning_v32_verified"
+            if post_checks_passed
+            else "lightning_v32_artifacts_verified_post_checks_failed"
+        )
         subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
         subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
-    print(f"[{utc_now()}] LIGHTNING_V32_COMPLETE", flush=True)
-    return 0
+    if post_checks_passed:
+        print(f"[{utc_now()}] LIGHTNING_V32_COMPLETE", flush=True)
+        return 0
+    gpu_status = "GPU kept (--keep-session)" if args.keep_session else "GPU released"
+    print(
+        f"[{utc_now()}] LIGHTNING_V32_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
+        f"(artifacts verified and kept; {gpu_status})",
+        flush=True,
+    )
+    return 9
 
 
 if __name__ == "__main__":

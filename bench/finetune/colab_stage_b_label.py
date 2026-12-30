@@ -29,7 +29,11 @@ sys.path.insert(0, str(HERE))
 from colab_phase_c_archive import (  # noqa: E402
     LLAMA_COMMIT,
     SESSION,
+    build_verified_watchdog_shell,
+    download_and_verify,
     env_with_path,
+    mark_local_artifacts_verified,
+    parse_sha_file,
     run_remote_bash,
     sanitize_log_file,
     stop_session,
@@ -149,15 +153,38 @@ def _monitor_and_finish(
         )
         return final_rc
 
+    sha_file = args.out_dir / "stage_b_sha256.txt"
+    subprocess.run(
+        ["colab", "download", "-s", SESSION, "/content/work/stage_b_sha256.txt", str(sha_file)],
+        env=env,
+        check=True,
+        timeout=60,
+    )
+    shas = parse_sha_file(sha_file)
+
     if has_v2_queue:
         v2_tar = args.out_dir / "stage_b_v2_verified.tar.gz"
-        subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_v2_verified.tar.gz", str(v2_tar)], env=env, check=True, timeout=300)
+        if not download_and_verify(
+            "/content/work/stage_b_v2_verified.tar.gz",
+            v2_tar,
+            shas["stage_b_v2_verified.tar.gz"],
+            env,
+        ):
+            print(f"[{utc_now()}] [stage-b] ERROR: stage_b_v2_verified.tar.gz SHA-256 verification failed; HOLDING GPU.", flush=True)
+            return 5
         v2_out.mkdir(parents=True, exist_ok=True)
         subprocess.run(["tar", "-xzf", str(v2_tar), "-C", str(v2_out)], check=True)
         v2_tar.unlink(missing_ok=True)
 
     final_tar = args.out_dir / "stage_b_labels_final.tar.gz"
-    subprocess.run(["colab", "download", "-s", SESSION, "/content/work/stage_b_labels_final.tar.gz", str(final_tar)], env=env, check=True, timeout=300)
+    if not download_and_verify(
+        "/content/work/stage_b_labels_final.tar.gz",
+        final_tar,
+        shas["stage_b_labels_final.tar.gz"],
+        env,
+    ):
+        print(f"[{utc_now()}] [stage-b] ERROR: stage_b_labels_final.tar.gz SHA-256 verification failed; HOLDING GPU.", flush=True)
+        return 5
     labels_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(["tar", "-xzf", str(final_tar), "-C", str(labels_dir)], check=True)
     final_tar.unlink(missing_ok=True)
@@ -169,14 +196,55 @@ def _monitor_and_finish(
     if tlog.exists():
         sanitize_log_file(tlog)
 
+    mark_local_artifacts_verified("/content/stage_b_local_verified.flag", env)
+    post_check_errors: list[str] = []
     ok_files = [p for p in sorted(labels_dir.glob("*.jsonl")) if not p.name.endswith((".conflicts.jsonl", ".rejected.jsonl"))]
-    subprocess.run([sys.executable, str(HERE / "check_overlap.py"), *[str(p) for p in ok_files]], check=True)
+    if not ok_files:
+        post_check_errors.append("no accepted Stage B label JSONL files found for overlap check")
+    else:
+        try:
+            overlap_res = subprocess.run(
+                [sys.executable, str(HERE / "check_overlap.py"), *[str(p) for p in ok_files]],
+                check=False,
+            )
+            if overlap_res.returncode != 0:
+                post_check_errors.append(f"check_overlap.py exited rc={overlap_res.returncode}")
+        except Exception as exc:
+            post_check_errors.append(f"check_overlap.py crashed: {exc}")
+    post_checks_passed = len(post_check_errors) == 0
 
-    stop_session("stage_b_labels_ready_for_review")
+    summary_path = args.out_dir / "stage_b_post_check_summary.json"
+    summary_path.write_text(
+        json.dumps(
+            {
+                "verified_at_utc": utc_now(),
+                "verified_tarballs": sorted(shas.keys()),
+                "ok_files": [p.name for p in ok_files],
+                "post_checks_passed": post_checks_passed,
+                "post_check_errors": post_check_errors,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    stop_session(
+        "stage_b_labels_ready_for_review"
+        if post_checks_passed
+        else "stage_b_labels_downloaded_overlap_check_failed"
+    )
     subprocess.run(["colab", "usage"], env=env, timeout=45, check=False)
     subprocess.run(["colab", "sessions"], env=env, timeout=45, check=False)
-    print(f"[{utc_now()}] STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED", flush=True)
-    return 0
+    if post_checks_passed:
+        print(f"[{utc_now()}] STAGE_B_LABELS_COMPLETE_AND_GPU_RELEASED", flush=True)
+        return 0
+    print(
+        f"[{utc_now()}] STAGE_B_LABELS_POST_CHECKS_FAILED: {'; '.join(post_check_errors)} "
+        "(labels verified and kept; GPU released)",
+        flush=True,
+    )
+    return 9
 
 
 def main() -> int:
@@ -247,22 +315,7 @@ if ! grep -q "offloaded 61/61 layers to GPU" "$WORK_DIR/teacher_stage_b.log"; th
   echo "FATAL: 31B did not offload 61/61 layers to GPU!"
   exit 7
 fi
-if [ -f /content/vm_watchdog_stage_b.pid ]; then
-  kill -9 "$(cat /content/vm_watchdog_stage_b.pid)" 2>/dev/null || true
-fi
-self_unassign() {{
-  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
-    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
-  else
-    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
-  fi
-}}
-(
-  sleep {cap_s}
-  echo "[vm-watchdog] Stage B hard cap reached; releasing VM."
-  self_unassign
-) >/content/vm_watchdog_stage_b.log 2>&1 &
-echo $! > /content/vm_watchdog_stage_b.pid
+{build_verified_watchdog_shell(cap_s=cap_s, verified_flag="/content/stage_b_local_verified.flag", pid_file="/content/vm_watchdog_stage_b.pid", log_file="/content/vm_watchdog_stage_b.log", label="Stage B")}
 echo "REUSE_VM_OK"
 """
         rc = run_remote_bash(reuse_cmd, env)
@@ -273,19 +326,7 @@ echo "REUSE_VM_OK"
     else:
         boot_cmd = f"""
 set -euo pipefail
-self_unassign() {{
-  if [ -n "${{TBE_RUNTIME_ADDR:-}}" ]; then
-    curl -fsS -X POST "http://${{TBE_RUNTIME_ADDR}}/unassign" || true
-  else
-    python3 -c 'from google.colab import runtime; runtime.unassign()' 2>/dev/null || true
-  fi
-}}
-(
-  sleep {cap_s}
-  echo "[vm-watchdog] Stage B hard cap reached; releasing VM."
-  self_unassign
-) >/content/vm_watchdog_stage_b.log 2>&1 &
-echo $! > /content/vm_watchdog_stage_b.pid
+{build_verified_watchdog_shell(cap_s=cap_s, verified_flag="/content/stage_b_local_verified.flag", pid_file="/content/vm_watchdog_stage_b.pid", log_file="/content/vm_watchdog_stage_b.log", label="Stage B")}
 
 export ATTUNE_DIR=/content/attune-rs
 export WORK_DIR=/content/work
@@ -370,7 +411,8 @@ python3 -u /content/attune-rs/bench/finetune/score_teacher_dev.py \
         print(f"[{utc_now()}] [stage-b] Teacher dev scores saved; tasks below {args.min_dev_acc}: {list(weak.keys())}", flush=True)
         if args.dev_only:
             if args.keep_session:
-                print(f"[{utc_now()}] [stage-b] --dev-only --keep-session: holding warm 31B VM (30m failsafe).", flush=True)
+                mark_local_artifacts_verified("/content/stage_b_local_verified.flag", env)
+                print(f"[{utc_now()}] [stage-b] --dev-only --keep-session: dev scores saved locally; holding warm 31B VM (30m failsafe).", flush=True)
             else:
                 stop_session("stage_b_dev_only_done")
             return 0
@@ -483,6 +525,11 @@ python3 -u /content/attune-rs/bench/finetune/stage_b_dataset.py label-stateful \
   --out-dir /content/work/stage_b/labels
 tar -czf /content/work/stage_b_labels_final.tar.gz -C /content/work/stage_b/labels .
 {v2_block}
+(
+  cd /content/work
+  sha256sum stage_b_labels_final.tar.gz
+  [ -f stage_b_v2_verified.tar.gz ] && sha256sum stage_b_v2_verified.tar.gz || true
+) > /content/work/stage_b_sha256.txt
 EOF_JOB
 chmod +x /content/work/run_stage_b_detached.sh
 nohup bash -c 'bash /content/work/run_stage_b_detached.sh; echo $? > /content/work/stage_b_detached.rc' >/content/work/stage_b_detached.log 2>&1 < /dev/null &
