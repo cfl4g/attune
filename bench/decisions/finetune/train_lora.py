@@ -41,13 +41,17 @@ class DecisionDataset(Dataset):
     ) -> None:
         self.items: list[dict[str, Any]] = []
         skipped = 0
+        truncated = 0
+        max_seen = 0
         for rec in records:
             enc = tokenizer(rec["prompt"], add_special_tokens=False)
             input_ids = enc["input_ids"]
+            max_seen = max(max_seen, len(input_ids))
             if len(input_ids) > max_length:
                 # Truncate from the left (oldest transcript context) while keeping
                 # the question + options + `Answer:` suffix intact.
                 input_ids = input_ids[-max_length:]
+                truncated += 1
             n_opts = len(rec["option_keys"])
             cand_ids = label_token_ids[:n_opts]
             target_idx = int(rec["target_index"])
@@ -70,8 +74,11 @@ class DecisionDataset(Dataset):
                     "qtype": rec["qtype"],
                 }
             )
-        if skipped:
-            print(f"[warn] skipped {skipped} malformed records")
+        print(
+            f"[DecisionDataset] loaded={len(self.items)} truncated={truncated} skipped={skipped} "
+            f"max_seen_tokens={max_seen} (max_length={max_length})",
+            flush=True,
+        )
 
     def __len__(self) -> int:
         return len(self.items)
@@ -131,16 +138,25 @@ def resolve_label_token_ids(tokenizer: Any) -> list[int]:
     return ids
 
 
+# Upweight sparse/recall-limited binary event kinds. Restore v2's "speaker_name"
+# for binary v2 rows (Stage B single-choice uses "live_speaker_names", unweighted).
+# Leave asked_you, dateless_commitment, role, and live_speaker_names unweighted.
 POSITIVE_WEIGHT_KINDS = {
     "loop",
+    "live_map_loop",
     "alert",
     "alert_window",
+    "live_alerts",
     "closes",
+    "live_map_closes",
     "topic",
+    "live_map_topic",
     "stance",
     "stance_window",
+    "live_sentiment_stance",
     "speaker_name",
     "recall",
+    "live_recall",
 }
 
 
@@ -249,7 +265,7 @@ def summarize_metrics(preds: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
     # Alert precision/recall at Attune's exact thresholds (more=0.5, normal=0.75, fewer=0.9).
-    alert_preds = [p for p in preds if p["kind"] in ("alert", "alert_window")]
+    alert_preds = [p for p in preds if p["kind"] in ("alert", "alert_window", "live_alerts")]
     alert_metrics: dict[str, dict[str, float]] = {}
     if alert_preds:
         for name, thr in (("more_0.50", 0.50), ("normal_0.75", 0.75), ("fewer_0.90", 0.90)):
@@ -274,7 +290,36 @@ def summarize_metrics(preds: list[dict[str, Any]]) -> dict[str, Any]:
                 "f1": round(f1, 4),
             }
 
-    return {
+    # Coach precision/recall at Attune's exact COACH_THRESHOLD (0.72).
+    coach_metrics: dict[str, dict[str, float]] = {}
+    for ckind in ("asked_you", "dateless_commitment"):
+        cpreds = [p for p in preds if p["kind"] == ckind]
+        if not cpreds:
+            continue
+        tp = fp = fn = 0
+        for p in cpreds:
+            p_true = p["probs"][0]
+            is_pos = p["target"] == 0
+            fired = p_true >= 0.72
+            if fired and is_pos:
+                tp += 1
+            elif fired and not is_pos:
+                fp += 1
+            elif not fired and is_pos:
+                fn += 1
+        prec = tp / (tp + fp) if (tp + fp) else 1.0
+        rec = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
+        coach_metrics[ckind] = {
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "f1": round(f1, 4),
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
+        }
+
+    out = {
         "n": len(preds),
         "accuracy": round(acc, 4),
         "brier": round(brier, 4),
@@ -283,6 +328,9 @@ def summarize_metrics(preds: list[dict[str, Any]]) -> dict[str, Any]:
         "by_lang": lang_acc,
         "alerts": alert_metrics,
     }
+    if coach_metrics:
+        out["coach_0.72"] = coach_metrics
+    return out
 
 
 @torch.no_grad()
@@ -376,6 +424,13 @@ def main() -> None:
     ap.add_argument("--log-every", type=int, default=250, help="Print training progress every N micro-batches")
     ap.add_argument("--max-length", type=int, default=3072)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--save-all-epochs", action="store_true", help="Also save per-epoch adapters to out_dir/epoch_N")
+    ap.add_argument(
+        "--save-trainer-state",
+        action="store_true",
+        help="Save optimizer and scheduler state alongside best_lora (and final epoch if different) so a later round can resume",
+    )
+    ap.add_argument("--select-by", choices=["brier", "val_loss"], default="brier", help="Metric used to select best_lora")
     ap.add_argument("--merge", action="store_true", help="Also save merged BF16 HF weights for GGUF export")
     args = ap.parse_args()
 
@@ -436,7 +491,9 @@ def main() -> None:
         optimizer, num_warmup_steps=max(1, int(0.06 * total_steps)), num_training_steps=total_steps
     )
 
-    best_brier = float("inf")
+    best_metric = float("inf")
+    best_epoch = 0
+    global_step = 0
     best_dir = out_dir / "best_lora"
     history: list[dict[str, Any]] = [{"epoch": 0, "val_loss": base_loss, "metrics": base_metrics}]
 
@@ -479,6 +536,7 @@ def main() -> None:
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
+                global_step += 1
 
             if args.log_every > 0 and step % args.log_every == 0:
                 print(
@@ -495,12 +553,51 @@ def main() -> None:
         )
         history.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, "metrics": val_metrics})
 
-        # Select best checkpoint by Brier score (captures both accuracy AND calibration).
-        if val_metrics.get("brier", float("inf")) < best_brier:
-            best_brier = val_metrics["brier"]
+        if args.save_all_epochs:
+            ep_dir = out_dir / f"epoch_{epoch}"
+            model.save_pretrained(ep_dir)
+            tokenizer.save_pretrained(ep_dir)
+            print(f"  -> saved epoch checkpoint to {ep_dir}", flush=True)
+
+        cur_metric = val_loss if args.select_by == "val_loss" else val_metrics.get("brier", float("inf"))
+        if cur_metric < best_metric:
+            best_metric = cur_metric
+            best_epoch = epoch
             model.save_pretrained(best_dir)
             tokenizer.save_pretrained(best_dir)
-            print(f"  -> saved new best adapter to {best_dir} (brier={best_brier:.4f})")
+            print(f"  -> saved new best adapter to {best_dir} ({args.select_by}={best_metric:.4f})", flush=True)
+            if args.save_trainer_state:
+                state_path = best_dir / "trainer_state.pt"
+                torch.save(
+                    {
+                        "epoch": epoch,
+                        "global_step": global_step,
+                        "best_metric": best_metric,
+                        "select_by": args.select_by,
+                        "optimizer_state_dict": optimizer.state_dict(),
+                        "scheduler_state_dict": scheduler.state_dict(),
+                    },
+                    state_path,
+                )
+                mb = state_path.stat().st_size / (1024 * 1024)
+                print(f"  -> saved trainer state to {state_path} ({mb:.1f} MiB)", flush=True)
+
+    if args.save_trainer_state and best_epoch != args.epochs:
+        last_state_path = out_dir / "last_trainer_state.pt"
+        torch.save(
+            {
+                "epoch": args.epochs,
+                "global_step": global_step,
+                "best_epoch": best_epoch,
+                "best_metric": best_metric,
+                "select_by": args.select_by,
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+            },
+            last_state_path,
+        )
+        mb = last_state_path.stat().st_size / (1024 * 1024)
+        print(f"  -> saved final trainer state to {last_state_path} ({mb:.1f} MiB)", flush=True)
 
     with open(out_dir / "history.json", "w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)

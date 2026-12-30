@@ -43,6 +43,8 @@ class ChatSftDataset(Dataset):
     def __init__(self, records: list[dict[str, Any]], tokenizer: Any, max_length: int = 4096) -> None:
         self.items: list[dict[str, Any]] = []
         skipped = 0
+        truncated = 0
+        max_seen = 0
         for rec in records:
             msgs = rec["messages"]
             if len(msgs) < 2 or msgs[-1]["role"] != "assistant":
@@ -50,19 +52,20 @@ class ChatSftDataset(Dataset):
                 continue
             prompt_ids = _apply_template(tokenizer, msgs[:-1], add_generation_prompt=True)
             full_ids = _apply_template(tokenizer, msgs, add_generation_prompt=False)
+            max_seen = max(max_seen, len(full_ids))
             if len(full_ids) <= len(prompt_ids):
                 skipped += 1
                 continue
 
             labels = [-100] * len(prompt_ids) + full_ids[len(prompt_ids) :]
             if len(full_ids) > max_length:
-                # Keep the tail if prompt is huge? Better: skip or trim oldest prompt tokens.
                 overflow = len(full_ids) - max_length
                 if overflow >= len(prompt_ids) - 64:
                     skipped += 1
                     continue
                 full_ids = full_ids[overflow:]
                 labels = labels[overflow:]
+                truncated += 1
 
             self.items.append(
                 {
@@ -72,8 +75,11 @@ class ChatSftDataset(Dataset):
                     "language": rec.get("language", "en"),
                 }
             )
-        if skipped:
-            print(f"[warn] skipped {skipped} records (empty target or > max_length={max_length})")
+        print(
+            f"[ChatSftDataset] loaded={len(self.items)} truncated={truncated} skipped={skipped} "
+            f"max_seen_tokens={max_seen} (max_length={max_length})",
+            flush=True,
+        )
 
     def __len__(self) -> int:
         return len(self.items)
