@@ -420,6 +420,65 @@ fn settings_labs_coach_user_name_is_typed_saved_and_cleared() {
 }
 
 #[test]
+fn settings_labs_coach_name_hint_appears_opens_setting_and_dismisses() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let labs = attune_app::settings::LabsPrefs::saved_in(path.clone());
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_labs(labs.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+
+    show(&mut rt, Tab::Labs);
+    assert!(
+        rt.find(keys::LABS_COACH_NAME_HINT).is_none(),
+        "hidden while You coach is off"
+    );
+
+    // Turning You coach on with an empty name shows the hint.
+    press(&mut rt, keys::LABS_COACH);
+    assert!(rt.find(keys::LABS_COACH_NAME_HINT).is_some());
+
+    // Clicking "Set name" navigates directly to Labs › You coach where Your name lives.
+    press(&mut rt, keys::LABS_COACH_NAME_HINT_OPEN);
+    assert!(rt.find(keys::LABS_COACH_USER_NAME).is_some());
+
+    // Setting a name via the input hides the hint back on Labs.
+    press(&mut rt, keys::LABS_COACH_USER_NAME);
+    type_text(&mut rt, "Anna");
+    frames(&mut rt);
+    frames(&mut rt);
+    show(&mut rt, Tab::Labs);
+    assert!(rt.find(keys::LABS_COACH_NAME_HINT).is_none());
+
+    // Clearing the name brings it back until explicitly dismissed.
+    press(&mut rt, keys::TAB_LABS_COACH);
+    press(&mut rt, keys::LABS_COACH_USER_NAME);
+    for _ in 0..4 {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Backspace,
+            mods: Default::default(),
+        });
+    }
+    frames(&mut rt);
+    frames(&mut rt);
+    show(&mut rt, Tab::Labs);
+    assert!(rt.find(keys::LABS_COACH_NAME_HINT).is_some());
+    press(&mut rt, keys::LABS_COACH_NAME_HINT_DISMISS);
+    assert!(rt.find(keys::LABS_COACH_NAME_HINT).is_none());
+    assert!(labs.coach_name_hint_dismissed());
+    assert_eq!(
+        attune_app::settings::Settings::load(&path).coach_name_hint_dismissed,
+        Some(true)
+    );
+}
+
+#[test]
 fn settings_check_now_says_up_to_date_after_github_answers() {
     use std::io::{BufRead, BufReader, Write};
     // A releases feed on this machine listing only this version, which

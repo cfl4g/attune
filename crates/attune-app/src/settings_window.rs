@@ -34,6 +34,7 @@
 //! app menu's Settings… (⌘,). A second Rune
 //! window (`App::window`), hidden until then; closing it hides it.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use attune_agents::{BuiltInModel, DecisionModel};
@@ -160,6 +161,10 @@ pub mod keys {
     pub const LABS_CONTEXT_REMOVE: &str = "settings-labs-context-remove";
     /// User's own name for Labs › You coach.
     pub const LABS_COACH_USER_NAME: &str = "settings-coach-user-name";
+    /// Dismissible hint in Labs prompting the user to set their name for You coach.
+    pub const LABS_COACH_NAME_HINT: &str = "settings-labs-coach-name-hint";
+    pub const LABS_COACH_NAME_HINT_OPEN: &str = "settings-labs-coach-name-hint-open";
+    pub const LABS_COACH_NAME_HINT_DISMISS: &str = "settings-labs-coach-name-hint-dismiss";
     /// Check for updates automatically.
     pub const UPDATES: &str = "settings-updates";
     /// Check Now, and the line that says this version or how the check
@@ -380,6 +385,8 @@ pub struct SettingsUi {
     /// Local BLE heart-rate monitor (Labs › Biometrics) and its last snapshot.
     ble: crate::biometrics::BleMonitor,
     ble_snapshot: crate::biometrics::BleSnapshot,
+    /// Pending tab switch requested by another window (e.g. "Set name" hint).
+    requested_tab: Option<Arc<Mutex<Option<Tab>>>>,
 }
 
 impl SettingsUi {
@@ -467,6 +474,12 @@ impl SettingsUi {
         self.user_name = TextEdit::new(labs.user_name().unwrap_or_default());
         self.user_name_typed_since = None;
         self.labs = labs;
+        self
+    }
+
+    /// Reads tab switch requests written before opening Settings from another window.
+    pub fn with_requested_tab(mut self, target: Arc<Mutex<Option<Tab>>>) -> Self {
+        self.requested_tab = Some(target);
         self
     }
 
@@ -775,6 +788,7 @@ impl SettingsUi {
             language_view: None,
             ble: crate::biometrics::BleMonitor::new(),
             ble_snapshot: crate::biometrics::BleSnapshot::default(),
+            requested_tab: None,
         }
     }
 
@@ -828,6 +842,13 @@ fn setup(ui: &mut SettingsUi, waker: Waker) {
 fn poll(ui: &mut SettingsUi, clock: f64, tx: &mut Tx) -> bool {
     ui.save_typing(clock, tx);
     let mut changed = false;
+    if let Some(target) = &ui.requested_tab
+        && let Some(tab) = target.lock().unwrap_or_else(|e| e.into_inner()).take()
+        && ui.tab != tab
+    {
+        ui.tab = tab;
+        changed = true;
+    }
     if let Some(session) = &ui.session {
         let recording = session.publisher().latest().phase.is_active();
         changed |= recording != ui.recording;
@@ -2202,7 +2223,51 @@ fn labs(ui: &SettingsUi, p: Paint) -> El {
             .child(row_four),
     );
 
-    col().w_full().gap(20.0).child(experimental)
+    let hint = ui.labs.should_show_coach_name_hint().then(|| {
+        p.card_depth(
+            row()
+                .key(keys::LABS_COACH_NAME_HINT)
+                .w_full()
+                .px(14.0)
+                .py(10.0)
+                .gap(10.0)
+                .center_y()
+                .radius(p.k.radius.lg)
+                .fill(p.card_fill())
+                .border(p.hair, p.k.c.border_weak)
+                .child(row_icon(p, &app_icons::PERSON))
+                .child(
+                    text("Set your name so You coach recognizes questions aimed at you.")
+                        .font(p.k.ty.small)
+                        .color(p.text())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(
+                    Button::new("Set name")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(|ui: &mut SettingsUi| ui.tab = Tab::LabsCoach)
+                        .build(p.k)
+                        .pressable()
+                        .key(keys::LABS_COACH_NAME_HINT_OPEN),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .label("Dismiss")
+                        .help("Dismiss this hint")
+                        .on_press(|ui: &mut SettingsUi| ui.labs.dismiss_coach_name_hint())
+                        .build(p.k)
+                        .pressable()
+                        .key(keys::LABS_COACH_NAME_HINT_DISMISS),
+                ),
+        )
+    });
+
+    col().w_full().gap(20.0).child(experimental).children(hint)
 }
 
 /// Labs › Context folders: local Markdown/text folders searched by Recall and

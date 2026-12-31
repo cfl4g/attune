@@ -73,15 +73,16 @@ impl ServedModel {
     }
 }
 
-/// Attune Lightning 4B v2 Q4_K_M weights (`cfl4g/attune-lightning-4b-gguf`,
+/// Attune Lightning 4B v3.2 Q4_K_M weights (`cfl4g/attune-lightning-4b-gguf`,
 /// fine-tune of `h2oai/h2o-lightning-4b`, Apache-2.0).
 const H2O_LIGHTNING_4B_WEIGHTS: Artifact = Artifact {
-    name: "Attune Lightning 4B v2",
+    name: "Attune Lightning 4B v3.2",
     repository: "cfl4g/attune-lightning-4b-gguf",
+    // Pinned to the new commit SHA once v3.2 is uploaded to Hugging Face.
     revision: "b03104733b4b59a0599748fb1ece45a06827b949",
-    filename: "attune-lightning-4b-v2-Q4_K_M.gguf",
+    filename: "attune-lightning-4b-v3.2-Q4_K_M.gguf",
     bytes: 2_741_245_984,
-    sha256: "d72cce428db3b64a55f6c877cf34c96e224db3e4155e4fa414715ab3e4497f74",
+    sha256: "0a76cb28ee1483e2104e94a21ebca0bd8f38307a7473e5ae292ea9bcee218831",
 };
 
 /// Gemma 4 26B-A4B weights (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`).
@@ -431,10 +432,14 @@ mod tests {
             Some(ServedModel::Decision(DecisionModel::H2OLightning4B))
         );
         let artifact = DecisionModel::H2OLightning4B.weights();
+        assert_eq!(artifact.name, "Attune Lightning 4B v3.2");
         assert_eq!(artifact.repository, "cfl4g/attune-lightning-4b-gguf");
-        assert_eq!(artifact.filename, "attune-lightning-4b-v2-Q4_K_M.gguf");
+        assert_eq!(artifact.filename, "attune-lightning-4b-v3.2-Q4_K_M.gguf");
         assert_eq!(artifact.bytes, 2_741_245_984);
-        assert_eq!(artifact.sha256.len(), 64);
+        assert_eq!(
+            artifact.sha256,
+            "0a76cb28ee1483e2104e94a21ebca0bd8f38307a7473e5ae292ea9bcee218831"
+        );
     }
 
     #[test]

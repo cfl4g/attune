@@ -2104,6 +2104,11 @@ fn saved_panel(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             .children(outcomes::pane(ui, p, Pane::Summary, layer))
             .children(
                 ui.labs
+                    .should_show_coach_name_hint()
+                    .then(|| coach_name_hint_card(p)),
+            )
+            .children(
+                ui.labs
                     .coach()
                     .then(|| {
                         personal_scorecard_card(
@@ -2463,6 +2468,55 @@ fn personal_scorecard_card(
             .child(metric("Questions asked", stats.questions.to_string()))
             .child(metric("Your commitments", stats.commitments.to_string())),
     )
+}
+
+/// Dismissible hint shown next to the post-meeting You coach scorecard when
+/// You coach is on and "Your name" is empty. Never shown during a live meeting.
+fn coach_name_hint_card(p: Paint) -> El {
+    col()
+        .key(keys::COACH_NAME_HINT)
+        .w_full()
+        .mt(8.0)
+        .px(10.0)
+        .py(8.0)
+        .gap(8.0)
+        .radius(p.k.radius.md)
+        .fill(p.k.c.layer_01)
+        .border(p.hair, p.k.c.border_weak)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    text("Set your name so You coach catches questions aimed at you.")
+                        .font(p.k.ty.small)
+                        .color(p.muted())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .label("Dismiss")
+                        .help("Dismiss this hint")
+                        .on_press(|ui: &mut Ui| ui.labs.dismiss_coach_name_hint())
+                        .build(p.k)
+                        .pressable()
+                        .key(keys::COACH_NAME_HINT_DISMISS),
+                ),
+        )
+        .child(
+            Button::new("Set your name")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Small)
+                .on_press(|ui: &mut Ui| ui.show_coach_settings())
+                .build(p.k)
+                .pressable()
+                .key(keys::COACH_NAME_HINT_OPEN),
+        )
 }
 
 /// Private post-meeting heart rate & spike summary (`biometrics.json`).

@@ -346,6 +346,10 @@ pub mod keys {
     pub const NAME_PROMPT: &str = "name-prompt";
     pub const NAME_PROMPT_OPEN: &str = "name-prompt-open";
     pub const NAME_PROMPT_DISMISS: &str = "name-prompt-dismiss";
+    /// Dismissible hint next to the saved You coach scorecard when "Your name" is empty.
+    pub const COACH_NAME_HINT: &str = "coach-name-hint";
+    pub const COACH_NAME_HINT_OPEN: &str = "coach-name-hint-open";
+    pub const COACH_NAME_HINT_DISMISS: &str = "coach-name-hint-dismiss";
     /// The status bar: the meeting's state, the passage count, the hints.
     pub const STATUS_BAR: &str = "status-bar";
     pub const PHASE: &str = "phase";
@@ -833,6 +837,10 @@ pub struct Ui {
     pub mini_open: bool,
     /// Opens the Settings window, in the live app.
     settings_window: Option<Box<dyn Fn()>>,
+    /// Opens Settings directly on Labs › You coach, in the live app.
+    coach_settings_window: Option<Box<dyn Fn()>>,
+    /// Last seen coach name hint visibility, so changes in Settings redraw this window.
+    coach_name_hint_seen: bool,
     /// Opens the Meeting Types window, in the live app.
     types_window: Option<Box<dyn Fn()>>,
     formats_window: Option<Box<dyn Fn()>>,
@@ -1054,6 +1062,8 @@ impl Ui {
             mini: None,
             mini_open: false,
             settings_window: None,
+            coach_settings_window: None,
+            coach_name_hint_seen: false,
             types_window: None,
             formats_window: None,
             continue_sheet: None,
@@ -1085,8 +1095,15 @@ impl Ui {
 
     /// Shares experimental Labs toggles with the Settings window.
     pub fn with_labs(mut self, labs: crate::settings::LabsPrefs) -> Self {
+        self.coach_name_hint_seen = labs.should_show_coach_name_hint();
         self.labs = labs;
         self
+    }
+
+    /// Replaces the Labs preferences in place, for scenes and tests.
+    pub fn set_labs(&mut self, labs: crate::settings::LabsPrefs) {
+        self.coach_name_hint_seen = labs.should_show_coach_name_hint();
+        self.labs = labs;
     }
 
     /// Connects the local BLE heart-rate monitor (Labs › Biometrics) and the
@@ -1422,6 +1439,12 @@ impl Ui {
         self
     }
 
+    /// Opens Settings directly on Labs › You coach from the coach name hint.
+    pub fn with_coach_settings_window(mut self, open: impl Fn() + 'static) -> Self {
+        self.coach_settings_window = Some(Box::new(open));
+        self
+    }
+
     /// The type menu's Edit Meeting Types… calls `open`, which shows the
     /// Meeting Types window.
     pub fn with_types_window(mut self, open: impl Fn() + 'static) -> Self {
@@ -1497,6 +1520,15 @@ impl Ui {
     pub fn show_settings(&mut self) {
         if let Some(open) = &self.settings_window {
             open();
+        }
+    }
+
+    /// Opens Settings directly on Labs › You coach, falling back to `show_settings`.
+    pub fn show_coach_settings(&mut self) {
+        if let Some(open) = &self.coach_settings_window {
+            open();
+        } else {
+            self.show_settings();
         }
     }
 
@@ -2416,6 +2448,11 @@ pub fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
         ui.shows_timeline = ui.display.shows_timeline();
         ui.display_seen = ui.display.revision();
         ui.apply_filter();
+        changed = true;
+    }
+    let hint = ui.labs.should_show_coach_name_hint();
+    if hint != ui.coach_name_hint_seen {
+        ui.coach_name_hint_seen = hint;
         changed = true;
     }
     changed |= ui.end_alert_notice(clock, tx);

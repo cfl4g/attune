@@ -583,12 +583,14 @@ fn main() -> ExitCode {
     };
     // Settings, hidden until the status item's or the app menu's Settings…
     // opens it.
+    let settings_tab: Arc<Mutex<Option<settings_window::Tab>>> = Arc::new(Mutex::new(None));
     let settings = status_session.as_ref().map(|session| {
         let updates = check_for_updates();
         let (session, checks) = (session.clone(), updates.clone());
         let (choices, downloads) = (choices.clone(), downloads.clone());
         let (language_models, terms) = (language_models.clone(), terms.clone());
         let meetings_dir = config.meetings_folder();
+        let requested_tab = settings_tab.clone();
         let settings = rune::App::new(settings_window::spec())
             .init(move || {
                 let mut ui = SettingsUi::new(session)
@@ -598,6 +600,7 @@ fn main() -> ExitCode {
                     .with_next(next)
                     .with_display(display_prefs)
                     .with_labs(labs_prefs)
+                    .with_requested_tab(requested_tab)
                     .with_biometrics(ble_monitor)
                     .with_rules(own_rules)
                     .with_terms(terms)
@@ -653,10 +656,18 @@ fn main() -> ExitCode {
         });
     }
     if let Some((settings, _)) = &settings {
-        let settings = settings.clone();
+        let open_settings = settings.clone();
         ui = ui.with_settings_window(move || {
-            settings.open();
-            settings.focus();
+            open_settings.open();
+            open_settings.focus();
+        });
+        let open_coach = settings.clone();
+        let target_tab = settings_tab.clone();
+        ui = ui.with_coach_settings_window(move || {
+            *target_tab.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(settings_window::Tab::LabsCoach);
+            open_coach.open();
+            open_coach.focus();
         });
         // A click on the Dock icon shows this window, whatever else shows
         // (`screen::on_reopen`).

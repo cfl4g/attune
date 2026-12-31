@@ -594,6 +594,25 @@ pub const SCENES: &[Scene] = &[
         ui.side_panel = true;
         ui.show_saved_tab(Tab::Summary);
     }),
+    // Saved meeting Summary tab with You coach enabled and "Your name" unset:
+    // shows the private delivery scorecard and the dismissible name hint beside it.
+    ("coach-name-hint", |ui| {
+        let labs = crate::settings::LabsPrefs::default();
+        labs.set_coach(true);
+        labs.update_coach_config(|cfg| cfg.room_mode = true);
+        ui.set_labs(labs);
+        ui.show_library(library_edited(
+            Vec::new(),
+            |_| {},
+            |planning| {
+                planning.progress = None;
+                planning.speaker_names.insert(SpeakerId(1), "You".into());
+            },
+        ));
+        ui.open_meeting(meetings::PLANNING, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Summary);
+    }),
     // A section of the summary in its field, to edit by hand.
     ("summary-editing", |ui| {
         ui.open_meeting(meetings::PLANNING, None);

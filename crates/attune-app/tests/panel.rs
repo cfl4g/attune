@@ -126,7 +126,7 @@ fn panel_offers_the_language_model_while_it_is_not_downloaded() {
     let rt = scene("live-map-download");
     let status = text_of(&rt, "map-download-status").unwrap();
     assert!(
-        status.contains("Attune Lightning 4B v2") && status.contains("2.7 GB"),
+        status.contains("Attune Lightning 4B v3.2") && status.contains("2.7 GB"),
         "{status}"
     );
     assert!(rt.find(keys::MAP_DOWNLOAD_BUTTON).is_some());
@@ -517,7 +517,7 @@ fn panel_clicking_download_jumps_queue_pauses_current_as_queued_and_resumes_afte
     click(&mut rt, keys::MAP_DOWNLOAD_BUTTON);
     poll_until(&mut rt, "H2O downloading and English queued", |rt| {
         text_of(rt, "map-download-status")
-            .is_some_and(|t| t.starts_with("Downloading Attune Lightning 4B v2:"))
+            .is_some_and(|t| t.starts_with("Downloading Attune Lightning 4B v3.2:"))
             && text_of(rt, "download-status").as_deref() == Some("Queued")
     });
     assert!(rt.find("map-download-progress").is_some());
@@ -845,4 +845,56 @@ fn labs_saved_meeting_ask_tab_renders_multiturn_answers_and_citations() {
     // Clicking a Summary citation (at: None) switches the saved panel to Summary.
     click(&mut rt, "ask-cite-0-1");
     assert_eq!(rt.state.saved_tab(), Tab::Summary);
+}
+
+#[test]
+fn coach_name_hint_shows_on_saved_summary_opens_settings_dismisses_and_stays_off_live() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Shown on the saved Summary tab when You coach is on and "Your name" is empty.
+    let rt = scene("coach-name-hint");
+    assert!(rt.find("personal-scorecard").is_some());
+    assert!(rt.find(keys::COACH_NAME_HINT).is_some());
+
+    // Clicking "Set your name" triggers the coach-settings navigation callback.
+    let opened = Arc::new(AtomicUsize::new(0));
+    let opened_cb = Arc::clone(&opened);
+    let labs = attune_app::settings::LabsPrefs::default();
+    labs.set_coach(true);
+    let mut ui = Ui::showing(SessionSnapshot::default())
+        .with_labs(labs.clone())
+        .with_coach_settings_window(move || {
+            opened_cb.fetch_add(1, Ordering::Relaxed);
+        });
+    ui.show_library(attune_app::scenes::library());
+    ui.open_meeting(attune_app::scenes::meetings::CALL, None);
+    ui.side_panel = true;
+    ui.show_saved_tab(Tab::Summary);
+    let mut rt = with_poll(offscreen::runtime(ui, SIZE));
+    assert!(rt.find(keys::COACH_NAME_HINT).is_some());
+    click(&mut rt, keys::COACH_NAME_HINT_OPEN);
+    assert_eq!(opened.load(Ordering::Relaxed), 1);
+
+    // Setting a name hides the hint on the next poll; clearing shows it again;
+    // dismissing hides it permanently.
+    labs.set_user_name("Anna");
+    rt.frame(0.016);
+    assert!(rt.find(keys::COACH_NAME_HINT).is_none());
+    labs.set_user_name("");
+    rt.frame(0.016);
+    assert!(rt.find(keys::COACH_NAME_HINT).is_some());
+    click(&mut rt, keys::COACH_NAME_HINT_DISMISS);
+    assert!(rt.find(keys::COACH_NAME_HINT).is_none());
+    assert!(labs.coach_name_hint_dismissed());
+
+    // Never pops up during a live meeting, even when You coach is on with no name set.
+    let live_labs = attune_app::settings::LabsPrefs::default();
+    live_labs.set_coach(true);
+    let mut live_ui = Ui::showing(attune_app::scenes::recording(8)).with_labs(live_labs);
+    live_ui.side_panel = true;
+    let live_rt = offscreen::runtime(live_ui, SIZE);
+    assert!(
+        live_rt.find(keys::COACH_NAME_HINT).is_none(),
+        "coach name hint must never pop up during a live meeting"
+    );
 }

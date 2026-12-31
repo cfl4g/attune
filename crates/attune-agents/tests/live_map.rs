@@ -408,7 +408,7 @@ fn without_the_model_the_map_says_why_and_catches_up_once_it_is_downloaded() {
     let snapshot = latest(&mapper);
     assert_eq!(
         snapshot.failure.as_deref(),
-        Some("Download Attune Lightning 4B v2 before using the built-in model")
+        Some("Download Attune Lightning 4B v3.2 before using the built-in model")
     );
     assert_eq!(snapshot.map, LiveMap::default());
     assert!(!snapshot.updating);

@@ -113,6 +113,10 @@ pub struct Settings {
     /// questions addressed to them by name; absent when unset or blank.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_name: Option<String>,
+    /// Whether the user dismissed the prompt to set their name for You coach;
+    /// absent is not dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coach_name_hint_dismissed: Option<bool>,
     /// Labs: optional local folders of Markdown/text docs searched alongside
     /// past meetings by Recall.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -383,6 +387,7 @@ pub struct LabsPrefs {
     talk_balance: Arc<AtomicBool>,
     speaker_names: Arc<AtomicBool>,
     coach: Arc<AtomicBool>,
+    coach_name_hint_dismissed: Arc<AtomicBool>,
     ask: Arc<AtomicBool>,
     biometrics: Arc<AtomicBool>,
     biometrics_device: Arc<Mutex<Option<(String, String)>>>,
@@ -405,6 +410,7 @@ impl LabsPrefs {
             talk_balance: Arc::new(AtomicBool::new(false)),
             speaker_names: Arc::new(AtomicBool::new(false)),
             coach: Arc::new(AtomicBool::new(false)),
+            coach_name_hint_dismissed: Arc::new(AtomicBool::new(false)),
             ask: Arc::new(AtomicBool::new(false)),
             biometrics: Arc::new(AtomicBool::new(false)),
             biometrics_device: Arc::new(Mutex::new(None)),
@@ -426,6 +432,9 @@ impl LabsPrefs {
             talk_balance: Arc::new(AtomicBool::new(saved.labs_talk_balance.unwrap_or(false))),
             speaker_names: Arc::new(AtomicBool::new(saved.labs_speaker_names.unwrap_or(false))),
             coach: Arc::new(AtomicBool::new(saved.labs_coach.unwrap_or(false))),
+            coach_name_hint_dismissed: Arc::new(AtomicBool::new(
+                saved.coach_name_hint_dismissed.unwrap_or(false),
+            )),
             ask: Arc::new(AtomicBool::new(saved.labs_ask.unwrap_or(false))),
             biometrics: Arc::new(AtomicBool::new(saved.labs_biometrics.unwrap_or(false))),
             biometrics_device: Arc::new(Mutex::new(saved.labs_biometrics_device.map(|id| {
@@ -632,6 +641,29 @@ impl LabsPrefs {
                 path.display()
             );
         }
+    }
+
+    pub fn coach_name_hint_dismissed(&self) -> bool {
+        self.coach_name_hint_dismissed.load(Ordering::Relaxed)
+    }
+
+    pub fn dismiss_coach_name_hint(&self) {
+        if !self.coach_name_hint_dismissed.swap(true, Ordering::Relaxed)
+            && let Some(path) = &self.path
+            && let Err(error) = Settings::update(path, |s| s.coach_name_hint_dismissed = Some(true))
+        {
+            eprintln!(
+                "attune-app: could not save coach name hint dismissal in {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    /// Whether to show the dismissible hint prompting the user to set their
+    /// name: only when You coach is enabled, no name is set, and the hint has
+    /// not been dismissed.
+    pub fn should_show_coach_name_hint(&self) -> bool {
+        self.coach() && self.user_name().is_none() && !self.coach_name_hint_dismissed()
     }
 
     pub fn update_coach_config(&self, edit: impl FnOnce(&mut attune_core::coach::CoachConfig)) {
@@ -1122,5 +1154,32 @@ mod tests {
         // Hand-edited blank user_name in settings.json loads as None.
         fs::write(&path, br#"{"language": "en", "user_name": "   "}"#).unwrap();
         assert_eq!(Settings::load(&path).user_name, None);
+    }
+
+    #[test]
+    fn coach_name_hint_visibility_follows_coach_name_and_dismissal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let labs = LabsPrefs::saved_in(path.clone());
+
+        // Hidden while coach is off.
+        assert!(!labs.should_show_coach_name_hint());
+
+        // Shown once coach is on and user_name is empty.
+        labs.set_coach(true);
+        assert!(labs.should_show_coach_name_hint());
+
+        // Hidden when user_name is set; reappears if cleared while not dismissed.
+        labs.set_user_name("Anna");
+        assert!(!labs.should_show_coach_name_hint());
+        labs.set_user_name("   ");
+        assert!(labs.should_show_coach_name_hint());
+
+        // Hidden once dismissed, and dismissal persists across reload.
+        labs.dismiss_coach_name_hint();
+        assert!(!labs.should_show_coach_name_hint());
+        let reloaded = LabsPrefs::saved_in(path);
+        assert!(reloaded.coach_name_hint_dismissed());
+        assert!(!reloaded.should_show_coach_name_hint());
     }
 }

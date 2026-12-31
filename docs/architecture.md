@@ -1973,8 +1973,9 @@ failing, the transcript goes on as before and the panel says why.
 
 ### The models — `attune_agents::catalog`
 
-- `DecisionModel::H2OLightning4B` (`h2o-lightning-4b`, Apache-2.0, one 2.7 GB Q4_K_M GGUF,
-  no draft head, about 4.4 GB resident): fixed decision model for the Live Map, live alerts
+- `DecisionModel::H2OLightning4B` (`h2o-lightning-4b`, Attune Lightning 4B v3.2 from
+  `cfl4g/attune-lightning-4b-gguf`, Apache-2.0, one 2.74 GB Q4_K_M GGUF, no draft head,
+  about 4.4 GB resident): fixed decision model for the Live Map, live alerts, live coach,
   and Map Meeting over `POST /v1/systemone`.
 - `BuiltInModel`: Gemma 4 26B-A4B (`gemma4-26B`, recommended, about 16.5 GB) and Gemma 4
   E4B (`gemma4-E4B`, about 7.3 GB), for post-meeting outcomes, summaries and titles. Each
@@ -1989,7 +1990,7 @@ speech models' folder (`Attune/Models`, or `ATTUNE_MODELS_DIR`) through
 hashing. The `fetch-language-model` example runs `ensure_served` from the command line.
 
 A request never downloads: a model that is not installed fails with
-`ModelError::NotInstalled` ("Download H2O-Lightning-4B before using the built-in model")
+`ModelError::NotInstalled` ("Download Attune Lightning 4B v3.2 before using the built-in model")
 rather than start a multi-gigabyte download in the middle of a meeting.
 `ModelServer::prewarm` does download first.
 

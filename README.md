@@ -42,7 +42,7 @@ Attune records your microphone and system audio, displays a live transcript with
 
 ### Live meeting intelligence
 
-Powered locally by **Attune Lightning 4B v2** on a bundled `llama-server`:
+Powered locally by **Attune Lightning 4B v3.2** on a bundled `llama-server`:
 
 - **Live Map** tracks topics as the conversation moves, summarizes each topic, lists open and closed loops, marks agenda items done, and plots topics and speakers on a live timeline.
 - **Live Alerts** flags moments inline in the transcript and collects them in the Alerts tab using custom alert rules (such as pricing questions, blockers, or decision-maker handoffs).
@@ -109,7 +109,7 @@ All models run locally on Apple silicon, download on first use into `~/Library/A
 | Danish (live) | Nemotron 3.5 | Streaming live transcription |
 | Danish (final) | Whisper large-v3 turbo + Silero VAD | Background final pass |
 | Speakers | Nemotron speaker model | Up to 8 voices on Apple silicon |
-| Live meeting | [Attune Lightning 4B v2](https://huggingface.co/cfl4g/attune-lightning-4b-gguf) | Fine-tuned for Live Map, Alerts, Recall, Sentiment, and speaker naming (`Q4_K_M`, 2.74 GB) |
+| Live meeting | [Attune Lightning 4B v3.2](https://huggingface.co/cfl4g/attune-lightning-4b-gguf) | Fine-tuned for Live Map, Alerts, Recall, Sentiment, Live You coach, and speaker naming (`Q4_K_M`, 2.74 GB) |
 | Post-meeting summary | [Attune Gemma 4 E4B v2](https://huggingface.co/cfl4g/attune-gemma4-e4b-gguf) | Fine-tuned for summaries and outcomes (`Q4_0`, 5.16 GB) |
 
 <p align="center">
