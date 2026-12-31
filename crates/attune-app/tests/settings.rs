@@ -503,6 +503,86 @@ fn settings_models_tab_offers_v32_update_when_only_v2_fallback_is_installed() {
 }
 
 #[test]
+fn settings_labs_coach_name_hint_hides_while_recording_and_returns_afterwards() {
+    use attune_core::session::{Phase, SessionSnapshot};
+
+    let publisher = Publisher::new();
+    let (session, _commands) = SessionHandle::detached(publisher.clone());
+    let labs = attune_app::settings::LabsPrefs::default();
+    labs.set_coach(true);
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_labs(labs),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+
+    show(&mut rt, Tab::Labs);
+    assert!(
+        rt.find(keys::LABS_COACH_NAME_HINT).is_some(),
+        "visible before recording starts"
+    );
+
+    publisher.publish(SessionSnapshot {
+        phase: Phase::Recording,
+        ..SessionSnapshot::default()
+    });
+    frames(&mut rt);
+    assert!(
+        rt.find(keys::LABS_COACH_NAME_HINT).is_none(),
+        "must stay hidden while a meeting is recording"
+    );
+
+    publisher.publish(SessionSnapshot::default());
+    frames(&mut rt);
+    assert!(
+        rt.find(keys::LABS_COACH_NAME_HINT).is_some(),
+        "returns once recording ends"
+    );
+}
+
+#[test]
+fn settings_models_tab_shows_update_status_and_failure_text_after_failed_v32_download() {
+    use attune_agents::DecisionModel;
+    use attune_app::models::{DownloadStatus, Fetching};
+
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut ui = SettingsUi::new(session);
+    let mut view = attune_app::scenes::language_model_settings();
+    view.decision_installed = false;
+    view.decision_fallback_installed = true;
+    view.decision_fetching = Some(Fetching {
+        have: 0,
+        total: DecisionModel::H2OLightning4B.download_bytes(),
+        status: DownloadStatus::Idle,
+        failure: Some("timed out".into()),
+    });
+    ui.show_language_model(view);
+    let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, true);
+    frames(&mut rt);
+
+    show(&mut rt, Tab::Models);
+    let elements = rt.elements();
+    let status = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("settings-live-model-status"))
+        .and_then(|e| e.text.as_deref())
+        .unwrap();
+    assert!(
+        status.starts_with("Update") && status.contains("2.7 GB"),
+        "failed v3.2 update must not say Downloading: {status}"
+    );
+    let failed = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("settings-live-model-failed"))
+        .and_then(|e| e.text.as_deref())
+        .unwrap();
+    assert!(failed.contains("timed out"), "{failed}");
+}
+
+#[test]
 fn settings_check_now_says_up_to_date_after_github_answers() {
     use std::io::{BufRead, BufReader, Write};
     // A releases feed on this machine listing only this version, which

@@ -1596,17 +1596,23 @@ fn availability(ui: &Ui, p: Paint, map: Option<&MapSnapshot>) -> Option<El> {
             None,
         ));
     }
+    let failure_note = map.and_then(|m| m.failure.as_deref()).map(|failure| {
+        note(
+            p,
+            keys::MAP_NOTICE,
+            "The last update failed",
+            &format!("{failure}. The next one tries again."),
+            None,
+        )
+    });
     if let Some(fetching) = &ui.intelligence.fetching {
-        return Some(download(p, fetching, ui.intelligence.decision_update));
+        let card = download(p, fetching, ui.intelligence.decision_update);
+        if let Some(notice) = failure_note.filter(|_| ui.intelligence.decision_update) {
+            return Some(col().w_full().gap(8.0).child(card).child(notice));
+        }
+        return Some(card);
     }
-    let failure = map.and_then(|m| m.failure.as_deref())?;
-    Some(note(
-        p,
-        keys::MAP_NOTICE,
-        "The last update failed",
-        &format!("{failure}. The next one tries again."),
-        None,
-    ))
+    failure_note
 }
 
 /// The live decision model is not downloaded (or an update is available over

@@ -1489,7 +1489,11 @@ fn progress(p: Paint, label: String, fraction: f32, key: String, cancel: Option<
 /// status and Hugging Face model-card link.
 fn language_models(view: &LanguageModelView, p: Paint) -> Vec<El> {
     let live = DecisionModel::LIVE;
-    let live_status = if view.decision_fetching.is_some() {
+    let live_status = if view
+        .decision_fetching
+        .as_ref()
+        .is_some_and(Fetching::is_active)
+    {
         "Downloading".to_string()
     } else if view.decision_installed {
         "Downloaded".to_string()
@@ -1522,7 +1526,7 @@ fn language_models(view: &LanguageModelView, p: Paint) -> Vec<El> {
         .as_ref()
         .filter(|(m, _)| *m == summary)
         .map(|(_, f)| f);
-    let summary_status = if summary_fetching.is_some() {
+    let summary_status = if summary_fetching.is_some_and(Fetching::is_active) {
         "Downloading".to_string()
     } else if view.installed.contains(&summary) {
         "Downloaded".to_string()
@@ -2225,7 +2229,7 @@ fn labs(ui: &SettingsUi, p: Paint) -> El {
             .child(row_four),
     );
 
-    let hint = ui.labs.should_show_coach_name_hint().then(|| {
+    let hint = (!ui.recording && ui.labs.should_show_coach_name_hint()).then(|| {
         p.card_depth(
             row()
                 .key(keys::LABS_COACH_NAME_HINT)

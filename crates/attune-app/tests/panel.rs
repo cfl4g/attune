@@ -167,6 +167,56 @@ fn panel_offers_v32_as_an_update_while_running_on_v2_fallback() {
 }
 
 #[test]
+fn panel_shows_map_failure_alongside_v32_update_card_on_fallback_but_not_without_model() {
+    use attune_agents::{DecisionModel, MapSnapshot};
+    use attune_app::models::{DownloadStatus, Fetching};
+
+    let fetching = Fetching {
+        have: 0,
+        total: DecisionModel::H2OLightning4B.download_bytes(),
+        status: DownloadStatus::Idle,
+        failure: None,
+    };
+
+    // On v2 fallback with a map update failure: show BOTH update card and failure notice.
+    let snapshot = attune_app::scenes::recording(8);
+    let mut ui = Ui::showing(snapshot.clone());
+    ui.side_panel = true;
+    ui.show_map(MapSnapshot {
+        meeting: snapshot.meeting,
+        failure: Some("llama-server timed out".into()),
+        ..MapSnapshot::default()
+    });
+    ui.show_model_update(Some(fetching.clone()));
+    let rt = offscreen::runtime(ui, SIZE);
+    assert!(rt.find(keys::MAP_DOWNLOAD).is_some());
+    assert!(
+        rt.find(keys::MAP_NOTICE).is_some(),
+        "last update failure notice must remain visible alongside the v3.2 update card"
+    );
+    assert_eq!(
+        text_of(&rt, "map-notice-title").as_deref(),
+        Some("The last update failed")
+    );
+
+    // Without any installed model: keep today's behaviour (download card only, no failure notice).
+    let mut missing_ui = Ui::showing(snapshot.clone());
+    missing_ui.side_panel = true;
+    missing_ui.show_map(MapSnapshot {
+        meeting: snapshot.meeting,
+        failure: Some("Download Attune Lightning 4B v3.2 before using the built-in model".into()),
+        ..MapSnapshot::default()
+    });
+    missing_ui.show_model_download(Some(fetching));
+    let missing_rt = offscreen::runtime(missing_ui, SIZE);
+    assert!(missing_rt.find(keys::MAP_DOWNLOAD).is_some());
+    assert!(
+        missing_rt.find(keys::MAP_NOTICE).is_none(),
+        "missing-model download card must still suppress the redundant NotInstalled failure notice"
+    );
+}
+
+#[test]
 fn panel_tabs_switch_between_loops_map_and_the_rest() {
     let mut rt = scene("live-map");
     assert!(rt.find(keys::AGENDA).is_none());
