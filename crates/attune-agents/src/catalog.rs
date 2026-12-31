@@ -78,11 +78,22 @@ impl ServedModel {
 const H2O_LIGHTNING_4B_WEIGHTS: Artifact = Artifact {
     name: "Attune Lightning 4B v3.2",
     repository: "cfl4g/attune-lightning-4b-gguf",
-    // Pinned to the new commit SHA once v3.2 is uploaded to Hugging Face.
-    revision: "b03104733b4b59a0599748fb1ece45a06827b949",
+    revision: "d1c3e97fe130de915d2d0c1f1ea35eab71183264",
     filename: "attune-lightning-4b-v3.2-Q4_K_M.gguf",
     bytes: 2_741_245_984,
     sha256: "0a76cb28ee1483e2104e94a21ebca0bd8f38307a7473e5ae292ea9bcee218831",
+};
+
+/// Previous Attune Lightning 4B v2 Q4_K_M weights, kept as an offline fallback
+/// for users who already downloaded v2 before updating to v3.2. Never
+/// downloaded or deleted automatically.
+const H2O_LIGHTNING_4B_FALLBACK: Artifact = Artifact {
+    name: "Attune Lightning 4B v2",
+    repository: "cfl4g/attune-lightning-4b-gguf",
+    revision: "b03104733b4b59a0599748fb1ece45a06827b949",
+    filename: "attune-lightning-4b-v2-Q4_K_M.gguf",
+    bytes: 2_741_245_984,
+    sha256: "d72cce428db3b64a55f6c877cf34c96e224db3e4155e4fa414715ab3e4497f74",
 };
 
 /// Gemma 4 26B-A4B weights (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`).
@@ -263,6 +274,14 @@ impl DecisionModel {
         }
     }
 
+    /// Previous verified release accepted as an offline fallback until the
+    /// current weights are downloaded.
+    pub fn fallback_weights(self) -> Option<Artifact> {
+        match self {
+            DecisionModel::H2OLightning4B => Some(H2O_LIGHTNING_4B_FALLBACK),
+        }
+    }
+
     pub fn download_bytes(self) -> u64 {
         self.weights().bytes
     }
@@ -329,7 +348,25 @@ pub fn installed(model: BuiltInModel, directory: &Path) -> Option<ModelFiles> {
     })
 }
 
-/// The decision model's file in `directory`, if downloaded and verified.
+fn resolve_decision_in(
+    primary: &Artifact,
+    fallback: Option<&Artifact>,
+    directory: &Path,
+) -> Option<ModelFiles> {
+    if let Some(weights) = download::installed(primary, directory) {
+        return Some(ModelFiles {
+            weights,
+            draft: None,
+        });
+    }
+    let weights = download::installed(fallback?, directory)?;
+    Some(ModelFiles {
+        weights,
+        draft: None,
+    })
+}
+
+/// The decision model's current file in `directory`, if downloaded and verified.
 pub fn installed_decision(model: DecisionModel, directory: &Path) -> Option<ModelFiles> {
     if let Some(result) = env_override(DECISION_MODEL_ENV) {
         return result.ok();
@@ -340,11 +377,50 @@ pub fn installed_decision(model: DecisionModel, directory: &Path) -> Option<Mode
     })
 }
 
-/// Any served model's files in `directory`, if downloaded and verified.
+/// The decision model's previous fallback file in `directory`, if downloaded
+/// and verified.
+pub fn installed_decision_fallback(model: DecisionModel, directory: &Path) -> Option<ModelFiles> {
+    let fallback = model.fallback_weights()?;
+    Some(ModelFiles {
+        weights: download::installed(&fallback, directory)?,
+        draft: None,
+    })
+}
+
+/// The decision model's file to serve from `directory`: the current weights
+/// when verified, else a verified fallback release so existing offline users
+/// keep working until they update.
+pub fn installed_decision_or_fallback(
+    model: DecisionModel,
+    directory: &Path,
+) -> Option<ModelFiles> {
+    if let Some(result) = env_override(DECISION_MODEL_ENV) {
+        return result.ok();
+    }
+    resolve_decision_in(
+        &model.weights(),
+        model.fallback_weights().as_ref(),
+        directory,
+    )
+}
+
+/// Any served model's current files in `directory`, if downloaded and verified.
 pub fn installed_served(model: impl Into<ServedModel>, directory: &Path) -> Option<ModelFiles> {
     match model.into() {
         ServedModel::Chat(chat) => installed(chat, directory),
         ServedModel::Decision(decision) => installed_decision(decision, directory),
+    }
+}
+
+/// Any served model's files to run from `directory`, accepting a verified
+/// decision-model fallback while the current release is not yet downloaded.
+pub fn installed_served_or_fallback(
+    model: impl Into<ServedModel>,
+    directory: &Path,
+) -> Option<ModelFiles> {
+    match model.into() {
+        ServedModel::Chat(chat) => installed(chat, directory),
+        ServedModel::Decision(decision) => installed_decision_or_fallback(decision, directory),
     }
 }
 
@@ -434,11 +510,28 @@ mod tests {
         let artifact = DecisionModel::H2OLightning4B.weights();
         assert_eq!(artifact.name, "Attune Lightning 4B v3.2");
         assert_eq!(artifact.repository, "cfl4g/attune-lightning-4b-gguf");
+        assert_eq!(
+            artifact.revision,
+            "d1c3e97fe130de915d2d0c1f1ea35eab71183264"
+        );
         assert_eq!(artifact.filename, "attune-lightning-4b-v3.2-Q4_K_M.gguf");
         assert_eq!(artifact.bytes, 2_741_245_984);
         assert_eq!(
             artifact.sha256,
             "0a76cb28ee1483e2104e94a21ebca0bd8f38307a7473e5ae292ea9bcee218831"
+        );
+        let fallback = DecisionModel::H2OLightning4B.fallback_weights().unwrap();
+        assert_eq!(fallback.name, "Attune Lightning 4B v2");
+        assert_eq!(fallback.repository, "cfl4g/attune-lightning-4b-gguf");
+        assert_eq!(
+            fallback.revision,
+            "b03104733b4b59a0599748fb1ece45a06827b949"
+        );
+        assert_eq!(fallback.filename, "attune-lightning-4b-v2-Q4_K_M.gguf");
+        assert_eq!(fallback.bytes, 2_741_245_984);
+        assert_eq!(
+            fallback.sha256,
+            "d72cce428db3b64a55f6c877cf34c96e224db3e4155e4fa414715ab3e4497f74"
         );
     }
 
@@ -479,5 +572,106 @@ mod tests {
         std::fs::write(directory.join(GEMMA4_E4B_DRAFT.filename), b"not a model").unwrap();
         assert_eq!(installed(BuiltInModel::Gemma4E4B, &directory), None);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn write_verified(dir: &Path, artifact: &Artifact, content: &[u8]) -> PathBuf {
+        let path = dir.join(artifact.filename);
+        std::fs::write(&path, content).unwrap();
+        let modified_ns = std::fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64;
+        let mut receipt_name = path.as_os_str().to_owned();
+        receipt_name.push(".verified.json");
+        let receipt = serde_json::json!({
+            "bytes": artifact.bytes,
+            "sha256": artifact.sha256,
+            "modified_ns": modified_ns,
+        });
+        std::fs::write(PathBuf::from(receipt_name), receipt.to_string()).unwrap();
+        path
+    }
+
+    #[test]
+    fn decision_fallback_covers_v32_v2_neither_and_corrupt_or_partial_v32() {
+        let dir = std::env::temp_dir().join(format!(
+            "attune-agents-decision-fallback-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let v32 = Artifact {
+            name: "Attune Lightning 4B v3.2",
+            repository: "cfl4g/attune-lightning-4b-gguf",
+            revision: "rev-v32",
+            filename: "test-v3.2.gguf",
+            bytes: 11,
+            sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        };
+        let v2 = Artifact {
+            name: "Attune Lightning 4B v2",
+            repository: "cfl4g/attune-lightning-4b-gguf",
+            revision: "rev-v2",
+            filename: "test-v2.gguf",
+            bytes: 9,
+            sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        };
+
+        // 1. Neither installed -> None (NotInstalled).
+        assert_eq!(resolve_decision_in(&v32, Some(&v2), &dir), None);
+
+        // 2. Unverified/corrupt v2 alone -> rejected (same integrity checks).
+        std::fs::write(dir.join(v2.filename), b"corrupt").unwrap();
+        assert_eq!(resolve_decision_in(&v32, Some(&v2), &dir), None);
+
+        // 3. Only verified v2 installed -> falls back to v2; strict v3.2 check stays None.
+        let v2_path = write_verified(&dir, &v2, b"v2-bytes!");
+        assert_eq!(download::installed(&v32, &dir), None);
+        assert_eq!(
+            resolve_decision_in(&v32, Some(&v2), &dir),
+            Some(ModelFiles {
+                weights: v2_path.clone(),
+                draft: None,
+            })
+        );
+
+        // 4. Partial or corrupt v3.2 download alongside verified v2 -> still falls back to v2.
+        std::fs::write(dir.join(format!("{}.partial", v32.filename)), b"partial").unwrap();
+        std::fs::write(dir.join(v32.filename), b"bad-v32").unwrap();
+        assert_eq!(download::installed(&v32, &dir), None);
+        assert_eq!(
+            resolve_decision_in(&v32, Some(&v2), &dir),
+            Some(ModelFiles {
+                weights: v2_path.clone(),
+                draft: None,
+            })
+        );
+
+        // 5. Verified v3.2 installed alongside v2 -> prefers v3.2 and leaves v2 intact.
+        let v32_path = write_verified(&dir, &v32, b"v32-bytes!!");
+        assert_eq!(
+            resolve_decision_in(&v32, Some(&v2), &dir),
+            Some(ModelFiles {
+                weights: v32_path.clone(),
+                draft: None,
+            })
+        );
+        assert!(v2_path.exists(), "v2 must never be deleted automatically");
+
+        // 6. Only verified v3.2 installed -> uses v3.2.
+        std::fs::remove_file(&v2_path).unwrap();
+        assert_eq!(
+            resolve_decision_in(&v32, Some(&v2), &dir),
+            Some(ModelFiles {
+                weights: v32_path,
+                draft: None,
+            })
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -120,7 +120,7 @@ pub struct Downloads {
 
 impl ModelStore for Downloads {
     fn installed(&self, model: ServedModel) -> Option<ModelFiles> {
-        catalog::installed_served(model, &self.directory)
+        catalog::installed_served_or_fallback(model, &self.directory)
     }
 
     fn download(&self, model: ServedModel) -> Result<ModelFiles, ModelError> {

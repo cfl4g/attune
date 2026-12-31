@@ -165,6 +165,9 @@ pub(super) struct Intelligence {
     pub(super) saved_tab: Tab,
     /// The decision model's download as last shown, while the model is missing.
     fetching: Option<Fetching>,
+    /// Whether a verified fallback decision model (v2) is installed while the
+    /// current release (v3.2) is offered as an update.
+    decision_update: bool,
     /// Writes saved meetings' outcomes; Try again asks it again.
     pub(super) synthesis: Option<Synthesis>,
     /// Matches each meeting's alert rules while it records.
@@ -484,6 +487,14 @@ impl Ui {
     /// Shows the language model's download as `fetching`, for scenes.
     pub fn show_model_download(&mut self, fetching: Option<Fetching>) {
         self.intelligence.fetching = fetching;
+        self.intelligence.decision_update = false;
+    }
+
+    /// Shows `fetching` as an optional update over an already-installed
+    /// fallback decision model, for scenes and tests.
+    pub fn show_model_update(&mut self, fetching: Option<Fetching>) {
+        self.intelligence.decision_update = fetching.is_some();
+        self.intelligence.fetching = fetching;
     }
 
     /// The Live Map as last published.
@@ -601,8 +612,13 @@ impl Ui {
             changed = true;
         }
         let fetching = self.model_fetching();
-        if self.downloads.is_some() && fetching != self.intelligence.fetching {
+        let update = fetching.is_some() && self.model_has_fallback();
+        if self.downloads.is_some()
+            && (fetching != self.intelligence.fetching
+                || update != self.intelligence.decision_update)
+        {
             self.intelligence.fetching = fetching;
+            self.intelligence.decision_update = update;
             changed = true;
         }
         changed
@@ -614,6 +630,16 @@ impl Ui {
         self.downloads
             .as_ref()?
             .fetching(&[DecisionModel::H2OLightning4B.weights()])
+    }
+
+    /// Whether a verified fallback decision model is installed on disk.
+    fn model_has_fallback(&self) -> bool {
+        let Some(downloads) = &self.downloads else {
+            return false;
+        };
+        DecisionModel::H2OLightning4B
+            .fallback_weights()
+            .is_some_and(|fallback| downloads.is_installed(&fallback))
     }
 
     fn download_model(&mut self) {
@@ -1571,7 +1597,7 @@ fn availability(ui: &Ui, p: Paint, map: Option<&MapSnapshot>) -> Option<El> {
         ));
     }
     if let Some(fetching) = &ui.intelligence.fetching {
-        return Some(download(p, fetching));
+        return Some(download(p, fetching, ui.intelligence.decision_update));
     }
     let failure = map.and_then(|m| m.failure.as_deref())?;
     Some(note(
@@ -1583,10 +1609,10 @@ fn availability(ui: &Ui, p: Paint, map: Option<&MapSnapshot>) -> Option<El> {
     ))
 }
 
-/// The live decision model is not downloaded: what it is and a Download
-/// button, its progress, queued state, or why the download stopped with Try
-/// again.
-fn download(p: Paint, fetching: &Fetching) -> El {
+/// The live decision model is not downloaded (or an update is available over
+/// an installed fallback): what it is and a Download/Update button, its
+/// progress, queued state, or why the download stopped with Try again.
+fn download(p: Paint, fetching: &Fetching, is_update: bool) -> El {
     let size = gigabytes(fetching.total);
     let name = DecisionModel::H2OLightning4B.display_name();
     let mut card = col()
@@ -1644,6 +1670,10 @@ fn download(p: Paint, fetching: &Fetching) -> El {
     }
     let (detail, action) = match &fetching.failure {
         Some(reason) => (format!("The download stopped: {reason}"), "Try again"),
+        None if is_update => (
+            format!("An update to {name} ({size}) is available."),
+            "Update",
+        ),
         None => (
             format!("The Live Map needs {name}, a {size} download."),
             "Download",

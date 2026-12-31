@@ -1688,6 +1688,7 @@ pub fn language_model_settings() -> crate::models::LanguageModelView {
         installed: vec![BuiltInModel::Gemma4E4B],
         fetching: None,
         decision_installed: true,
+        decision_fallback_installed: false,
         decision_fetching: None,
     }
 }

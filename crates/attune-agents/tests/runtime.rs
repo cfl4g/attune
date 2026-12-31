@@ -674,3 +674,150 @@ fn server_requires_per_launch_bearer_token_passed_via_env() {
         Err(ModelError::Http { status: 401, .. })
     ));
 }
+
+#[test]
+fn decision_server_runs_v2_fallback_without_interrupting_live_meeting_then_switches_to_v32_on_next_start()
+ {
+    use attune_agents::{ModelFiles, ModelStore, ServerSettings};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct SwitchingDecisionStore {
+        v2_path: std::path::PathBuf,
+        v32_path: std::path::PathBuf,
+        e4b_path: std::path::PathBuf,
+        e4b_draft: std::path::PathBuf,
+        v32_installed: Arc<AtomicBool>,
+    }
+
+    impl ModelStore for SwitchingDecisionStore {
+        fn installed(&self, model: ServedModel) -> Option<ModelFiles> {
+            match model {
+                ServedModel::Decision(H2O) => {
+                    let weights = if self.v32_installed.load(Ordering::Acquire) {
+                        self.v32_path.clone()
+                    } else {
+                        self.v2_path.clone()
+                    };
+                    Some(ModelFiles {
+                        weights,
+                        draft: None,
+                    })
+                }
+                ServedModel::Chat(E4B) => Some(ModelFiles {
+                    weights: self.e4b_path.clone(),
+                    draft: Some(self.e4b_draft.clone()),
+                }),
+                ServedModel::Chat(_) => None,
+            }
+        }
+
+        fn download(&self, model: ServedModel) -> Result<ModelFiles, ModelError> {
+            Err(ModelError::NotInstalled(model))
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "attune-agents-v2-to-v32-switch-{}",
+        std::process::id()
+    ));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let v2_path = dir.join("attune-lightning-4b-v2-Q4_K_M.json");
+    let v32_path = dir.join("attune-lightning-4b-v3.2-Q4_K_M.json");
+    let e4b_path = dir.join("gemma4-E4B.json");
+    let e4b_draft = dir.join("gemma4-E4B.draft");
+    std::fs::write(
+        &v2_path,
+        serde_json::to_vec(&json!({"replies": [
+            {"answers": {"q": {"YES": 0.2, "NO": 0.8}}, "input_tokens": 100},
+            {"answers": {"q": {"YES": 0.3, "NO": 0.7}}, "input_tokens": 100},
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        &v32_path,
+        serde_json::to_vec(&json!({"replies": [
+            {"answers": {"q": {"YES": 0.95, "NO": 0.05}}, "input_tokens": 100},
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        &e4b_path,
+        serde_json::to_vec(&json!({"replies": [{"text": ["summary"]}]})).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(&e4b_draft, b"draft").unwrap();
+
+    let v32_installed = Arc::new(AtomicBool::new(false));
+    let store = Arc::new(SwitchingDecisionStore {
+        v2_path: v2_path.clone(),
+        v32_path: v32_path.clone(),
+        e4b_path,
+        e4b_draft,
+        v32_installed: Arc::clone(&v32_installed),
+    });
+    let mut settings = ServerSettings::new(
+        std::path::PathBuf::from(support::FAKE_SERVER),
+        store,
+        dir.join("logs").join("llama-server.log"),
+    );
+    settings.start_timeout = Duration::from_secs(10);
+    let server = ModelServer::new(settings);
+
+    let mut questions = serde_json::Map::new();
+    questions.insert("q".into(), json!({"type": "noul", "prompt": "Test?"}));
+    let request = DecisionRequest::new("Passage: hello", questions);
+
+    // 1. Only v2 installed -> starts server on v2 weights.
+    let first = server
+        .decide(H2O, Priority::Live, &request, &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        first.answers.get("q"),
+        Some(&json!({"YES": 0.2, "NO": 0.8}))
+    );
+    let v2_port = running_port(&server);
+    let v2_starts =
+        std::fs::read_to_string(dir.join("attune-lightning-4b-v2-Q4_K_M.json.starts")).unwrap();
+    assert_eq!(v2_starts.lines().count(), 1);
+    assert!(v2_starts.contains("attune-lightning-4b-v2-Q4_K_M.json"));
+
+    // 2. v3.2 finishes downloading while the meeting is live -> does NOT interrupt the running server.
+    v32_installed.store(true, Ordering::Release);
+    let second = server
+        .decide(H2O, Priority::Live, &request, &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        second.answers.get("q"),
+        Some(&json!({"YES": 0.3, "NO": 0.7}))
+    );
+    assert_eq!(running_port(&server), v2_port);
+    assert!(
+        !dir.join("attune-lightning-4b-v3.2-Q4_K_M.json.starts")
+            .exists()
+    );
+
+    // 3. After post-meeting synthesis stops the v2 server, the next decision start uses v3.2.
+    assert_eq!(
+        ask(&server, Priority::Background, "summarize").unwrap(),
+        "summary"
+    );
+    assert!(!listening(v2_port));
+    let third = server
+        .decide(H2O, Priority::Live, &request, &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        third.answers.get("q"),
+        Some(&json!({"YES": 0.95, "NO": 0.05}))
+    );
+    let v32_starts =
+        std::fs::read_to_string(dir.join("attune-lightning-4b-v3.2-Q4_K_M.json.starts")).unwrap();
+    assert_eq!(v32_starts.lines().count(), 1);
+    assert!(v32_starts.contains("attune-lightning-4b-v3.2-Q4_K_M.json"));
+
+    drop(server);
+    std::fs::remove_dir_all(&dir).ok();
+}

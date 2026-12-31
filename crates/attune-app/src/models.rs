@@ -113,6 +113,9 @@ pub struct LanguageModelView {
     pub fetching: Option<(BuiltInModel, Fetching)>,
     /// Whether the live decision model (`H2O-Lightning-4B`) is downloaded.
     pub decision_installed: bool,
+    /// Whether a verified fallback release (v2) is on disk while the current
+    /// decision model is not yet downloaded.
+    pub decision_fallback_installed: bool,
     /// The live decision model while it downloads, and how far it has come.
     pub decision_fetching: Option<Fetching>,
 }
@@ -186,6 +189,9 @@ impl LanguageModels {
         let decision = DecisionModel::LIVE;
         let decision_installed =
             attune_agents::catalog::installed_decision(decision, &self.0.models_dir).is_some();
+        let decision_fallback_installed = !decision_installed
+            && attune_agents::catalog::installed_decision_fallback(decision, &self.0.models_dir)
+                .is_some();
         let decision_fetching = downloads
             .and_then(|d| d.fetching(&[decision.weights()]))
             .filter(|fetching| fetching.is_active() || fetching.failure.is_some());
@@ -199,6 +205,7 @@ impl LanguageModels {
                 .filter(|fetching| fetching.is_active() || fetching.failure.is_some())
                 .map(|fetching| (current, fetching)),
             decision_installed,
+            decision_fallback_installed,
             decision_fetching,
         }
     }
@@ -479,6 +486,12 @@ impl Downloads {
             status: fetching.status,
             failure: fetching.failure,
         })
+    }
+
+    /// Whether `artifact` is downloaded and verified on disk.
+    pub fn is_installed(&self, artifact: &Artifact) -> bool {
+        let mut state = self.0.lock();
+        self.0.known(&mut state, artifact)
     }
 
     /// How far `artifacts` have come; `None` once all are installed.

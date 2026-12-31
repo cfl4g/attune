@@ -1976,7 +1976,10 @@ failing, the transcript goes on as before and the panel says why.
 - `DecisionModel::H2OLightning4B` (`h2o-lightning-4b`, Attune Lightning 4B v3.2 from
   `cfl4g/attune-lightning-4b-gguf`, Apache-2.0, one 2.74 GB Q4_K_M GGUF, no draft head,
   about 4.4 GB resident): fixed decision model for the Live Map, live alerts, live coach,
-  and Map Meeting over `POST /v1/systemone`.
+  and Map Meeting over `POST /v1/systemone`. When v3.2 is not yet downloaded, `ModelServer`
+  accepts a verified local v2 file (`attune-lightning-4b-v2-Q4_K_M.gguf`) as an offline
+  fallback while the UI offers v3.2 as an update; neither model is auto-downloaded or
+  deleted, and v3.2 takes over on the next server start once verified.
 - `BuiltInModel`: Gemma 4 26B-A4B (`gemma4-26B`, recommended, about 16.5 GB) and Gemma 4
   E4B (`gemma4-E4B`, about 7.3 GB), for post-meeting outcomes, summaries and titles. Each
   is two files from Hugging Face, the quantization-aware Q4_0 weights and the multi-token

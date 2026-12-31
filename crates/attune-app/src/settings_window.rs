@@ -1493,6 +1493,8 @@ fn language_models(view: &LanguageModelView, p: Paint) -> Vec<El> {
         "Downloading".to_string()
     } else if view.decision_installed {
         "Downloaded".to_string()
+    } else if view.decision_fallback_installed {
+        format!("Update · {}", engine_choice::size(live.download_bytes()))
     } else {
         format!("{} to download", engine_choice::size(live.download_bytes()))
     };

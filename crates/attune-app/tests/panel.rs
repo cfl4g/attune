@@ -137,6 +137,36 @@ fn panel_offers_the_language_model_while_it_is_not_downloaded() {
 }
 
 #[test]
+fn panel_offers_v32_as_an_update_while_running_on_v2_fallback() {
+    use attune_agents::DecisionModel;
+    use attune_app::models::{DownloadStatus, Fetching};
+
+    let mut ui = Ui::showing(attune_app::scenes::recording(8));
+    ui.side_panel = true;
+    ui.show_model_update(Some(Fetching {
+        have: 0,
+        total: DecisionModel::H2OLightning4B.download_bytes(),
+        status: DownloadStatus::Idle,
+        failure: None,
+    }));
+    let rt = offscreen::runtime(ui, SIZE);
+    let status = text_of(&rt, "map-download-status").unwrap();
+    assert!(
+        status.contains("update")
+            && status.contains("Attune Lightning 4B v3.2")
+            && status.contains("2.7 GB"),
+        "{status}"
+    );
+    assert!(rt.find(keys::MAP_DOWNLOAD_BUTTON).is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Update")),
+        "expected Update button label"
+    );
+}
+
+#[test]
 fn panel_tabs_switch_between_loops_map_and_the_rest() {
     let mut rt = scene("live-map");
     assert!(rt.find(keys::AGENDA).is_none());

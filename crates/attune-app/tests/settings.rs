@@ -479,6 +479,30 @@ fn settings_labs_coach_name_hint_appears_opens_setting_and_dismisses() {
 }
 
 #[test]
+fn settings_models_tab_offers_v32_update_when_only_v2_fallback_is_installed() {
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut ui = SettingsUi::new(session);
+    let mut view = attune_app::scenes::language_model_settings();
+    view.decision_installed = false;
+    view.decision_fallback_installed = true;
+    ui.show_language_model(view);
+    let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, true);
+    frames(&mut rt);
+
+    show(&mut rt, Tab::Models);
+    let status = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("settings-live-model-status"))
+        .and_then(|e| e.text)
+        .unwrap();
+    assert!(
+        status.starts_with("Update") && status.contains("2.7 GB"),
+        "{status}"
+    );
+}
+
+#[test]
 fn settings_check_now_says_up_to_date_after_github_answers() {
     use std::io::{BufRead, BufReader, Write};
     // A releases feed on this machine listing only this version, which
