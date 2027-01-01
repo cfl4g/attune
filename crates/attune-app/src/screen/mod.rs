@@ -670,9 +670,11 @@ pub struct Ui {
     /// Which other apps the next meeting records, where there is a choice
     /// (macOS). Picking one runs the view again, as any handler does.
     capture: Option<CaptureChoice>,
-    /// The session phase last seen in `took_snapshot`, to detect transitions
-    /// into `Phase::Recording` without firing on Resume (`Paused -> Recording`).
-    last_phase: Phase,
+    /// The meeting whose current recording run has already been checked for
+    /// the call recording notice; cleared once the session leaves Recording
+    /// and Paused so a later Continue fires again, and never re-fires on
+    /// Resume, device changes, or repeat snapshots.
+    call_notice_meeting: Option<MeetingId>,
     /// The library thread, to hear from and send speaker edits to.
     library: Option<Library>,
     /// The library as last published.
@@ -967,7 +969,9 @@ impl Ui {
         session: Option<SessionHandle>,
         meters: Meters,
     ) -> Self {
-        let last_phase = snapshot.phase.clone();
+        let call_notice_meeting = matches!(snapshot.phase, Phase::Recording | Phase::Paused)
+            .then_some(snapshot.meeting)
+            .flatten();
         let mut ui = Ui {
             snapshot,
             session,
@@ -985,7 +989,7 @@ impl Ui {
             marks: Cell::default(),
             probe: None,
             capture: None,
-            last_phase,
+            call_notice_meeting,
             library: None,
             catalog: Arc::default(),
             calendar: Calendar::system(),
@@ -2265,14 +2269,23 @@ impl Ui {
 
     /// The talk on the beam and the passages shown follow a new snapshot.
     fn took_snapshot(&mut self) {
-        let prev_phase = std::mem::replace(&mut self.last_phase, self.snapshot.phase.clone());
-        if self.snapshot.phase == Phase::Recording
-            && !matches!(prev_phase, Phase::Recording | Phase::Paused)
-            && self.capture() == Some(SystemAudio::AllApps)
-            && let Some(notifier) = &mut self.notifier
-        {
-            let meeting = self.snapshot.meeting.unwrap_or_default();
-            notifier.notify_call_notice(meeting);
+        match self.snapshot.phase {
+            Phase::Recording => {
+                if let Some(meeting) = self.snapshot.meeting
+                    && self.call_notice_meeting != Some(meeting)
+                {
+                    self.call_notice_meeting = Some(meeting);
+                    if self.capture() == Some(SystemAudio::AllApps)
+                        && let Some(notifier) = &mut self.notifier
+                    {
+                        notifier.notify_call_notice(meeting);
+                    }
+                }
+            }
+            Phase::Paused => {}
+            _ => {
+                self.call_notice_meeting = None;
+            }
         }
         if self.snapshot.phase.is_active() {
             // A new or continued recording is under way: open it once it stops.

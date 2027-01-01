@@ -1982,7 +1982,8 @@ fn general(ui: &SettingsUi, p: Paint) -> El {
             Some((
                 "When a Call recording starts, Attune copies this notice to the \
                  clipboard and posts a notification reminding you to paste it in \
-                 the meeting chat.",
+                 the meeting chat. The notice is still copied when notifications \
+                 for Attune are off.",
                 "settings-call-notice-help",
             )),
             |ui: &mut SettingsUi| {

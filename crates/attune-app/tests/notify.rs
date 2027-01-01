@@ -688,3 +688,162 @@ fn notify_call_notice_fires_once_on_call_start_and_skips_resume_and_other_modes(
     );
     assert_eq!(log.lock().unwrap().asked, 2);
 }
+
+#[test]
+fn notify_call_notice_fires_for_new_meeting_when_intermediate_phases_are_skipped() {
+    use attune_app::capture::CaptureChoice;
+    use attune_app::settings::{CallNoticePrefs, DEFAULT_CALL_NOTICE};
+    use attune_audio::SystemAudio;
+    use attune_core::session::Phase;
+
+    let log = Arc::new(Mutex::new(Log::default()));
+    let call_notice = CallNoticePrefs::new(true, None);
+    let capture = CaptureChoice::new(SystemAudio::AllApps);
+    let notifier = Notifier::new(Box::new(StandIn(log.clone())), Setting::new(true))
+        .with_call_notice(call_notice);
+    let ui = Ui::showing(SessionSnapshot::default())
+        .offering(capture)
+        .with_notifier(notifier);
+    let mut rt = common::with_poll(offscreen::runtime(ui, SIZE));
+
+    let push_phase = |rt: &mut Runtime<Ui>, meeting: Option<MeetingId>, phase: Phase| {
+        rt.update_if(move |ui, _| {
+            ui.show(SessionSnapshot {
+                meeting,
+                phase,
+                ..SessionSnapshot::default()
+            });
+            true
+        });
+        common::settle(rt);
+    };
+
+    // Start recording A.
+    push_phase(&mut rt, Some(meetings::CALL), Phase::Recording);
+    assert_eq!(log.lock().unwrap().copied.len(), 1);
+
+    // Jump directly from A recording -> B recording (no Stopping/Saved/Preparing seen).
+    push_phase(&mut rt, Some(meetings::STANDUP), Phase::Recording);
+    assert_eq!(
+        log.lock().unwrap().copied.len(),
+        2,
+        "new meeting B reaching Recording must fire even when intermediate phases were skipped"
+    );
+
+    // Pause B, then jump directly from B paused -> C recording (no intermediate phases).
+    push_phase(&mut rt, Some(meetings::STANDUP), Phase::Paused);
+    push_phase(&mut rt, Some(meetings::PLANNING), Phase::Recording);
+    assert_eq!(
+        log.lock().unwrap().copied,
+        vec![
+            DEFAULT_CALL_NOTICE.to_string(),
+            DEFAULT_CALL_NOTICE.to_string(),
+            DEFAULT_CALL_NOTICE.to_string(),
+        ],
+        "new meeting C reaching Recording after B paused must fire"
+    );
+
+    // Continuing an earlier meeting (Saved -> Preparing -> Recording with same id) fires again.
+    push_phase(&mut rt, Some(meetings::PLANNING), Phase::Saved);
+    push_phase(&mut rt, Some(meetings::PLANNING), Phase::Preparing);
+    push_phase(&mut rt, Some(meetings::PLANNING), Phase::Recording);
+    assert_eq!(
+        log.lock().unwrap().copied.len(),
+        4,
+        "continuing a saved meeting in Call mode fires once"
+    );
+
+    // A Recording snapshot without a meeting id does not fire.
+    push_phase(&mut rt, None, Phase::Recording);
+    assert_eq!(log.lock().unwrap().copied.len(), 4);
+}
+
+#[test]
+fn notify_call_notice_does_not_fire_when_ui_starts_already_recording() {
+    use attune_app::capture::CaptureChoice;
+    use attune_app::settings::CallNoticePrefs;
+    use attune_audio::SystemAudio;
+    use attune_core::session::Phase;
+
+    let log = Arc::new(Mutex::new(Log::default()));
+    let call_notice = CallNoticePrefs::new(true, None);
+    let capture = CaptureChoice::new(SystemAudio::AllApps);
+    let notifier = Notifier::new(Box::new(StandIn(log.clone())), Setting::new(true))
+        .with_call_notice(call_notice);
+    let ui = Ui::showing(SessionSnapshot {
+        meeting: Some(meetings::CALL),
+        phase: Phase::Recording,
+        ..SessionSnapshot::default()
+    })
+    .offering(capture)
+    .with_notifier(notifier);
+    let mut rt = common::with_poll(offscreen::runtime(ui, SIZE));
+
+    // Repeat Recording snapshot and Pause -> Resume for the already-running meeting do not fire.
+    for phase in [Phase::Recording, Phase::Paused, Phase::Recording] {
+        rt.update_if(move |ui, _| {
+            ui.show(SessionSnapshot {
+                meeting: Some(meetings::CALL),
+                phase,
+                ..SessionSnapshot::default()
+            });
+            true
+        });
+        common::settle(&mut rt);
+    }
+    assert!(log.lock().unwrap().copied.is_empty());
+    assert_eq!(log.lock().unwrap().asked, 0);
+}
+
+#[test]
+fn notify_call_notice_still_copies_when_notifications_are_denied() {
+    use attune_app::capture::CaptureChoice;
+    use attune_app::settings::{CallNoticePrefs, DEFAULT_CALL_NOTICE};
+    use attune_audio::SystemAudio;
+    use attune_core::session::Phase;
+
+    let log = Arc::new(Mutex::new(Log::default()));
+    let call_notice = CallNoticePrefs::new(true, None);
+    let capture = CaptureChoice::new(SystemAudio::AllApps);
+    let notifier = Notifier::new(Box::new(StandIn(log.clone())), Setting::new(true))
+        .with_call_notice(call_notice);
+    let ui = Ui::showing(SessionSnapshot::default())
+        .offering(capture)
+        .with_notifier(notifier);
+    let mut rt = common::with_poll(offscreen::runtime(ui, SIZE));
+
+    rt.update_if(|ui, _| {
+        ui.show(SessionSnapshot {
+            meeting: Some(meetings::CALL),
+            phase: Phase::Preparing,
+            ..SessionSnapshot::default()
+        });
+        true
+    });
+    common::settle(&mut rt);
+    rt.update_if(|ui, _| {
+        ui.show(SessionSnapshot {
+            meeting: Some(meetings::CALL),
+            phase: Phase::Recording,
+            ..SessionSnapshot::default()
+        });
+        true
+    });
+    common::settle(&mut rt);
+
+    // macOS denies notification permission.
+    let answer = log.lock().unwrap().answers.remove(0);
+    answer(false);
+    rt.update_if(|_, _| true);
+    common::settle(&mut rt);
+
+    assert_eq!(
+        log.lock().unwrap().copied,
+        vec![DEFAULT_CALL_NOTICE.to_string()],
+        "notice is copied once even when notifications are denied"
+    );
+    assert!(
+        log.lock().unwrap().posted.is_empty(),
+        "no notification is posted when permission is denied"
+    );
+}
