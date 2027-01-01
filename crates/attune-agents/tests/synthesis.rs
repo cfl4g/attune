@@ -2224,3 +2224,133 @@ fn post_meeting_speaker_names_supersede_live_guesses_clear_collisions_and_keep_m
     assert!(outcomes_prompt.contains("Elena"), "{outcomes_prompt}");
     assert!(!outcomes_prompt.contains("Sarah"), "{outcomes_prompt}");
 }
+
+#[test]
+fn generate_with_type_switches_type_keeps_summary_format_manual_outcomes_and_summary_history() {
+    let fixture = Fixture::new("synthesis-generate-with-type");
+    let mut scripted = replies();
+    // Second run after switching to Interview: outcomes with a Strength and a
+    // summary under Interview's sections.
+    scripted.push(
+        json!({
+            "loops": {
+                "L2": "open_question",
+                "L3": {"kind": "action_item", "title": "Settle the catering next week"},
+            },
+            "outcomes": [
+                {"kind": "Strength", "title": "Clear ownership of contract timelines", "turns": ["t2"]},
+                {"kind": "decision", "title": "Launch on Thursday", "turns": ["t3", "t1"]},
+            ],
+        })
+        .to_string()
+        .into(),
+    );
+    scripted.push(Value::String(
+        "## Role and background\nContract review.\n\n## Key signals\n{P2} commits to clear timelines.\n\n## Recommendation and next steps\nProceed with Thursday launch.".into(),
+    ));
+    fixture.script(MODEL, script(&scripted));
+
+    let store = MeetingStore::new(fixture.dir.join("Meetings"));
+    let id = save(&store, Stage::Final);
+    let synthesis = synthesis(&fixture, &store);
+
+    // First run: Sales call with Detailed summary format.
+    let initial_brief = Brief {
+        summary_format: SummaryFormat::Detailed,
+        ..brief()
+    };
+    synthesis.mapped(id, initial_brief);
+    wait(&fixture, "initial outcomes", || {
+        matches!(progress(&store, id), Some(Progress::Written(_)))
+    });
+
+    // User manually edits an action item and edits the summary by hand.
+    let mut saved = store::read_outcomes(&store.folder(id)).unwrap();
+    let action_item = match &saved.progress {
+        Progress::Written(w) => w
+            .outcomes
+            .iter()
+            .find(|o| o.kind == OutcomeKind::ActionItem && o.title == "Send the contract")
+            .cloned()
+            .unwrap(),
+        other => panic!("unexpected progress: {other:?}"),
+    };
+    assert!(saved.edit(
+        &action_item,
+        &OutcomeEdit::Revise(Revision {
+            kind: OutcomeKind::ActionItem,
+            title: "Send the signed contract to legal".into(),
+            owner: action_item.owner.clone(),
+            due: action_item.due.clone(),
+        }),
+    ));
+    let edited_version = saved.summaries.len() - 1;
+    assert!(saved.edit_summary(
+        edited_version,
+        &SummaryEdit::Section {
+            section: 0,
+            text: "My hand-edited overview.".into(),
+        },
+        Timestamp::from_unix(1_762_610_900),
+    ));
+    store.save_outcomes(id, &saved).unwrap();
+    assert_eq!(saved.summaries.len(), 2);
+
+    // Switch meeting type to Interview.
+    let meeting = open(&store, id);
+    synthesis.generate_with_type(&meeting, MeetingType::from_id("interview"));
+    wait(&fixture, "rewritten outcomes for Interview", || {
+        store::read_outcomes(&store.folder(id)).is_some_and(|o| {
+            o.brief.meeting_type.id == "interview" && matches!(o.progress, Progress::Written(_))
+        })
+    });
+
+    let after = store::read_outcomes(&store.folder(id)).unwrap();
+    assert_eq!(after.brief.meeting_type, MeetingType::from_id("interview"));
+    assert_eq!(
+        after.brief.summary_format,
+        SummaryFormat::Detailed,
+        "summary_format stays Detailed"
+    );
+    assert_eq!(
+        after.summaries.len(),
+        3,
+        "earlier summaries including hand edit stay in History"
+    );
+    assert_eq!(after.summaries[1].made, Made::Edited);
+    assert_eq!(after.summaries[2].made, Made::Written);
+    assert_eq!(after.summaries[2].format, SummaryFormat::Detailed);
+
+    let after_written = written(&store, id);
+    assert!(
+        after_written
+            .outcomes
+            .iter()
+            .any(|o| o.title == "Send the signed contract to legal" && o.is_the_persons()),
+        "user-edited outcome survives type switch: {:?}",
+        after_written.outcomes
+    );
+    assert!(
+        after_written
+            .outcomes
+            .iter()
+            .any(|o| o.kind == OutcomeKind::Custom("Strength".into())),
+        "new type's look-for kind extracted: {:?}",
+        after_written.outcomes
+    );
+
+    // Verify the second outcomes and summary prompts used Interview.
+    let requests = fixture.requests(MODEL);
+    assert_eq!(requests.len(), 4);
+    let (_, outcomes_input, _) = messages(&requests[2]);
+    assert!(outcomes_input.contains("\"Strength\":"), "{outcomes_input}");
+    let (summary_system, _, _) = messages(&requests[3]);
+    assert!(
+        summary_system.contains("using the “Interview, detailed” format"),
+        "{summary_system}"
+    );
+    assert!(
+        summary_system.contains("## Role and background"),
+        "{summary_system}"
+    );
+}

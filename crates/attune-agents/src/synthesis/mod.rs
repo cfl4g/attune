@@ -85,6 +85,7 @@ use attune_core::date::Timestamp;
 use attune_core::export::clock;
 use attune_core::language::Language;
 use attune_core::meeting::{SavedMeeting, Status};
+use attune_core::meeting_types::MeetingType;
 use attune_core::notes::Note;
 use attune_core::outcomes::{
     Brief, MeetingOutcomes, Outcome, PartSummary, Progress, SummaryFormat, SummarySection, Written,
@@ -264,6 +265,16 @@ impl Synthesis {
     pub fn generate_with_format(&self, meeting: &SavedMeeting, format: SummaryFormat) {
         let mut brief = meeting.brief_for_passes();
         brief.summary_format = format;
+        let job = Job::Generate(meeting.id, Box::new((brief, meeting.swift_outcomes())));
+        self.shared.jobs.send(job).ok();
+    }
+
+    /// Writes `meeting`'s outcomes and summary now using `meeting_type` in
+    /// place of its brief's current type, keeping its `summary_format` and
+    /// user-edited outcomes while preserving earlier summaries in History.
+    pub fn generate_with_type(&self, meeting: &SavedMeeting, meeting_type: MeetingType) {
+        let mut brief = meeting.brief_for_passes();
+        brief.meeting_type = meeting_type;
         let job = Job::Generate(meeting.id, Box::new((brief, meeting.swift_outcomes())));
         self.shared.jobs.send(job).ok();
     }
