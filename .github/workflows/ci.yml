@@ -1,24 +1,38 @@
 name: CI
 
 # Runs on the public GitHub repository mirrored from Forgejo.
-# Mirrored non-main branches run quick checks (fmt, crate boundaries, cargo-deny,
-# clippy, and the Linux unit/integration shard) for fast pre-merge signal.
-# Pushes to main (or manual workflow_dispatch runs on any branch) run the full
-# sharded matrix across Linux, macOS, and Windows.
-# Hardware Metal tests on macOS run locally via scripts/check before tagging.
+# Policy (decided by scripts/ci-decide.py):
+# - Non-main branch pushes run Linux and Windows jobs (or Quick checks only for
+#   strictly docs-only changes compared against main). Local macOS checks run
+#   via scripts/signoff on a real Mac before merging.
+# - Pushes to main skip jobs when that exact commit already passed them in
+#   ci.yml; otherwise (including on any API lookup error) they run.
+# - Nightly schedule runs the hosted macOS job if main changed since the last
+#   passing hosted macOS run.
+# - Manual workflow_dispatch runs the full matrix (or macOS only with
+#   macos_only=true).
 # Actions are pinned by commit SHA.
 
 on:
   push:
     branches: ["**"]
+  schedule:
+    # Nightly hosted macOS check (03:00 UTC) when main changed since the last passing run.
+    - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      macos_only:
+        description: "Run only the hosted macOS job"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,8 +40,40 @@ env:
   NEXTEST_PROFILE: ci
 
 jobs:
+  plan:
+    name: Select CI jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run_checks: ${{ steps.decide.outputs.run_checks }}
+      run_linux_gpu: ${{ steps.decide.outputs.run_linux_gpu }}
+      run_linux_model: ${{ steps.decide.outputs.run_linux_model }}
+      run_windows: ${{ steps.decide.outputs.run_windows }}
+      run_macos: ${{ steps.decide.outputs.run_macos }}
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide which jobs to run
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_EVENT_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+          MACOS_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_only == true }}
+        run: |
+          args=()
+          if [[ "$MACOS_ONLY" == true ]]; then
+            args+=(--macos-only)
+          fi
+          python3 scripts/ci-decide.py "${args[@]}"
+
   checks:
     name: Quick checks (Linux)
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -70,6 +116,11 @@ jobs:
         run: cargo deny --locked check
       - name: Third-party notices
         run: scripts/third-party-notices --check
+      - name: CI and signoff script tests
+        run: |
+          python3 scripts/ci-decide.py --self-test
+          python3 scripts/retry-hosted-runner.py --self-test
+          python3 scripts/signoff --self-test
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Unit and integration tests (Linux shard)
@@ -87,7 +138,8 @@ jobs:
 
   linux-gpu:
     name: Linux GPU and goldens
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: plan
+    if: needs.plan.outputs.run_linux_gpu == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -134,7 +186,8 @@ jobs:
 
   linux-model:
     name: Linux speech and speaker models
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: plan
+    if: needs.plan.outputs.run_linux_model == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -182,7 +235,8 @@ jobs:
 
   macos:
     name: macOS
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: plan
+    if: needs.plan.outputs.run_macos == 'true'
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -235,7 +289,8 @@ jobs:
 
   windows:
     name: Windows
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: plan
+    if: needs.plan.outputs.run_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:

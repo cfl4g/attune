@@ -75,10 +75,10 @@ def evaluate_run(
     attempt = int(run.get("run_attempt") or 1)
 
     if name == "CI":
-        if event != "push" or head_branch != "main":
+        if event not in ("push", "schedule", "workflow_dispatch") or head_branch != "main":
             return Decision(
                 False,
-                f"CI run is event={event!r} branch={head_branch!r}, not push on main",
+                f"CI run is event={event!r} branch={head_branch!r}, not push/schedule/workflow_dispatch on main",
             )
         if not main_head_sha or head_sha != main_head_sha:
             return Decision(
@@ -369,6 +369,50 @@ def run_self_test() -> int:
             "eligible CI on main",
             evaluate_run(make_run(), [passed_job, unacquired_job], not_acquired_ann, main_head_sha=main_sha, now=now),
             True,
+        ),
+        (
+            "eligible CI nightly schedule on main",
+            evaluate_run(
+                make_run(event="schedule"),
+                [unacquired_job],
+                not_acquired_ann,
+                main_head_sha=main_sha,
+                now=now,
+            ),
+            True,
+        ),
+        (
+            "eligible CI workflow_dispatch on main",
+            evaluate_run(
+                make_run(event="workflow_dispatch"),
+                [passed_job, unacquired_job],
+                not_acquired_ann,
+                main_head_sha=main_sha,
+                now=now,
+            ),
+            True,
+        ),
+        (
+            "CI schedule rejected when main moved on",
+            evaluate_run(
+                make_run(event="schedule", head_sha="oldsha"),
+                [unacquired_job],
+                not_acquired_ann,
+                main_head_sha=main_sha,
+                now=now,
+            ),
+            False,
+        ),
+        (
+            "CI workflow_dispatch on non-main branch rejected",
+            evaluate_run(
+                make_run(event="workflow_dispatch", head_branch="mlh/feature"),
+                [passed_job, unacquired_job],
+                not_acquired_ann,
+                main_head_sha=main_sha,
+                now=now,
+            ),
+            False,
         ),
         (
             "eligible Release tag with skipped publish",

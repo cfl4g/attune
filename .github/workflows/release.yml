@@ -37,6 +37,76 @@ permissions:
   actions: read
 
 jobs:
+  macos-test-plan:
+    name: Select pre-release macOS tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run_macos: ${{ steps.decide.outputs.run_macos }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check whether hosted macOS tests already passed for this commit
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/ci-decide.py --mode release-macos
+
+  macos-tests:
+    name: macOS tests
+    needs: macos-test-plan
+    if: needs.macos-test-plan.outputs.run_macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      NEXTEST_PROFILE: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          prefix-key: v2-portable-ggml
+          shared-key: macos
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2
+        with:
+          tool: cargo-nextest
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/attune-models
+          key: speech-model-${{ runner.os }}-${{ hashFiles('crates/attune-asr/src/catalog.rs', 'crates/attune-asr/examples/fetch-model.rs') }}
+      - name: Speech models
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+        run: cargo run --locked -p attune-asr --example fetch-model
+      - name: Workspace tests
+        env:
+          ATTUNE_MODELS_DIR: ${{ runner.temp }}/attune-models
+          ATTUNE_REQUIRE_GPU: "1"
+          ATTUNE_REQUIRE_MODEL: "1"
+          # GitHub's hosted macOS runner is a VM without hardware Metal acceleration;
+          # hardware Metal tests run locally via scripts/signoff on a Mac before merging.
+          ATTUNE_SKIP_METAL_TESTS: "1"
+        run: cargo nextest run --locked --workspace --no-tests=warn
+      - name: App bundle identity check
+        env:
+          ATTUNE_BUILD_PROFILE: dev
+        run: scripts/test-app-identity.sh
+      - name: Upload renders that missed their goldens
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: golden-actual-release-macos
+          path: crates/attune-app/tests/golden/*.actual.png
+          if-no-files-found: ignore
+
   macos:
     if: vars.ATTUNE_MACOS_RELEASE_BUILD != 'local'
     runs-on: macos-15
@@ -341,15 +411,21 @@ jobs:
             ${{ env.MSI }}.sha256
 
   publish:
-    needs: [macos, linux, windows]
+    needs: [macos-test-plan, macos-tests, macos, linux, windows]
     # `!cancelled()` overrides GitHub Actions' implicit `success()` so `publish`
-    # can run when `macos` is intentionally skipped in local mode, while still
-    # refusing to run if any required build failed, was cancelled, or was
-    # skipped in hosted mode.
+    # can run when `macos` is intentionally skipped in local mode or when
+    # `macos-tests` is intentionally skipped because this exact commit already
+    # passed hosted macOS CI, while still refusing to run if any required build
+    # or test job failed, was cancelled, or was skipped unexpectedly.
     if: >-
       !cancelled() &&
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&
+      needs.macos-test-plan.result == 'success' &&
+      (
+        (needs.macos-test-plan.outputs.run_macos == 'true' && needs.macos-tests.result == 'success') ||
+        (needs.macos-test-plan.outputs.run_macos == 'false' && needs.macos-tests.result == 'skipped')
+      ) &&
       needs.linux.result == 'success' &&
       needs.windows.result == 'success' &&
       (
@@ -378,7 +454,7 @@ jobs:
       - name: Download release artifacts
         run: |
           mkdir -p dist-assets
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dist-assets
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'release-*' --dir dist-assets
 
       - name: Publish GitHub release
         run: |
@@ -410,7 +486,7 @@ jobs:
             exit 1
           fi
 
-          files=(dist-assets/*/*)
+          files=(dist-assets/release-*/*)
           if ((${#files[@]} == 0)); then
             echo "::error::No release artifacts found to publish."
             exit 1

@@ -142,7 +142,8 @@ All in `attune-core`; change them only with a PR that updates every caller and
 
 ## Rules the checks enforce
 
-`scripts/check` runs them all; CI runs the same script on macOS and Linux.
+`scripts/check` runs them all locally (and through `scripts/signoff` on macOS).
+`.github/workflows/ci.yml` runs the Linux, Windows, and hosted macOS checks on GitHub.
 
 - **Formatting:** `cargo fmt` (rustfmt.toml).
 - **Lints** (`[workspace.lints]` in `Cargo.toml`; every crate has `[lints] workspace = true`):
@@ -179,6 +180,39 @@ bundle (macOS only: `scripts/test-app-identity.sh`), 16 third-party notices
 under cargo-nextest (`.config/nextest.toml`); a hung test is killed and named. Without
 nextest the script falls back to `cargo test` and says so. Install the tools with
 `brew install cargo-nextest cargo-deny`.
+
+## Before a change is merged
+
+A merge requires a passing `signoff/macos` status on Forgejo plus the Linux and Windows
+jobs on GitHub (`Quick checks (Linux)`, `Linux GPU and goldens`, `Linux speech and
+speaker models`, and `Windows`).
+
+- Finish your edits, commit them, push the branch once, and run `scripts/signoff` on
+  that pushed commit as the last step. `scripts/signoff` runs `scripts/check` itself,
+  so do not run `scripts/check` separately on the same commit right before it.
+- `scripts/signoff` takes several minutes. Run it in the background, and run only one
+  signoff at a time on a Mac (`scripts/signoff` refuses a second concurrent run).
+- A signoff applies to one exact commit. Any new commit, amend, or rebase needs a new
+  signoff. When several waiting changes are stacked, test and sign off the top branch
+  of the stack once.
+- If `scripts/signoff` fails, fix the cause and re-run it. Never post the commit status
+  by hand, skip tests (or set `ATTUNE_SKIP_*`) to pass it, or report a change as signed
+  off without checking the status:
+  ```sh
+  scripts/signoff --check            # check HEAD
+  scripts/signoff --check <commit>   # check a specific commit
+  ```
+- Do not wait for the hosted macOS job on GitHub, and do not dispatch extra CI runs
+  for a commit that is already running or has passed. After a fast-forward merge,
+  `main` skips rerunning Linux and Windows when that exact commit already passed them.
+- Docs-only changes (touching only `README.md`, `AGENTS.md`, or documentation and image
+  files under `docs/`, compared against `main`) run `Quick checks (Linux)` only and do
+  not need a macOS signoff. Any file that is compiled in, packaged, or read by a test
+  (including `LICENSE`, `THIRD_PARTY_NOTICES.md`, `notices/`, `crates/`, and `vendor/`)
+  is not docs-only.
+- On a machine that is not a Mac, or without Forgejo credentials (`tea` login or
+  `FORGEJO_TOKEN`), leave `scripts/signoff` to someone with a Mac and say so in the
+  handoff.
 
 ## Testing ground rules
 
@@ -259,28 +293,39 @@ checks (`crates/attune-app/tests/updates.rs` runs the check against a fake feed)
 ### Cutting a release
 
 Forgejo (`https://git.g0nz.com/cfl4g/attune`) is the source of truth for PRs and merges
-and push-mirrors to GitHub (`cfl4g/attune`), which runs `.github/workflows/ci.yml`
-(quick checks on mirrored branches; full sharded Linux, macOS and Windows matrix on
-`main` or via manual `workflow_dispatch`). Pushing a tag `v<version>` mirrors to GitHub and runs
-`.github/workflows/release.yml` to build and publish the macOS DMG
-(`scripts/package-app.sh`), Linux x86_64 tarball (`scripts/package-linux.sh`), and
-Windows x86_64 MSI (`scripts/package-windows.ps1`). Dispatching `release.yml` manually
-(`workflow_dispatch`) builds downloadable artifacts without publishing a release.
+and push-mirrors to GitHub (`cfl4g/attune`). `.github/workflows/ci.yml` (driven by
+`scripts/ci-decide.py`) runs the Linux and Windows jobs on mirrored branches (or
+`Quick checks (Linux)` only for docs-only changes compared against `main`), skips
+rerunning on `main` when that exact commit already passed those jobs (running them if
+the commit has not passed or the lookup fails), and runs the hosted `macOS` job
+nightly when `main` changed since the last passing hosted macOS run as well as on
+manual `workflow_dispatch` (full matrix by default, or `macos_only=true`). Pushing a
+tag `v<version>` mirrors to GitHub and runs `.github/workflows/release.yml` to verify
+hosted `macOS tests` (skipped if that exact commit already passed hosted macOS CI),
+build and package the macOS DMG (`scripts/package-app.sh`), Linux x86_64 tarball
+(`scripts/package-linux.sh`), and Windows x86_64 MSI (`scripts/package-windows.ps1`),
+and publish the release once the builds and hosted macOS tests succeed. Dispatching
+`release.yml` manually (`workflow_dispatch`) builds downloadable artifacts without
+running the pre-release macOS test job or publishing a release.
 
-1. Run `scripts/check` locally on a Mac (GitHub's `macos-15` runner skips hardware Metal
-   tests via `ATTUNE_SKIP_METAL_TESTS=1`).
-2. Set `version` in `[workspace.package]` in `Cargo.toml`, run `cargo update --workspace`
-   so `Cargo.lock` follows, and merge it to main through a PR.
-3. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. A tag
+1. Set `version` in `[workspace.package]` in `Cargo.toml`, run `cargo update --workspace`
+   so `Cargo.lock` follows, push the PR branch, run `scripts/signoff` on a Mac
+   (GitHub's `macos-15` runner skips hardware Metal tests via
+   `ATTUNE_SKIP_METAL_TESTS=1`), and merge it to `main` once Linux, Windows, and
+   `signoff/macos` pass.
+2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. A tag
    with a `-` (`v0.2.0-rc.1`) is published as a prerelease, which the update check skips.
+   If you want the hosted macOS test pass finished before tagging, run `ci.yml` via
+   `workflow_dispatch` with `macos_only=true` on that commit first.
 
 The run stops before it builds when the tag does not name the version in `Cargo.toml`:
 the app reports that version, and the update check refuses a DMG whose app has another.
 Rerunning a release publishes only what is missing and leaves already-published assets
 untouched. `.github/workflows/retry-hosted-runner.yml` (`scripts/retry-hosted-runner.py`)
 checks every 15 minutes and re-runs failed jobs when GitHub cancels a hosted runner
-before any step starts due to arm64 capacity limits (up to 8 attempts on `main` CI and
-24 on Release, with a 10-minute cooldown).
+before any step starts due to arm64 capacity limits (up to 8 attempts on `main` CI
+pushes, nightly schedules, and manual dispatches, and 24 on Release, with a 10-minute
+cooldown).
 
 GitHub repository secrets and variables (Settings > Secrets and variables > Actions):
 
@@ -508,7 +553,10 @@ ATTUNE_QUALITY_DIARIZER=nemotron:stable scripts/quality 1` (`bench/quality/READM
 ## Pull requests
 
 - One task, one branch, one PR. A plain-English summary first, then details.
-- Run `scripts/check` before pushing. Include what you ran and what you saw.
+- Follow "Before a change is merged": commit, push once, and run `scripts/signoff` on a
+  Mac instead of running `scripts/check` separately on the same commit. Include what
+  you ran, what you saw, and the `scripts/signoff --check` result (or note that signoff
+  was left to someone with a Mac).
 - Changing a contract in `attune-core` changes its callers and `docs/architecture.md` in the
   same PR.
 - Bump the Rune rev in its own PR, with the goldens and the frame probe rerun.

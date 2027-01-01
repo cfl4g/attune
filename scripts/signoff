@@ -1,0 +1,1061 @@
+#!/usr/bin/env python3
+"""Run scripts/check locally on macOS and post a Forgejo commit status signoff.
+
+Usage:
+  scripts/signoff                Run scripts/check on the clean, pushed HEAD commit
+                                 and post a passing signoff/macos status to Forgejo.
+  scripts/signoff --check [REF]  Check whether REF (default: HEAD) is signed off.
+  scripts/signoff --self-test    Run unit and fake-server integration tests.
+
+Refuses a dirty working tree (including untracked non-ignored files), an unpushed
+commit, concurrent signoff runs on the same Mac, skip environment variables
+(ATTUNE_SKIP_*, ATTUNE_UPDATE_GOLDENS, ATTUNE_REQUIRE_*=0), or any change to HEAD
+or the working tree during scripts/check.
+
+Credentials are read from FORGEJO_TOKEN or an existing tea login matching the
+origin remote host; tokens are never passed on command lines or printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import datetime as dt
+import fcntl
+import http.server
+import json
+import os
+import pathlib
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Iterator
+
+DEFAULT_REMOTE = "origin"
+DEFAULT_CONTEXT = "signoff/macos"
+HEX40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+class SignoffError(RuntimeError):
+    """Expected user-facing refusal or API failure."""
+
+
+@dataclasses.dataclass(frozen=True)
+class RemoteInfo:
+    scheme: str
+    host: str  # host[:port] for API base URL
+    hostname: str  # lowercase hostname without port
+    owner: str
+    repo: str
+
+    @property
+    def api_base(self) -> str:
+        return f"{self.scheme}://{self.host}/api/v1"
+
+    @property
+    def slug(self) -> str:
+        return f"{self.owner}/{self.repo}"
+
+
+def parse_remote_url(raw_url: str) -> RemoteInfo:
+    """Derive Forgejo API scheme, host, owner, and repo from a git remote URL."""
+    url = raw_url.strip()
+    if not url:
+        raise SignoffError("git remote URL is empty")
+
+    scheme = "https"
+    host = ""
+    hostname = ""
+    path = ""
+
+    if "://" in url:
+        parsed = urllib.parse.urlsplit(url)
+        raw_scheme = parsed.scheme.lower()
+        if raw_scheme in ("http", "https"):
+            scheme = raw_scheme
+            if not parsed.hostname:
+                raise SignoffError(f"cannot parse host from remote URL: {redact_url(url)}")
+            hostname = parsed.hostname.lower()
+            host = f"{hostname}:{parsed.port}" if parsed.port else hostname
+        elif raw_scheme == "ssh":
+            scheme = "https"
+            if not parsed.hostname:
+                raise SignoffError(f"cannot parse host from SSH remote URL: {redact_url(url)}")
+            hostname = parsed.hostname.lower()
+            host = hostname
+        else:
+            raise SignoffError(f"unsupported git remote scheme {raw_scheme!r}")
+        path = parsed.path
+    else:
+        # SCP-style SSH URL: [user@]host:owner/repo[.git]
+        m = re.match(r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$", url)
+        if not m:
+            raise SignoffError(f"cannot parse git remote URL: {redact_url(url)}")
+        hostname = m.group(1).lower()
+        host = hostname
+        scheme = "https"
+        path = "/" + m.group(2).lstrip("/")
+
+    cleaned = path.strip("/")
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    parts = [p for p in cleaned.split("/") if p]
+    if len(parts) != 2:
+        raise SignoffError(
+            f"expected owner/repo path in remote URL, got {cleaned!r} ({redact_url(url)})"
+        )
+    owner, repo = parts
+    return RemoteInfo(scheme=scheme, host=host, hostname=hostname, owner=owner, repo=repo)
+
+
+def redact_url(url: str) -> str:
+    """Strip any embedded userinfo from a URL before printing it in an error."""
+    if "://" not in url:
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.username is None and parsed.password is None:
+        return url
+    netloc = parsed.hostname or ""
+    if parsed.port:
+        netloc = f"{netloc}:{parsed.port}"
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    v = value.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        inner = v[1:-1]
+        if v[0] == '"':
+            inner = inner.replace('\\"', '"').replace("\\\\", "\\")
+        return inner
+    return v
+
+
+def parse_tea_config(text: str) -> list[dict[str, str]]:
+    """Parse the logins list from a tea config.yml without third-party YAML libs."""
+    logins: list[dict[str, str]] = []
+    in_logins = False
+    logins_indent = 0
+    current: dict[str, str] | None = None
+
+    for raw_line in text.splitlines():
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        stripped = raw_line.strip()
+
+        if not in_logins:
+            if stripped == "logins:":
+                in_logins = True
+                logins_indent = indent
+            continue
+
+        # Left the logins section when a sibling top-level key appears.
+        if indent <= logins_indent and not stripped.startswith("-"):
+            break
+
+        if stripped.startswith("- "):
+            if current is not None:
+                logins.append(current)
+            current = {}
+            rest = stripped[2:].strip()
+            if ":" in rest:
+                k, v = rest.split(":", 1)
+                current[k.strip()] = _unquote_yaml_scalar(v)
+            continue
+
+        if current is not None and ":" in stripped:
+            k, v = stripped.split(":", 1)
+            current[k.strip()] = _unquote_yaml_scalar(v)
+
+    if current is not None:
+        logins.append(current)
+    return logins
+
+
+def candidate_tea_config_paths(env: dict[str, str]) -> list[pathlib.Path]:
+    paths: list[pathlib.Path] = []
+    if env.get("TEA_CONFIG"):
+        paths.append(pathlib.Path(env["TEA_CONFIG"]))
+    if env.get("XDG_CONFIG_HOME"):
+        paths.append(pathlib.Path(env["XDG_CONFIG_HOME"]) / "tea" / "config.yml")
+    home = pathlib.Path(env.get("HOME") or str(pathlib.Path.home()))
+    paths.append(home / "Library" / "Application Support" / "tea" / "config.yml")
+    paths.append(home / ".config" / "tea" / "config.yml")
+    # Deduplicate while preserving order.
+    seen: set[pathlib.Path] = set()
+    unique: list[pathlib.Path] = []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            unique.append(p)
+    return unique
+
+
+def find_forgejo_token(remote: RemoteInfo, env: dict[str, str]) -> tuple[str | None, list[str]]:
+    """Locate a Forgejo API token for remote without invoking any CLI with secrets."""
+    checked: list[str] = ["FORGEJO_TOKEN"]
+    env_tok = env.get("FORGEJO_TOKEN", "").strip()
+    if env_tok:
+        return env_tok, checked
+
+    target_hosts = {remote.host.lower(), remote.hostname.lower()}
+    for path in candidate_tea_config_paths(env):
+        checked.append(str(path))
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for entry in parse_tea_config(text):
+            token = entry.get("token", "").strip()
+            if not token:
+                continue
+            login_url = entry.get("url", "").strip()
+            ssh_host = entry.get("ssh_host", "").strip().lower()
+            matched = False
+            if login_url:
+                parsed = urllib.parse.urlsplit(login_url)
+                if parsed.hostname:
+                    url_hostname = parsed.hostname.lower()
+                    url_host = f"{url_hostname}:{parsed.port}" if parsed.port else url_hostname
+                    if url_host in target_hosts or url_hostname in target_hosts:
+                        matched = True
+            if ssh_host and ssh_host in target_hosts:
+                matched = True
+            if matched:
+                return token, checked
+
+    return None, checked
+
+
+def require_token(remote: RemoteInfo, env: dict[str, str]) -> str:
+    token, checked = find_forgejo_token(remote, env)
+    if token:
+        return token
+    places = ", ".join(checked)
+    raise SignoffError(
+        f"no Forgejo credentials found for {remote.host} (checked {places}). "
+        f"Log in with `tea login add` or set FORGEJO_TOKEN."
+    )
+
+
+def redact_secret(text: str, secret: str | None) -> str:
+    if secret and secret in text:
+        return text.replace(secret, "<REDACTED>")
+    return text
+
+
+class ForgejoClient:
+    def __init__(self, remote: RemoteInfo, token: str | None) -> None:
+        self.remote = remote
+        self.token = token
+
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+        url = f"{self.remote.api_base}{path}"
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "attune-signoff",
+        }
+        if self.token:
+            headers["Authorization"] = f"token {self.token}"
+        data: bytes | None = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read()
+                if not raw:
+                    return None
+                return json.loads(raw.decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            body = err.read().decode("utf-8", errors="replace").strip()
+            body = redact_secret(body, self.token)
+            if len(body) > 300:
+                body = body[:300] + "..."
+            raise SignoffError(
+                f"Forgejo API {method} {path} failed (HTTP {err.code}): {body}"
+            ) from None
+        except urllib.error.URLError as err:
+            reason = redact_secret(str(err.reason), self.token)
+            raise SignoffError(f"Forgejo API {method} {path} unreachable: {reason}") from None
+
+    def get_combined_status(self, sha: str) -> dict[str, Any]:
+        res = self._request("GET", f"/repos/{self.remote.owner}/{self.remote.repo}/commits/{sha}/status")
+        return dict(res or {})
+
+    def post_status(self, sha: str, *, state: str, context: str, description: str) -> dict[str, Any]:
+        res = self._request(
+            "POST",
+            f"/repos/{self.remote.owner}/{self.remote.repo}/statuses/{sha}",
+            payload={
+                "state": state,
+                "context": context,
+                "description": description,
+            },
+        )
+        return dict(res or {})
+
+
+def run_git(args: list[str], cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(cwd) if cwd is not None else None,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def git_repo_root(cwd: pathlib.Path | None = None) -> pathlib.Path:
+    res = run_git(["rev-parse", "--show-toplevel"], cwd=cwd)
+    if res.returncode != 0:
+        raise SignoffError(f"not inside a git repository: {res.stderr.strip()}")
+    return pathlib.Path(res.stdout.strip())
+
+
+def git_remote_url(repo_root: pathlib.Path, remote: str) -> str:
+    res = run_git(["config", "--get", f"remote.{remote}.url"], cwd=repo_root)
+    if res.returncode != 0 or not res.stdout.strip():
+        raise SignoffError(f"git remote {remote!r} not found: {res.stderr.strip()}")
+    return res.stdout.strip()
+
+
+def git_head_sha(repo_root: pathlib.Path) -> str:
+    res = run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=repo_root)
+    if res.returncode != 0:
+        raise SignoffError(f"cannot resolve HEAD commit: {res.stderr.strip()}")
+    return res.stdout.strip()
+
+
+def git_resolve_ref(repo_root: pathlib.Path, ref: str) -> str:
+    res = run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=repo_root)
+    if res.returncode == 0:
+        return res.stdout.strip()
+    if HEX40_RE.match(ref):
+        return ref.lower()
+    raise SignoffError(f"cannot resolve commit {ref!r}: {res.stderr.strip()}")
+
+
+def git_dirty_lines(repo_root: pathlib.Path) -> list[str]:
+    # --untracked-files=all lists every untracked non-ignored file while
+    # respecting .gitignore.
+    res = run_git(["status", "--porcelain=v1", "--untracked-files=all"], cwd=repo_root)
+    if res.returncode != 0:
+        raise SignoffError(f"git status failed: {res.stderr.strip()}")
+    return [line for line in res.stdout.splitlines() if line.strip()]
+
+
+def require_clean_tree(repo_root: pathlib.Path, *, when: str) -> None:
+    dirty = git_dirty_lines(repo_root)
+    if dirty:
+        preview = "\n".join(f"  {line}" for line in dirty[:20])
+        more = f"\n  ... and {len(dirty) - 20} more" if len(dirty) > 20 else ""
+        raise SignoffError(
+            f"working tree is not clean {when} (uncommitted or untracked non-ignored files):\n"
+            f"{preview}{more}"
+        )
+
+
+def require_commit_pushed(repo_root: pathlib.Path, remote: str, sha: str) -> None:
+    res = run_git(["ls-remote", "--heads", remote], cwd=repo_root)
+    if res.returncode != 0:
+        raise SignoffError(f"failed to query remote {remote!r}: {res.stderr.strip()}")
+    remote_tips: list[str] = []
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if parts and HEX40_RE.match(parts[0]):
+            remote_tips.append(parts[0].lower())
+
+    target = sha.lower()
+    if target in remote_tips:
+        return
+
+    # Also allow a commit that is an ancestor of a pushed branch tip on remote.
+    for tip in remote_tips:
+        anc = run_git(["merge-base", "--is-ancestor", target, tip], cwd=repo_root)
+        if anc.returncode == 0:
+            return
+
+    raise SignoffError(
+        f"commit {sha[:12]} is not pushed to {remote!r}. Push the branch before running scripts/signoff."
+    )
+
+
+def check_forbidden_skip_env(env: dict[str, str]) -> None:
+    """Refuse if any test-skipping or golden-mutating env var is set."""
+    bad: list[str] = []
+    for key, val in sorted(env.items()):
+        if not val:
+            continue
+        if key.startswith("ATTUNE_SKIP_"):
+            bad.append(f"{key}={val}")
+        elif key == "ATTUNE_UPDATE_GOLDENS":
+            bad.append(f"{key}={val}")
+        elif key in ("ATTUNE_REQUIRE_MODEL", "ATTUNE_REQUIRE_GPU") and val == "0":
+            bad.append(f"{key}={val}")
+    if bad:
+        raise SignoffError(
+            "refusing to run signoff with test-skipping environment variable(s) set: "
+            + ", ".join(bad)
+            + ". Unset them so scripts/check runs the full suite."
+        )
+
+
+def default_lock_path(env: dict[str, str]) -> pathlib.Path:
+    override = env.get("ATTUNE_SIGNOFF_LOCK", "").strip()
+    if override:
+        return pathlib.Path(override)
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return pathlib.Path(tempfile.gettempdir()) / f"attune-signoff-{uid}.lock"
+
+
+@contextlib.contextmanager
+def acquire_signoff_lock(lock_path: pathlib.Path, repo_root: pathlib.Path) -> Iterator[None]:
+    """Ensure only one scripts/signoff runs at a time on this machine."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.lseek(fd, 0, os.SEEK_SET)
+            holder = os.read(fd, 512).decode("utf-8", errors="replace").strip()
+            detail = f" ({holder})" if holder else ""
+            raise SignoffError(
+                f"another scripts/signoff is already running on this machine{detail}. "
+                f"Run only one signoff at a time."
+            ) from None
+
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        os.write(fd, f"pid={os.getpid()} repo={repo_root} started={stamp}\n".encode("utf-8"))
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def find_context_status(combined: dict[str, Any], context: str) -> dict[str, Any] | None:
+    statuses = combined.get("statuses") or []
+    for entry in statuses:
+        if entry.get("context") == context:
+            return dict(entry)
+    return None
+
+
+def status_state(entry: dict[str, Any]) -> str:
+    # Forgejo CommitStatus uses "status"; accept "state" as fallback.
+    return str(entry.get("status") or entry.get("state") or "")
+
+
+def check_signoff(
+    *,
+    repo_root: pathlib.Path,
+    remote_name: str,
+    context: str,
+    ref: str,
+    env: dict[str, str],
+) -> int:
+    remote = parse_remote_url(git_remote_url(repo_root, remote_name))
+    sha = git_resolve_ref(repo_root, ref)
+    token = require_token(remote, env)
+    client = ForgejoClient(remote, token)
+    combined = client.get_combined_status(sha)
+    entry = find_context_status(combined, context)
+    if entry is None:
+        print(f"NOT SIGNED OFF: {sha} (no {context!r} status on {remote.slug})")
+        return 1
+    state = status_state(entry)
+    desc = str(entry.get("description") or "")
+    updated = str(entry.get("updated_at") or entry.get("created_at") or "")
+    detail = f"{context}: {state}"
+    if desc:
+        detail += f" — {desc}"
+    if updated:
+        detail += f" ({updated})"
+    if state == "success":
+        print(f"SIGNED OFF: {sha} ({detail})")
+        return 0
+    print(f"NOT SIGNED OFF: {sha} ({detail})")
+    return 1
+
+
+def perform_signoff(
+    *,
+    repo_root: pathlib.Path,
+    remote_name: str,
+    context: str,
+    env: dict[str, str],
+    platform_system: str | None = None,
+    platform_machine: str | None = None,
+    check_command: list[str] | None = None,
+) -> int:
+    sys_name = platform_system if platform_system is not None else platform.system()
+    arch = platform_machine if platform_machine is not None else platform.machine()
+
+    if context == DEFAULT_CONTEXT and sys_name != "Darwin":
+        raise SignoffError(
+            f"{context} must run on macOS (detected {sys_name}). "
+            f"Leave the signoff to someone with a Mac."
+        )
+
+    check_forbidden_skip_env(env)
+    remote = parse_remote_url(git_remote_url(repo_root, remote_name))
+    token = require_token(remote, env)
+    lock_path = default_lock_path(env)
+
+    with acquire_signoff_lock(lock_path, repo_root):
+        require_clean_tree(repo_root, when="before running scripts/check")
+        head_sha = git_head_sha(repo_root)
+        require_commit_pushed(repo_root, remote_name, head_sha)
+
+        # Verify Forgejo credentials and reachability before spending minutes on scripts/check.
+        client = ForgejoClient(remote, token)
+        client.get_combined_status(head_sha)
+
+        cmd = check_command if check_command is not None else [str(repo_root / "scripts" / "check")]
+        if not os.path.isfile(cmd[0]):
+            raise SignoffError(f"check script not found: {cmd[0]}")
+
+        child_env = {
+            k: v
+            for k, v in env.items()
+            if not k.startswith("ATTUNE_SKIP_") and k != "ATTUNE_UPDATE_GOLDENS"
+        }
+
+        print(f"signoff: running {cmd[0]} on {head_sha[:12]} ({remote.slug})...")
+        started = time.monotonic()
+        res = subprocess.run(cmd, cwd=str(repo_root), env=child_env, check=False)
+        elapsed = int(round(time.monotonic() - started))
+
+        if res.returncode != 0:
+            print(
+                f"signoff: scripts/check failed (exit {res.returncode}) after {elapsed}s; "
+                f"no {context} status posted.",
+                file=sys.stderr,
+            )
+            return res.returncode
+
+        after_sha = git_head_sha(repo_root)
+        if after_sha != head_sha:
+            raise SignoffError(
+                f"HEAD changed during scripts/check ({head_sha[:12]} -> {after_sha[:12]}); "
+                f"refusing to post {context} status."
+            )
+        require_clean_tree(repo_root, when="after scripts/check finished")
+
+        description = f"scripts/check passed on macOS {arch} ({elapsed}s)"
+        client.post_status(
+            head_sha,
+            state="success",
+            context=context,
+            description=description,
+        )
+        print(f"signoff: posted {context}=success on {remote.slug}@{head_sha} ({description})")
+        return 0
+
+
+def run_self_test() -> int:
+    checks: list[tuple[str, bool, str]] = []
+
+    def record(label: str, ok: bool, detail: str = "") -> None:
+        checks.append((label, ok, detail))
+
+    # 1. Remote URL parsing.
+    r_https = parse_remote_url("https://git.g0nz.com/cfl4g/attune.git")
+    record("parse https remote", r_https == RemoteInfo("https", "git.g0nz.com", "git.g0nz.com", "cfl4g", "attune"), str(r_https))
+    r_scp = parse_remote_url("git@git.g0nz.com:cfl4g/attune.git")
+    record("parse scp ssh remote", r_scp == RemoteInfo("https", "git.g0nz.com", "git.g0nz.com", "cfl4g", "attune"), str(r_scp))
+    r_ssh = parse_remote_url("ssh://git@git.g0nz.com:2222/cfl4g/attune.git")
+    record("parse ssh:// remote", r_ssh == RemoteInfo("https", "git.g0nz.com", "git.g0nz.com", "cfl4g", "attune"), str(r_ssh))
+    r_http_port = parse_remote_url("http://127.0.0.1:8080/org/proj")
+    record("parse http with port", r_http_port == RemoteInfo("http", "127.0.0.1:8080", "127.0.0.1", "org", "proj"), str(r_http_port))
+
+    # 2. tea config.yml parsing.
+    sample_tea = """\
+logins:
+    - name: g0nz
+      url: https://git.g0nz.com
+      token: "secret-abc-123"
+      ssh_host: git.g0nz.com
+    - name: other
+      url: https://code.example.org
+      token: other-tok
+preferences:
+    editor: false
+"""
+    parsed_logins = parse_tea_config(sample_tea)
+    record("parse tea config logins", len(parsed_logins) == 2 and parsed_logins[0]["token"] == "secret-abc-123", str(len(parsed_logins)))
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = pathlib.Path(tmpdir)
+        tea_cfg = tmp / "tea.yml"
+        tea_cfg.write_text(sample_tea, encoding="utf-8")
+        tok, _ = find_forgejo_token(r_https, {"TEA_CONFIG": str(tea_cfg), "HOME": str(tmp)})
+        record("find token from tea config", tok == "secret-abc-123", "matched host")
+        tok_missing, _ = find_forgejo_token(
+            parse_remote_url("https://unknown.example.net/a/b.git"),
+            {"TEA_CONFIG": str(tea_cfg), "HOME": str(tmp)},
+        )
+        record("missing host returns None", tok_missing is None, str(tok_missing))
+
+    # 3. End-to-end tests with real temporary git repo + fake Forgejo HTTP server.
+    fake_token = "fake-signoff-secret-token-999"
+    posted: list[dict[str, Any]] = []
+    statuses_by_sha: dict[str, list[dict[str, Any]]] = {}
+    auth_errors: list[str] = []
+    fail_get_with_token_leak = False
+
+    class FakeForgejoHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _check_auth(self) -> bool:
+            hdr = self.headers.get("Authorization", "")
+            if hdr != f"token {fake_token}":
+                auth_errors.append(hdr)
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"message":"unauthorized"}')
+                return False
+            return True
+
+        def do_GET(self) -> None:
+            if not self._check_auth():
+                return
+            if fail_get_with_token_leak:
+                self.send_response(500)
+                self.end_headers()
+                self.wfile.write(f"boom {fake_token}".encode("utf-8"))
+                return
+            m = re.match(r"^/api/v1/repos/([^/]+)/([^/]+)/commits/([0-9a-f]{40})/status$", self.path)
+            if not m:
+                self.send_response(404)
+                self.end_headers()
+                return
+            sha = m.group(3)
+            entries = statuses_by_sha.get(sha, [])
+            body = json.dumps({"state": "success" if entries else "", "sha": sha, "statuses": entries or None}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self) -> None:
+            if not self._check_auth():
+                return
+            m = re.match(r"^/api/v1/repos/([^/]+)/([^/]+)/statuses/([0-9a-f]{40})$", self.path)
+            if not m:
+                self.send_response(404)
+                self.end_headers()
+                return
+            sha = m.group(3)
+            length = int(self.headers.get("Content-Length") or "0")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            posted.append({"sha": sha, "payload": payload})
+            entry = {
+                "context": payload["context"],
+                "status": payload["state"],
+                "description": payload.get("description", ""),
+                "updated_at": "2027-01-02T00:00:00Z",
+            }
+            statuses_by_sha.setdefault(sha, []).append(entry)
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(entry).encode("utf-8"))
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeForgejoHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            bare_dir = tmp / "bare.git"
+            work_dir = tmp / "work"
+            lock_file = tmp / "signoff.lock"
+            tea_cfg = tmp / "tea-config.yml"
+            tea_cfg.write_text(
+                f"logins:\n  - name: local\n    url: http://127.0.0.1:{port}\n    token: {fake_token}\n",
+                encoding="utf-8",
+            )
+
+            def git_in(cwd: pathlib.Path, *args: str) -> str:
+                res = subprocess.run(
+                    ["git", *args],
+                    cwd=str(cwd),
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                return res.stdout.strip()
+
+            bare_dir.mkdir()
+            git_in(bare_dir, "init", "--bare", "-b", "main")
+            work_dir.mkdir()
+            git_in(work_dir, "init", "-b", "main")
+            git_in(work_dir, "config", "user.name", "Test")
+            git_in(work_dir, "config", "user.email", "test@example.com")
+            git_in(work_dir, "config", "commit.gpgsign", "false")
+            # Origin points at our fake HTTP server for API derivation, while git push/ls-remote
+            # uses a local bare repo via insteadOf? Simpler: set origin URL to http://127.0.0.1:<port>/cfl4g/attune.git
+            # and configure git url.<bare_dir>.insteadOf so git ls-remote talks to bare_dir while
+            # `git remote get-url origin` still returns the HTTP URL!
+            remote_http_url = f"http://127.0.0.1:{port}/cfl4g/attune.git"
+            git_in(work_dir, "remote", "add", "origin", remote_http_url)
+            git_in(work_dir, "config", f"url.{bare_dir}.insteadOf", remote_http_url)
+
+            (work_dir / ".gitignore").write_text("ignored.tmp\n", encoding="utf-8")
+            (work_dir / "file.txt").write_text("hello\n", encoding="utf-8")
+            git_in(work_dir, "add", ".gitignore", "file.txt")
+            git_in(work_dir, "commit", "-m", "initial")
+            git_in(work_dir, "push", "-u", "origin", "main")
+            pushed_sha = git_in(work_dir, "rev-parse", "HEAD")
+
+            base_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": str(tmp),
+                "TEA_CONFIG": str(tea_cfg),
+                "ATTUNE_SIGNOFF_LOCK": str(lock_file),
+            }
+
+            def make_check_script(name: str, body: str) -> pathlib.Path:
+                p = tmp / name
+                p.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body + "\n", encoding="utf-8")
+                p.chmod(0o755)
+                return p
+
+            pass_script = make_check_script("check-pass.sh", "exit 0")
+            fail_script = make_check_script("check-fail.sh", "exit 12")
+            dirty_mid_script = make_check_script("check-dirty.sh", "echo oops > midrun.txt")
+            commit_mid_script = make_check_script(
+                "check-commit.sh",
+                "git commit --allow-empty -m mutated >/dev/null",
+            )
+
+            def expect_signoff_error(label: str, fn: Any, substr: str) -> None:
+                before_posts = len(posted)
+                try:
+                    fn()
+                except SignoffError as err:
+                    msg = str(err)
+                    ok = substr.lower() in msg.lower() and len(posted) == before_posts
+                    record(label, ok, f"err={msg!r}, posts_delta={len(posted) - before_posts}")
+                    return
+                record(label, False, "did not raise SignoffError")
+
+            # A. Refusal: non-macOS for signoff/macos.
+            expect_signoff_error(
+                "refuses non-macOS host",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Linux",
+                    platform_machine="x86_64",
+                    check_command=[str(pass_script)],
+                ),
+                "must run on macOS",
+            )
+
+            # B. Refusal: missing credentials.
+            expect_signoff_error(
+                "refuses missing credentials",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env={"PATH": base_env["PATH"], "HOME": str(tmp / "nohome"), "ATTUNE_SIGNOFF_LOCK": str(lock_file)},
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(pass_script)],
+                ),
+                "no Forgejo credentials found",
+            )
+
+            # C. Refusal: ATTUNE_SKIP_METAL_TESTS set.
+            expect_signoff_error(
+                "refuses ATTUNE_SKIP_METAL_TESTS=1",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env={**base_env, "ATTUNE_SKIP_METAL_TESTS": "1"},
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(pass_script)],
+                ),
+                "ATTUNE_SKIP_METAL_TESTS",
+            )
+
+            # D. Refusal: dirty tracked file.
+            (work_dir / "file.txt").write_text("modified\n", encoding="utf-8")
+            expect_signoff_error(
+                "refuses dirty tracked file",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(pass_script)],
+                ),
+                "not clean",
+            )
+            (work_dir / "file.txt").write_text("hello\n", encoding="utf-8")
+
+            # E. Refusal: untracked non-ignored file.
+            (work_dir / "stray.txt").write_text("untracked\n", encoding="utf-8")
+            expect_signoff_error(
+                "refuses untracked non-ignored file",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(pass_script)],
+                ),
+                "stray.txt",
+            )
+            (work_dir / "stray.txt").unlink()
+
+            # F. Refusal: unpushed commit.
+            (work_dir / "file.txt").write_text("unpushed\n", encoding="utf-8")
+            git_in(work_dir, "add", "file.txt")
+            git_in(work_dir, "commit", "-m", "local only")
+            expect_signoff_error(
+                "refuses unpushed commit",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(pass_script)],
+                ),
+                "not pushed",
+            )
+            git_in(work_dir, "reset", "--hard", pushed_sha)
+
+            # G. Refusal: concurrent signoff lock held.
+            with acquire_signoff_lock(lock_file, work_dir):
+                expect_signoff_error(
+                    "refuses concurrent second signoff",
+                    lambda: perform_signoff(
+                        repo_root=work_dir,
+                        remote_name="origin",
+                        context=DEFAULT_CONTEXT,
+                        env=base_env,
+                        platform_system="Darwin",
+                        platform_machine="arm64",
+                        check_command=[str(pass_script)],
+                    ),
+                    "already running",
+                )
+
+            # H. Failure path: scripts/check exits non-zero -> non-zero exit and no status posted.
+            before_posts = len(posted)
+            rc_fail = perform_signoff(
+                repo_root=work_dir,
+                remote_name="origin",
+                context=DEFAULT_CONTEXT,
+                env=base_env,
+                platform_system="Darwin",
+                platform_machine="arm64",
+                check_command=[str(fail_script)],
+            )
+            record(
+                "scripts/check failure exits non-zero without posting status",
+                rc_fail == 12 and len(posted) == before_posts,
+                f"rc={rc_fail}, posts_delta={len(posted) - before_posts}",
+            )
+
+            # I. Refusal: working tree dirtied during scripts/check.
+            expect_signoff_error(
+                "refuses tree dirtied during scripts/check",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(dirty_mid_script)],
+                ),
+                "not clean after",
+            )
+            (work_dir / "midrun.txt").unlink()
+
+            # J. Refusal: HEAD changed during scripts/check.
+            expect_signoff_error(
+                "refuses HEAD changed during scripts/check",
+                lambda: perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(commit_mid_script)],
+                ),
+                "HEAD changed during scripts/check",
+            )
+            git_in(work_dir, "reset", "--hard", pushed_sha)
+
+            # K. Token redaction on API error.
+            fail_get_with_token_leak = True
+            try:
+                perform_signoff(
+                    repo_root=work_dir,
+                    remote_name="origin",
+                    context=DEFAULT_CONTEXT,
+                    env=base_env,
+                    platform_system="Darwin",
+                    platform_machine="arm64",
+                    check_command=[str(pass_script)],
+                )
+                record("token redacted on HTTP error", False, "expected error")
+            except SignoffError as err:
+                record(
+                    "token redacted on HTTP error",
+                    fake_token not in str(err) and "<REDACTED>" in str(err),
+                    str(err),
+                )
+            finally:
+                fail_get_with_token_leak = False
+
+            # L. --check before signoff returns 1.
+            rc_before = check_signoff(
+                repo_root=work_dir,
+                remote_name="origin",
+                context=DEFAULT_CONTEXT,
+                ref="HEAD",
+                env=base_env,
+            )
+            record("--check returns 1 before signoff", rc_before == 1, f"rc={rc_before}")
+
+            # M. Ignored file does not block clean signoff; passing scripts/check posts status.
+            (work_dir / "ignored.tmp").write_text("ok\n", encoding="utf-8")
+            rc_ok = perform_signoff(
+                repo_root=work_dir,
+                remote_name="origin",
+                context=DEFAULT_CONTEXT,
+                env=base_env,
+                platform_system="Darwin",
+                platform_machine="arm64",
+                check_command=[str(pass_script)],
+            )
+            record(
+                "clean pushed commit posts signoff/macos=success",
+                rc_ok == 0
+                and len(posted) == 1
+                and posted[0]["sha"] == pushed_sha
+                and posted[0]["payload"]["state"] == "success"
+                and posted[0]["payload"]["context"] == DEFAULT_CONTEXT
+                and not auth_errors,
+                f"rc={rc_ok}, posted={posted!r}",
+            )
+
+            # N. --check after signoff returns 0.
+            rc_after = check_signoff(
+                repo_root=work_dir,
+                remote_name="origin",
+                context=DEFAULT_CONTEXT,
+                ref="HEAD",
+                env=base_env,
+            )
+            record("--check returns 0 after signoff", rc_after == 0, f"rc={rc_after}")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    failed = 0
+    for label, ok, detail in checks:
+        status = "PASS" if ok else "FAIL"
+        print(f"{status}: {label}" + (f" ({detail})" if detail else ""))
+        if not ok:
+            failed += 1
+    return 1 if failed else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run scripts/check locally on macOS and post a Forgejo commit status signoff."
+    )
+    parser.add_argument(
+        "--check",
+        nargs="?",
+        const="HEAD",
+        default=None,
+        metavar="REF",
+        help="check whether REF (default: HEAD) is signed off on Forgejo",
+    )
+    parser.add_argument(
+        "--remote",
+        default=DEFAULT_REMOTE,
+        help=f"git remote to derive Forgejo host/repo from (default: {DEFAULT_REMOTE})",
+    )
+    parser.add_argument(
+        "--context",
+        default=DEFAULT_CONTEXT,
+        help=f"Forgejo commit status context (default: {DEFAULT_CONTEXT})",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run unit and fake-server integration tests and exit",
+    )
+    args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
+
+    try:
+        repo_root = git_repo_root()
+        env = dict(os.environ)
+        if args.check is not None:
+            return check_signoff(
+                repo_root=repo_root,
+                remote_name=args.remote,
+                context=args.context,
+                ref=args.check,
+                env=env,
+            )
+        return perform_signoff(
+            repo_root=repo_root,
+            remote_name=args.remote,
+            context=args.context,
+            env=env,
+        )
+    except SignoffError as err:
+        print(f"signoff: {err}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
