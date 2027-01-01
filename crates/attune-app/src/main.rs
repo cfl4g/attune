@@ -581,6 +581,20 @@ fn main() -> ExitCode {
         }
         _ => None,
     };
+    // Meeting Types, hidden until the app menu, Settings › General, or Edit
+    // Meeting Types… opens it.
+    let types_win = status_session.as_ref().map(|_| {
+        let formats = summary_formats.clone();
+        let types = rune::App::new(types_window::spec())
+            .init(move || TypesUi::new(meeting_types, formats))
+            .window_options(
+                rune::WindowOptions::default()
+                    .visible(false)
+                    .resizable(false),
+            );
+        let (_, types) = app.window(rune::WindowSpec::from_app("meeting-types", types));
+        types
+    });
     // Settings, hidden until the status item's or the app menu's Settings…
     // opens it.
     let settings_tab: Arc<Mutex<Option<settings_window::Tab>>> = Arc::new(Mutex::new(None));
@@ -591,6 +605,7 @@ fn main() -> ExitCode {
         let (language_models, terms) = (language_models.clone(), terms.clone());
         let meetings_dir = config.meetings_folder();
         let requested_tab = settings_tab.clone();
+        let open_types = types_win.clone();
         let settings = rune::App::new(settings_window::spec())
             .init(move || {
                 let mut ui = SettingsUi::new(session)
@@ -605,6 +620,12 @@ fn main() -> ExitCode {
                     .with_rules(own_rules)
                     .with_terms(terms)
                     .with_engines(choices, downloads.clone());
+                if let Some(types) = open_types {
+                    ui = ui.with_types_window(move || {
+                        types.open();
+                        types.focus();
+                    });
+                }
                 if let Some(dir) = meetings_dir {
                     ui = ui.with_meetings_dir(dir);
                 }
@@ -627,17 +648,8 @@ fn main() -> ExitCode {
         let (_, settings) = app.window(rune::WindowSpec::from_app("settings", settings));
         (settings, updates)
     });
-    // Meeting Types, hidden until the type menu's Edit Meeting Types… opens
-    // it; Summary Formats, hidden until Edit Summary Formats… opens it.
-    if status_session.is_some() {
-        let types = rune::App::new(types_window::spec())
-            .init(move || TypesUi::new(meeting_types))
-            .window_options(
-                rune::WindowOptions::default()
-                    .visible(false)
-                    .resizable(false),
-            );
-        let (_, types) = app.window(rune::WindowSpec::from_app("meeting-types", types));
+    // Summary Formats, hidden until Edit Summary Formats… opens it.
+    if let Some(types) = types_win {
         ui = ui.with_types_window(move || {
             types.open();
             types.focus();
@@ -673,10 +685,11 @@ fn main() -> ExitCode {
         // (`screen::on_reopen`).
         let main = app.handle();
         ui = ui.with_window(move || main.open());
-        // The app menu's Settings… after About, with the Mac's ⌘,.
+        // The app menu's Settings… (⌘,) and Meeting Types… after About.
         app = app
             .menu_item(rune::MenuItem::separator())
-            .menu_item(screen::settings_menu_item());
+            .menu_item(screen::settings_menu_item())
+            .menu_item(screen::meeting_types_menu_item());
     }
     let mut app = app
         .init(move || ui)

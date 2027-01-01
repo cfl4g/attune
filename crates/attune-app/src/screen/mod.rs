@@ -2610,6 +2610,13 @@ pub fn settings_menu_item() -> rune::MenuItem<Ui> {
     }
 }
 
+/// The app menu's Meeting Types…, which opens the Meeting Types window
+/// ([`Ui::with_types_window`]).
+pub fn meeting_types_menu_item() -> rune::MenuItem<Ui> {
+    rune::MenuItem::new("Meeting Types…", |ui: &mut Ui, _| ui.show_meeting_types())
+        .id("meeting-types")
+}
+
 /// `AppSpec::on_key`: the window's shortcuts, as the status bar lists
 /// them. Keys a focused field takes
 /// never reach here.

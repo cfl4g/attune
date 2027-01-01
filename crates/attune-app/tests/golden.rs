@@ -472,18 +472,18 @@ fn check_types(name: &str, ui: impl Fn() -> TypesUi) {
 #[test]
 fn golden_types_built_in() {
     check_types("types-built-in", || {
-        let mut ui = TypesUi::new(scenes::own_meeting_types());
+        let mut ui = TypesUi::new(scenes::own_meeting_types(), scenes::own_summary_formats());
         ui.select("sales-call");
         ui
     });
 }
 
 /// The window showing one of the person's types: every slot a field, Add
-/// in each section, Duplicate and Delete.
+/// in each section, New, Duplicate and Delete.
 #[test]
 fn golden_types_own() {
     check_types("types-own", || {
-        let mut ui = TypesUi::new(scenes::own_meeting_types());
+        let mut ui = TypesUi::new(scenes::own_meeting_types(), scenes::own_summary_formats());
         ui.select(scenes::BOARD_REVIEW);
         ui
     });
@@ -494,7 +494,7 @@ fn golden_types_own() {
 #[test]
 fn golden_types_own_empty() {
     check_types("types-own-empty", || {
-        let mut ui = TypesUi::new(scenes::own_meeting_types());
+        let mut ui = TypesUi::new(scenes::own_meeting_types(), scenes::own_summary_formats());
         ui.select("2c9a4e71-5d3b-4f08-b1e6-8a7c0d2f4e95");
         ui.delete();
         ui
@@ -505,7 +505,7 @@ fn golden_types_own_empty() {
 #[test]
 fn golden_types_picker() {
     check_types("types-picker", || {
-        let mut ui = TypesUi::new(scenes::own_meeting_types());
+        let mut ui = TypesUi::new(scenes::own_meeting_types(), scenes::own_summary_formats());
         ui.select(scenes::BOARD_REVIEW);
         ui.open_picker();
         ui
@@ -580,6 +580,7 @@ fn settings(tab: Tab) -> SettingsUi {
     let mut ui = SettingsUi::showing(Some(true))
         .with_terms(scenes::every_meeting_terms())
         .with_launch_at_login(attune_app::shell::LaunchAtLogin::fake(false))
+        .with_types_window(|| {})
         .with_meetings_dir(std::path::PathBuf::from(
             "/Users/alex/Documents/Attune/Meetings",
         ));

@@ -60,6 +60,30 @@ fn settings_show_one_tab_at_a_time_and_no_meeting_language() {
 }
 
 #[test]
+fn settings_general_opens_meeting_types_window() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let opened = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&opened);
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_types_window(move || flag.store(true, Ordering::SeqCst)),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    assert_eq!(rt.state.tab(), Tab::General);
+    press(&mut rt, keys::MEETING_TYPES);
+    assert!(
+        opened.load(Ordering::SeqCst),
+        "Settings > General Edit… opens Meeting Types window"
+    );
+}
+
+#[test]
 fn settings_terms_are_added_typed_and_removed_and_saved_for_every_meeting() {
     use attune_app::terms::MeetingTerms;
     use attune_core::terms::Terms;

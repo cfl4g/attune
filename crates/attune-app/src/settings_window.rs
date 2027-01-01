@@ -144,6 +144,8 @@ pub mod keys {
     /// The meetings folder path and its Reveal in Finder button.
     pub const MEETINGS_DIR: &str = "settings-meetings-dir";
     pub const REVEAL_MEETINGS: &str = "settings-reveal-meetings";
+    /// Opens the Meeting Types window from Settings › General.
+    pub const MEETING_TYPES: &str = "settings-meeting-types";
     /// Labs toggles: recall, participant sentiment, talk-balance nudge,
     /// automatic speaker naming, and local context folders.
     pub const LABS_RECALL: &str = "settings-labs-recall";
@@ -387,6 +389,8 @@ pub struct SettingsUi {
     ble_snapshot: crate::biometrics::BleSnapshot,
     /// Pending tab switch requested by another window (e.g. "Set name" hint).
     requested_tab: Option<Arc<Mutex<Option<Tab>>>>,
+    /// Opens the Meeting Types window from Settings › General.
+    types_window: Option<Box<dyn Fn()>>,
 }
 
 impl SettingsUi {
@@ -446,6 +450,19 @@ impl SettingsUi {
     pub fn with_next(mut self, next: crate::next::NextMeeting) -> Self {
         self.next = next;
         self
+    }
+
+    /// Opens the Meeting Types window when the Edit… button in Settings ›
+    /// General is pressed.
+    pub fn with_types_window(mut self, open: impl Fn() + 'static) -> Self {
+        self.types_window = Some(Box::new(open));
+        self
+    }
+
+    fn show_meeting_types(&self) {
+        if let Some(open) = &self.types_window {
+            open();
+        }
     }
 
     /// Whether Live Map is enabled by default for new meetings.
@@ -789,6 +806,7 @@ impl SettingsUi {
             ble: crate::biometrics::BleMonitor::new(),
             ble_snapshot: crate::biometrics::BleSnapshot::default(),
             requested_tab: None,
+            types_window: None,
         }
     }
 
@@ -2009,6 +2027,50 @@ fn general(ui: &SettingsUi, p: Paint) -> El {
         .child(recording)
         .child(transcript)
         .child(notifications);
+
+    if ui.types_window.is_some() {
+        let types_row = row()
+            .w_full()
+            .min_h(46.0)
+            .px(16.0)
+            .py(6.0)
+            .gap(12.0)
+            .center_y()
+            .child(row_icon(p, &app_icons::SLIDERS))
+            .child(
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text("Meeting types")
+                            .font(p.k.ty.ui_medium)
+                            .color(p.strong()),
+                    )
+                    .child(help(
+                        p,
+                        "Create and edit meeting types, default summary formats, and starter agendas.",
+                        "settings-meeting-types-help",
+                    )),
+            )
+            .child(
+                Button::new("Edit…")
+                    .variant(ButtonVariant::Neutral)
+                    .control_size(ControlSize::Small)
+                    .help("Open the Meeting Types window")
+                    .on_press(|ui: &mut SettingsUi| ui.show_meeting_types())
+                    .build(p.k)
+                    .pressable()
+                    .key(keys::MEETING_TYPES),
+            );
+        page = page.child(section(
+            p,
+            "Templates",
+            Vec::new(),
+            card(p, vec![types_row]),
+        ));
+    }
 
     if let Some(dir) = &ui.meetings_dir {
         let path_to_open = dir.clone();

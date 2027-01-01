@@ -17,6 +17,7 @@ use attune_app::meeting_types::MeetingTypes;
 use attune_app::offscreen;
 use attune_app::screen::{SIZE, Ui};
 use attune_app::settings::Settings;
+use attune_app::summary_formats::SummaryFormats;
 use attune_app::types_window::{self, TypesUi, keys};
 use attune_core::alerts::Level;
 use attune_core::meeting_types::MeetingType;
@@ -87,10 +88,14 @@ fn types_saving(path: &Path, own: Vec<MeetingType>) -> MeetingTypes {
 /// The window over `types`, tall enough that every row is on screen to
 /// press (the window itself scrolls).
 fn window(types: MeetingTypes) -> Runtime<TypesUi> {
+    window_with_formats(types, SummaryFormats::default())
+}
+
+fn window_with_formats(types: MeetingTypes, formats: SummaryFormats) -> Runtime<TypesUi> {
     let mut rt = offscreen::runtime_of(
-        TypesUi::new(types),
+        TypesUi::new(types, formats),
         types_window::view,
-        (types_window::SIZE.0, 2_400.0),
+        (types_window::SIZE.0, 2_800.0),
         true,
     );
     rt.poll = types_window::spec().poll;
@@ -558,4 +563,118 @@ fn legacy_settings_json_without_type_template_fields_still_loads() {
     assert_eq!(loaded.meeting_types[0].id, "custom-old");
     assert_eq!(loaded.meeting_types[0].default_summary_format, None);
     assert!(loaded.meeting_types[0].default_agenda.is_empty());
+}
+
+#[test]
+fn types_window_creates_blank_type_reorders_rows_and_edits_templates() {
+    use attune_core::summary_formats::{CustomSummaryFormat, IncludedOutcomes, SummaryLength};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let types = types_saving(&path, Vec::new());
+    let custom_fmt = CustomSummaryFormat::new(
+        "9f3a1c2d-8b4e-4d7a-9c5f-1e2d3c4b5a6f".into(),
+        "Board memo",
+        SummaryLength::Detailed,
+        "",
+        Vec::new(),
+        IncludedOutcomes::default(),
+    );
+    let formats = SummaryFormats::new(vec![custom_fmt.clone()]);
+    let mut rt = window_with_formats(types.clone(), formats);
+
+    // New creates a blank editable type with name focused.
+    press(&mut rt, keys::NEW);
+    let own = saved(&path);
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].name, "Untitled type");
+    assert_eq!(own[0].default_summary_format, None);
+    assert!(own[0].default_agenda.is_empty());
+
+    select_all(&mut rt);
+    type_text(&mut rt, "Design review");
+    pause(&mut rt);
+
+    // Pick custom default summary format: None (0), sep (1), 4 built-ins (2..=5), sep (6), custom (7).
+    press(&mut rt, &format!("{}-button", keys::DEFAULT_FORMAT));
+    press(&mut rt, &format!("{}-item7", keys::DEFAULT_FORMAT));
+    assert_eq!(
+        saved(&path)[0].default_summary_format.as_deref(),
+        Some(custom_fmt.id.as_str())
+    );
+    assert_eq!(
+        text_of(&rt, &format!("{}-button", keys::DEFAULT_FORMAT)).as_deref(),
+        Some("Board memo")
+    );
+
+    // Add two look-for kinds and reorder them.
+    press(&mut rt, keys::KIND_ADD);
+    type_text(&mut rt, "First kind");
+    press(&mut rt, keys::KIND_ADD);
+    type_text(&mut rt, "Second kind");
+    pause(&mut rt);
+    press(&mut rt, &format!("{}-up-1", keys::KIND));
+    let current = saved(&path);
+    let kind_names: Vec<&str> = current[0]
+        .look_for
+        .iter()
+        .map(|k| k.name.as_str())
+        .collect();
+    assert_eq!(kind_names, ["Second kind", "First kind"]);
+
+    // Add two alert rules and reorder them.
+    press(&mut rt, keys::RULE_ADD);
+    type_text(&mut rt, "First rule");
+    press(&mut rt, &format!("{}-when-0", keys::RULE));
+    type_text(&mut rt, "first condition");
+    press(&mut rt, keys::RULE_ADD);
+    type_text(&mut rt, "Second rule");
+    press(&mut rt, &format!("{}-when-1", keys::RULE));
+    type_text(&mut rt, "second condition");
+    pause(&mut rt);
+    press(&mut rt, &format!("{}-down-0", keys::RULE));
+    let current = saved(&path);
+    let rule_names: Vec<&str> = current[0]
+        .alert_rules
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(rule_names, ["Second rule", "First rule"]);
+
+    // Add two summary sections and reorder them.
+    press(&mut rt, keys::SECTION_ADD);
+    type_text(&mut rt, "First section");
+    press(&mut rt, keys::SECTION_ADD);
+    type_text(&mut rt, "Second section");
+    pause(&mut rt);
+    press(&mut rt, &format!("{}-up-1", keys::SECTION));
+    assert_eq!(
+        saved(&path)[0].summary_sections,
+        ["Second section", "First section"]
+    );
+
+    // Add two starter agenda items, edit done-when, reorder, and remove.
+    press(&mut rt, keys::AGENDA_ADD);
+    type_text(&mut rt, "Open critiques");
+    press(&mut rt, &format!("{}-done-0", keys::AGENDA));
+    type_text(&mut rt, "all mocks reviewed");
+    press(&mut rt, keys::AGENDA_ADD);
+    type_text(&mut rt, "Sign-off");
+    pause(&mut rt);
+    press(&mut rt, &format!("{}-up-1", keys::AGENDA));
+    let agenda = &saved(&path)[0].default_agenda;
+    assert_eq!(agenda.len(), 2);
+    assert_eq!(agenda[0].topic, "Sign-off");
+    assert_eq!(agenda[0].done_when, None);
+    assert_eq!(agenda[1].topic, "Open critiques");
+    assert_eq!(agenda[1].done_when.as_deref(), Some("all mocks reviewed"));
+
+    press(&mut rt, &format!("{}-remove-0", keys::AGENDA));
+    assert_eq!(saved(&path)[0].default_agenda.len(), 1);
+    assert_eq!(saved(&path)[0].default_agenda[0].topic, "Open critiques");
+
+    // Reset default summary format back to None.
+    press(&mut rt, &format!("{}-button", keys::DEFAULT_FORMAT));
+    press(&mut rt, &format!("{}-item0", keys::DEFAULT_FORMAT));
+    assert_eq!(saved(&path)[0].default_summary_format, None);
 }
