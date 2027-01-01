@@ -504,6 +504,9 @@ type Wrote = (Written, Option<Vec<SummarySection>>);
 impl Worker {
     fn run(mut self, inbox: Receiver<Job>) {
         while let Ok(job) = inbox.recv() {
+            if self.cancel.is_cancelled() {
+                return;
+            }
             self.model = self.chosen.get();
             let (id, _waiting_token) = match job {
                 Job::Stop => return,

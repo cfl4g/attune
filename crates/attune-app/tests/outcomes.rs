@@ -1714,17 +1714,28 @@ fn saved_meeting_type_picker_marks_waiting_while_worker_busy_and_clears_when_don
         Some("Writing the outcomes and summary")
     );
 
-    // Release busy_id so PLANNING's queued job starts, saves Pending, and
-    // finishes (here failing/leaving Pending because no model is installed):
-    // once the worker finishes the job, the waiting mark clears.
-    // First test the dropped-job path: stop synthesis while PLANNING is still
-    // queued behind busy_id, so the queued job never starts.
+    // Test the dropped-job path: start stopping synthesis while busy_id still
+    // holds the worker so cancel is set before busy_id returns, then unblock
+    // busy_id so the worker exits and drops PLANNING's queued job without
+    // starting it. The waiting mark must clear and PLANNING stays Written.
     assert!(synthesis.is_waiting(id(PLANNING)));
+    let synthesis_for_stop = synthesis.clone();
+    let stopper = std::thread::spawn(move || synthesis_for_stop.stop());
+    std::thread::sleep(Duration::from_millis(50));
     drop(release.0.take());
-    synthesis.stop();
+    stopper.join().unwrap();
     assert!(
         !synthesis.is_waiting(id(PLANNING)),
         "stopping synthesis must drop queued jobs and clear waiting mark"
+    );
+    assert!(
+        matches!(
+            store::read_outcomes(&store.folder(id(PLANNING)))
+                .unwrap()
+                .progress,
+            Progress::Written(_)
+        ),
+        "dropped job must not have transitioned PLANNING to Pending"
     );
     until(&mut rt, "waiting mark cleared after synthesis stop", |rt| {
         rt.find("meeting-type-button").is_some()
