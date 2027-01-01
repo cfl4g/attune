@@ -621,6 +621,7 @@ fn main() -> ExitCode {
         let meetings_dir = config.meetings_folder();
         let requested_tab = settings_tab.clone();
         let open_types = types_win.clone();
+        let quit_app = app.handle();
         let settings = rune::App::new(settings_window::spec())
             .init(move || {
                 let mut ui = SettingsUi::new(session)
@@ -634,7 +635,8 @@ fn main() -> ExitCode {
                     .with_biometrics(ble_monitor)
                     .with_rules(own_rules)
                     .with_terms(terms)
-                    .with_engines(choices, downloads.clone());
+                    .with_engines(choices, downloads.clone())
+                    .with_status_item_visible(shell::status_item_visible);
                 if let Some(types) = open_types {
                     ui = ui.with_types_window(move || {
                         types.open();
@@ -654,7 +656,9 @@ fn main() -> ExitCode {
                     ui = ui.with_language_model(models, downloads);
                 }
                 match checks {
-                    Some(updates) => ui.with_updates(updates),
+                    Some(updates) => ui
+                        .with_updates(updates)
+                        .with_restart(move || quit_app.quit()),
                     None => ui,
                 }
             })

@@ -1,14 +1,15 @@
 //! The update check: looks for a newer release on GitHub soon after launch
-//! and once a day while the app runs, and offers it in the status item's
-//! menu, where Install Update and Restart downloads it, checks its code
+//! and once a day while the app runs, and offers it in Settings and the status
+//! item's menu, where Install Update and Restart downloads it, checks its code
 //! signature against the running app's and swaps it in. Settings' "Check
 //! for updates automatically"
 //! turns it off; `settings.json` keeps the choice.
 //!
 //! The menu also offers Check for Updates…, which checks at once whatever
 //! the setting and opens Settings, where a line says how it went ("up to
-//! date", or why it could not check). A waiting release shows its notes in the
-//! menu, and Skip This Version keeps it quiet until a newer one.
+//! date", the release found with Install Update and Restart and What's New,
+//! or why it could not check). In the menu, Skip This Version keeps a waiting
+//! release quiet until a newer one.
 //! `settings.json` keeps the skipped version, when a check was last
 //! answered and the release it found, so
 //! a release found yesterday is offered at the next launch at once, and
@@ -114,38 +115,6 @@ pub struct Release {
     pub notes: String,
 }
 
-/// The menu's lines of `notes`: its first lines of text, without
-/// Markdown's heading marks,
-/// emphasis and code marks, a list's items as "• item", each line at most
-/// 64 characters; "…" when there is more. The release page has them all.
-pub fn note_lines(notes: &str) -> Vec<String> {
-    const LINES: usize = 8;
-    const WIDTH: usize = 64;
-    let mut lines = notes
-        .lines()
-        .map(|line| {
-            let line = line.trim().trim_start_matches('#').trim();
-            let line = match line.strip_prefix(['-', '*', '+']) {
-                Some(item) if item.starts_with(' ') => format!("• {}", item.trim()),
-                _ => line.to_string(),
-            };
-            line.replace("**", "").replace('`', "")
-        })
-        .filter(|line| !line.is_empty());
-    let mut shown: Vec<String> = lines
-        .by_ref()
-        .take(LINES)
-        .map(|line| match line.char_indices().nth(WIDTH) {
-            Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
-            None => line,
-        })
-        .collect();
-    if lines.next().is_some() {
-        shown.push("…".into());
-    }
-    shown
-}
-
 #[derive(Deserialize)]
 struct FeedRelease {
     tag_name: String,
@@ -225,7 +194,7 @@ impl Schedule {
 pub enum Install {
     #[default]
     Idle,
-    /// The step under way, as the menu says it.
+    /// The step under way, as the menu and Settings say it.
     Working(String),
     /// Why it stopped; nothing was replaced. The release page is offered
     /// instead.
@@ -243,7 +212,7 @@ pub enum Asked {
     Failed(String),
 }
 
-/// What the menu shows: the newer release, if one waits, and its
+/// What the menu and Settings show: the newer release, if one waits, and its
 /// installation; and how a check the person asked for went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -258,9 +227,7 @@ impl Status {
     pub fn report(&self, current: Version) -> Option<String> {
         Some(match (self.asked.as_ref()?, &self.available) {
             (Asked::Checking, _) => "Checking for updates…".into(),
-            (Asked::Answered, Some(release)) => {
-                format!("{release} is available. Install it from the menu bar.")
-            }
+            (Asked::Answered, Some(release)) => format!("{release} is available."),
             (Asked::Answered, None) => format!("Attune {current} is up to date."),
             (Asked::Failed(reason), _) => format!("Couldn't check for updates: {reason}."),
         })
@@ -749,26 +716,6 @@ mod tests {
         }
         assert_eq!(Version::from_tag("v1.2.3"), Some(v("1.2.3")));
         assert_eq!(Version::from_tag("1.2.3"), None, "tags start with v");
-    }
-
-    #[test]
-    fn note_lines_are_the_first_lines_of_text_without_markdown() {
-        let notes = "## What's new\n\n- **Notes** during a meeting\n* The `mini` window's last three lines\n\nA line that goes on and on, far longer than any menu should ever be made to show\n";
-        assert_eq!(
-            note_lines(notes),
-            [
-                "What's new",
-                "• Notes during a meeting",
-                "• The mini window's last three lines",
-                "A line that goes on and on, far longer than any menu should ever…",
-            ]
-        );
-        let long: String = (1..=10).map(|n| format!("Line {n}\n")).collect();
-        let lines = note_lines(&long);
-        assert_eq!(lines.len(), 9);
-        assert_eq!(lines[7], "Line 8");
-        assert_eq!(lines[8], "…", "more than eight lines");
-        assert!(note_lines("").is_empty());
     }
 
     #[test]

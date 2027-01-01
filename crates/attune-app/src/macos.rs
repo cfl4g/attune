@@ -211,6 +211,14 @@ pub fn set_title(title: &str) {
     });
 }
 
+/// Whether the installed status item is currently visible in the menu bar
+/// (`NSStatusItem.isVisible`), or `None` before it is installed or off the main
+/// thread.
+pub fn status_item_visible() -> Option<bool> {
+    let _mtm = MainThreadMarker::new()?;
+    STATUS.with(|status| status.borrow().as_ref().map(|c| c.item.isVisible()))
+}
+
 fn menu_item(title: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
     // SAFETY: a plain item: no action yet, so nothing for AppKit to call.
     unsafe {

@@ -677,7 +677,7 @@ fn golden_settings_after_a_check() {
             available: Some(Release {
                 version: Version::parse("0.3.0").unwrap(),
                 page: "https://example.invalid/v0.3.0".into(),
-                disk_image: None,
+                disk_image: Some("https://example.invalid/attune-0.3.0-macos-arm64.dmg".into()),
                 notes: String::new(),
             }),
             install: Install::Idle,
@@ -685,10 +685,19 @@ fn golden_settings_after_a_check() {
         });
         let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, dark);
         rt.frame(1.0 / 60.0);
-        rt.wheel(300.0, 300.0, -240.0);
+        rt.wheel(300.0, 300.0, -320.0);
         rt.frame(1.0 / 60.0);
         check_render(&name, &mut rt, settings_window::SIZE);
     }
+}
+
+#[test]
+fn golden_settings_menu_bar_hidden() {
+    check_settings("settings-menu-bar-hidden", || {
+        let mut ui = settings(Tab::General);
+        ui.show_status_item_hidden(true);
+        ui
+    });
 }
 
 #[test]

@@ -1299,10 +1299,12 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   `alert_rules` in `settings.json` through `attune_app::rules::OwnRules`, which the
   new-meeting card shares and is woken by. **General**: Notify when a transcript or
   summary finishes, a switch (`notifications` in `settings.json`, absent is on, through
-  `attune_app::notify::Setting`, which the main window reads); in a build with a releases
-  repository, Check for updates automatically, Check Now and a line that says this
-  version or how the check
-  the person asked for went. The
+  `attune_app::notify::Setting`, which the main window reads); on macOS, a
+  notice when `NSStatusItem.isVisible` is false with how to re-enable it in
+  System Settings › Menu Bar; in a build with a releases repository, Check for
+  updates automatically, Check Now, a line that says this version or how the
+  check went, and Install Update and Restart (disabled while a meeting runs)
+  and What's New when a newer release waits. The
   status item builds it again each time it opens (`menuNeedsUpdate:`), so it
   always shows the latest phase and permissions. The item is the logo's mark, a
   template image AppKit tints for a light or dark menu bar (`crates/attune-app/assets`,
@@ -1397,12 +1399,12 @@ macOS side is `src/macos.rs`, `src/macos/permissions.rs`, `src/macos/update.rs`,
   hour), with a User-Agent of "Attune" and nothing else about the app, and takes the
   newest `vMAJOR.MINOR.PATCH` that is not a draft or a prerelease, with its disk image
   `attune-<version>-macos-<arch>.dmg`, and its notes (`body`). A newer one shows in
-  the status item's menu between meetings: its notes' first lines (`updates::note_lines`),
-  Install Update and Restart, Open Release Page… and Skip This Version, which keeps it
+  Settings and in the status item's menu between meetings: Install Update and Restart,
+  What's New… (opening the release page) and, in the menu, Skip This Version, which keeps it
   and older releases quiet (`skipped_version` in `settings.json`) until a newer one, or
   until the person checks. Check for Updates… (the menu) and Check Now (Settings) check
   at once whatever the setting; the menu opens Settings, whose line says "Checking…",
-  then up to date, the release found, or why it could not check. Each answered check saves when it was and the release it found
+  then up to date, the release found (with Install Update and Restart and What's New), or why it could not check. Each answered check saves when it was and the release it found
   (`last_update_check`, `update_available`): the next launch offers that release at
   once and checks a day after the last answer, else ten seconds after launch. Installing
   downloads the DMG, copies its app beside the installed bundle, checks the copy's

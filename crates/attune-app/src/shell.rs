@@ -13,7 +13,7 @@ use attune_core::date::Timestamp;
 use attune_core::session::Phase;
 
 use crate::permissions::{Permission, Permissions};
-use crate::updates::{self, Install, Status};
+use crate::updates::{Install, Status};
 
 /// What a status item menu entry asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,8 +74,8 @@ impl MenuEntry {
 /// The first line says what the session is doing (a failure says why); then
 /// Start Recording or Stop Recording, Show, Show Mini Window, Settings…,
 /// and Check for Updates… in a build that checks; a newer release while no
-/// meeting runs, with its notes, Install, its page and Skip This Version;
-/// a line and a way to System Settings for each
+/// meeting runs, with Install Update and Restart, What's New… and Skip This
+/// Version; a line and a way to System Settings for each
 /// refused permission, and Quit. Stop is dimmed while a meeting finishes.
 pub fn menu(
     phase: &Phase,
@@ -119,11 +119,6 @@ pub fn menu(
     {
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::note(format!("{release} is available")));
-        entries.extend(
-            updates::note_lines(&release.notes)
-                .into_iter()
-                .map(MenuEntry::note),
-        );
         match install {
             Install::Idle if release.disk_image.is_some() => entries.push(MenuEntry::action(
                 "Install Update and Restart",
@@ -136,7 +131,7 @@ pub fn menu(
             }
         }
         entries.push(MenuEntry::action(
-            "Open Release Page…",
+            "What's New…",
             StatusAction::OpenReleasePage,
         ));
         if !matches!(install, Install::Working(_)) {
@@ -193,6 +188,16 @@ pub fn install(
 
 /// Whether this OS has a status item, so closing the window can keep the app.
 pub const HAS_STATUS_ITEM: bool = cfg!(target_os = "macos");
+
+/// Whether the menu bar status item is currently visible (`Some(false)` when
+/// macOS hides it via System Settings › Menu Bar), or `None` when no status
+/// item is installed or off macOS. Main thread only.
+pub fn status_item_visible() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::status_item_visible();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
 
 /// Tells the status item the session's phase changed. Main thread only.
 pub fn phase_changed(phase: &Phase) {

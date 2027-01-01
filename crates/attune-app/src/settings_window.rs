@@ -21,11 +21,13 @@
 //! - **Alert rules.** The person's own ([`crate::rules`]), each a name, a
 //!   condition, a level and a switch, edited the same way.
 //! - **General.** Whether to notify when a meeting's final transcript or
-//!   outcomes finish ([`crate::notify::Setting`]). In a build that follows
-//!   a releases feed, whether to check
-//!   for updates, which [`Updates`] saves, and Check Now with a line that
-//!   says how the check went; the status item's Check for Updates… opens
-//!   this window on this tab to say it.
+//!   outcomes finish ([`crate::notify::Setting`]). On macOS, a notice if the
+//!   menu bar icon is hidden (`NSStatusItem.isVisible`). In a build that
+//!   follows a releases feed, whether to check for updates, which [`Updates`]
+//!   saves, Check Now with a line that says how the check went, and Install
+//!   Update and Restart (disabled while a meeting runs) and What's New when a
+//!   newer release waits; the status item's Check for Updates… opens this
+//!   window on this tab to say it.
 //!
 //! The meeting language is not here: a meeting's language is chosen where
 //! it is recorded, on the new-meeting card, the title bar and Continue.
@@ -173,10 +175,14 @@ pub mod keys {
     pub const LABS_COACH_NAME_HINT_DISMISS: &str = "settings-labs-coach-name-hint-dismiss";
     /// Check for updates automatically.
     pub const UPDATES: &str = "settings-updates";
-    /// Check Now, and the line that says this version or how the check
-    /// went.
+    /// Check Now, the status line, and the install/release-notes actions.
     pub const CHECK_NOW: &str = "settings-check-now";
     pub const UPDATE_STATUS: &str = "settings-update-status";
+    pub const INSTALL_UPDATE: &str = "settings-install-update";
+    pub const WHATS_NEW: &str = "settings-whats-new";
+    pub const UPDATE_FAILED: &str = "settings-update-failed";
+    /// Notice shown on macOS when the menu bar status item is hidden.
+    pub const MENU_BAR_HIDDEN: &str = "settings-menu-bar-hidden";
     /// Alert rules: Add rule, and per rule `settings-rule-<i>` with its
     /// name field `-name-<i>`, condition field `-when-<i>`, switch `-on-<i>`,
     /// level `-level-<i>` (segments Fewer alerts, Normal, More alerts) and
@@ -370,9 +376,14 @@ pub struct SettingsUi {
     launch_at_login: Option<crate::shell::LaunchAtLogin>,
     /// Where saved meetings are stored, for Reveal in Finder.
     meetings_dir: Option<std::path::PathBuf>,
-    /// The update check as last read, and this build's version.
+    /// The update check as last read, this build's version, and how to quit
+    /// when an installed update restarts the app.
     update: Status,
     version: Version,
+    restart: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Reads whether the macOS menu bar status item is currently visible.
+    status_item_visible: Option<Arc<dyn Fn() -> Option<bool> + Send + Sync>>,
+    status_item_hidden: bool,
     /// The person's own alert rules, and the rows editing them.
     rules: OwnRules,
     editor: RuleEditor,
@@ -417,6 +428,23 @@ impl SettingsUi {
         self.update = updates.status();
         self.version = updates.current();
         self.updates = Some(updates);
+        self
+    }
+
+    /// Quits the app once an installed update has launched the new copy.
+    pub fn with_restart(mut self, restart: impl Fn() + Send + Sync + 'static) -> Self {
+        self.restart = Some(Arc::new(restart));
+        self
+    }
+
+    /// Polls whether the menu bar status item is visible (`Some(false)` shows
+    /// a notice in General with how to re-enable it in System Settings).
+    pub fn with_status_item_visible(
+        mut self,
+        visible: impl Fn() -> Option<bool> + Send + Sync + 'static,
+    ) -> Self {
+        self.status_item_hidden = visible() == Some(false);
+        self.status_item_visible = Some(Arc::new(visible));
         self
     }
 
@@ -807,11 +835,45 @@ impl SettingsUi {
         self.update = status;
     }
 
+    /// Shows whether a meeting is recording, for tests and goldens.
+    pub fn show_recording(&mut self, recording: bool) {
+        self.recording = recording;
+    }
+
+    /// Shows the hidden menu bar icon notice, for tests and goldens.
+    pub fn show_status_item_hidden(&mut self, hidden: bool) {
+        self.status_item_hidden = hidden;
+    }
+
     fn check_now(&mut self) {
         if let Some(updates) = &self.updates {
             updates.check_now();
             self.update = updates.status();
         }
+    }
+
+    fn install_update(&mut self) {
+        if self.recording {
+            return;
+        }
+        let Some(updates) = &self.updates else {
+            return;
+        };
+        let publisher = self.session.as_ref().map(|s| s.publisher().clone());
+        let restart = self.restart.clone();
+        updates.install(
+            move || {
+                publisher
+                    .as_ref()
+                    .is_some_and(|p| p.latest().phase.is_active())
+            },
+            move || {
+                if let Some(restart) = restart {
+                    restart();
+                }
+            },
+        );
+        self.update = updates.status();
     }
 
     /// A still window showing, if given, the update setting, for goldens.
@@ -840,6 +902,9 @@ impl SettingsUi {
                 minor: 0,
                 patch: 0,
             }),
+            restart: None,
+            status_item_visible: None,
+            status_item_hidden: false,
             rules: OwnRules::default(),
             editor: RuleEditor::default(),
             terms: MeetingTerms::default(),
@@ -951,6 +1016,11 @@ fn poll(ui: &mut SettingsUi, clock: f64, tx: &mut Tx) -> bool {
         let status = updates.status();
         changed |= status != ui.update;
         ui.update = status;
+    }
+    if let Some(visible) = &ui.status_item_visible {
+        let hidden = visible() == Some(false);
+        changed |= hidden != ui.status_item_hidden;
+        ui.status_item_hidden = hidden;
     }
     changed
 }
@@ -2106,12 +2176,33 @@ fn general(ui: &SettingsUi, p: Paint) -> El {
         ),
     );
 
-    let mut page = col()
-        .w_full()
-        .gap(16.0)
-        .child(recording)
-        .child(transcript)
-        .child(notifications);
+    let mut page = col().w_full().gap(16.0);
+    if ui.status_item_hidden {
+        page = page.child(
+            p.card_depth(
+                row()
+                    .key(keys::MENU_BAR_HIDDEN)
+                    .w_full()
+                    .px(16.0)
+                    .py(10.0)
+                    .gap(10.0)
+                    .center_y()
+                    .radius(p.k.radius.lg)
+                    .fill(p.card_fill())
+                    .border(p.hair, p.k.c.border_weak)
+                    .child(row_icon(p, &app_icons::ATTUNE_MARK))
+                    .child(
+                        text("Menu bar icon is hidden. Turn it on in System Settings › Menu Bar.")
+                            .font(p.k.ty.small)
+                            .color(p.text())
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap(),
+                    ),
+            ),
+        );
+    }
+    page = page.child(recording).child(transcript).child(notifications);
 
     if ui.types_window.is_some() {
         let types_row = row()
@@ -3012,8 +3103,9 @@ fn labs_biometrics(ui: &SettingsUi, p: Paint) -> El {
     col().w_full().gap(20.0).child(sensor_section).child(nearby)
 }
 
-/// Check for updates automatically and Check Now; this version alone in a
-/// build without a releases feed.
+/// Check for updates automatically, Check Now, and Install Update and Restart
+/// / What's New when a release is available; this version alone in a build
+/// without a releases feed.
 fn updates(ui: &SettingsUi, p: Paint) -> El {
     let Some(on) = ui.check_for_updates else {
         return card(
@@ -3023,6 +3115,7 @@ fn updates(ui: &SettingsUi, p: Paint) -> El {
     };
     let report = ui.update.report(ui.version);
     let checking = matches!(ui.update.asked, Some(crate::updates::Asked::Checking));
+    let working = matches!(ui.update.install, crate::updates::Install::Working(_));
     let title = "Check for updates automatically";
     let switch = row()
         .w_full()
@@ -3035,7 +3128,7 @@ fn updates(ui: &SettingsUi, p: Paint) -> El {
         .child(help(
             p,
             "Once a day, Attune asks GitHub for its newest release and offers it \
-             in the menu bar. The request carries no meeting data.",
+             here and in the menu bar. The request carries no meeting data.",
             "settings-updates-help",
         ))
         .child(el().grow(1.0))
@@ -3046,6 +3139,13 @@ fn updates(ui: &SettingsUi, p: Paint) -> El {
                 .key(keys::UPDATES)
                 .label(title),
         );
+    let status_text = match &ui.update.install {
+        crate::updates::Install::Working(step) => step.clone(),
+        _ => report.unwrap_or_else(|| match &ui.update.available {
+            Some(release) => format!("{release} is available."),
+            None => format!("Attune {}", ui.version),
+        }),
+    };
     let status = row()
         .w_full()
         .min_h(46.0)
@@ -3054,7 +3154,7 @@ fn updates(ui: &SettingsUi, p: Paint) -> El {
         .gap(16.0)
         .center_y()
         .child(
-            text(report.unwrap_or_else(|| format!("Attune {}", ui.version)))
+            text(status_text)
                 .key(keys::UPDATE_STATUS)
                 .font(p.k.ty.ui)
                 .color(p.text())
@@ -3066,12 +3166,61 @@ fn updates(ui: &SettingsUi, p: Paint) -> El {
             Button::new("Check Now")
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Small)
-                .disabled(checking)
+                .disabled(checking || working)
                 .help("Ask GitHub for the newest release now")
                 .on_press(|ui: &mut SettingsUi| ui.check_now())
                 .build(p.k)
                 .pressable()
                 .key(keys::CHECK_NOW),
         );
-    section(p, "Updates", Vec::new(), card(p, vec![switch, status]))
+    let mut rows = vec![switch, status];
+    if let Some(release) = &ui.update.available {
+        let can_install = matches!(ui.update.install, crate::updates::Install::Idle)
+            && release.disk_image.is_some();
+        let page_url = release.page.clone();
+        let mut actions = row().w_full().gap(8.0).center_y();
+        if can_install {
+            actions = actions.child(
+                Button::new("Install Update and Restart")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .disabled(ui.recording)
+                    .help(if ui.recording {
+                        crate::updates::MEETING_ACTIVE
+                    } else {
+                        "Download, verify and install the update, then restart Attune"
+                    })
+                    .on_press(|ui: &mut SettingsUi| ui.install_update())
+                    .build(p.k)
+                    .pressable()
+                    .key(keys::INSTALL_UPDATE),
+            );
+        }
+        actions = actions.child(
+            Button::new("What's New")
+                .variant(if can_install {
+                    ButtonVariant::Ghost
+                } else {
+                    ButtonVariant::Neutral
+                })
+                .control_size(ControlSize::Small)
+                .help("Open the release notes on GitHub")
+                .on_press(move |_: &mut SettingsUi| crate::shell::open_url(&page_url))
+                .build(p.k)
+                .pressable()
+                .key(keys::WHATS_NEW),
+        );
+        let mut update_row = col().w_full().px(16.0).py(10.0).gap(8.0);
+        if let crate::updates::Install::Failed(reason) = &ui.update.install {
+            update_row = update_row.child(
+                text(format!("Not installed: {reason}"))
+                    .key(keys::UPDATE_FAILED)
+                    .font(p.k.ty.small)
+                    .color(p.k.c.danger.fg)
+                    .wrap(),
+            );
+        }
+        rows.push(update_row.child(actions));
+    }
+    section(p, "Updates", Vec::new(), card(p, rows))
 }

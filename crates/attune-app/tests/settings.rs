@@ -745,6 +745,213 @@ fn settings_check_now_says_up_to_date_after_github_answers() {
     updates.stop();
 }
 
+#[test]
+fn settings_general_offers_install_and_whats_new_and_blocks_during_meeting() {
+    use attune_app::updates::{ARCH, Asked, Install, Release, Status, Version};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let image = format!("attune-0.3.0-macos-{ARCH}.dmg");
+    let body = serde_json::json!([{
+        "tag_name": "v0.3.0",
+        "html_url": "https://example.invalid/v0.3.0",
+        "body": "Release notes.",
+        "assets": [{
+            "name": image,
+            "browser_download_url": format!("https://example.invalid/{image}"),
+        }]
+    }])
+    .to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/releases", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .ok();
+        }
+    });
+    let updates = attune_app::updates::Updates::spawn(
+        url,
+        Version::parse("0.0.1").unwrap(),
+        None,
+        attune_app::updates::Schedule {
+            first: Duration::ZERO,
+            every: Duration::from_secs(3_600),
+            retry: Duration::from_secs(3_600),
+        },
+        attune_core::clock::system(),
+    )
+    .unwrap();
+    for _ in 0..500 {
+        if updates.status().available.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(updates.status().available.is_some());
+
+    let publisher = Publisher::new();
+    let (session, _commands) = SessionHandle::detached(publisher.clone());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_updates(updates.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    show(&mut rt, Tab::General);
+    rt.wheel(300.0, 300.0, -240.0);
+    frames(&mut rt);
+
+    let text_of = |rt: &Runtime<SettingsUi>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+    };
+    assert_eq!(
+        text_of(&rt, keys::UPDATE_STATUS).as_deref(),
+        Some("Attune 0.3.0 is available.")
+    );
+    assert!(rt.find(keys::INSTALL_UPDATE).is_some());
+    assert!(rt.find(keys::WHATS_NEW).is_some());
+
+    // During an active meeting, Install Update and Restart refuses to run.
+    let active = attune_core::session::SessionSnapshot {
+        phase: attune_core::session::Phase::Recording,
+        ..Default::default()
+    };
+    publisher.publish(active);
+    frames(&mut rt);
+    press(&mut rt, keys::INSTALL_UPDATE);
+    assert_eq!(
+        updates.status().install,
+        Install::Idle,
+        "install must not start while recording"
+    );
+    assert!(rt.find(keys::WHATS_NEW).is_some());
+
+    // Between meetings, pressing Install Update and Restart runs the real
+    // install path (which fails cleanly outside an app bundle).
+    let idle = attune_core::session::SessionSnapshot {
+        phase: attune_core::session::Phase::Idle,
+        ..Default::default()
+    };
+    publisher.publish(idle);
+    frames(&mut rt);
+    press(&mut rt, keys::INSTALL_UPDATE);
+    for _ in 0..500 {
+        if matches!(updates.status().install, Install::Failed(_)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        frames(&mut rt);
+    }
+    frames(&mut rt);
+    assert!(
+        text_of(&rt, keys::UPDATE_FAILED).is_some_and(|t| t.starts_with("Not installed: ")),
+        "failure reason shown in Settings"
+    );
+    assert!(rt.find(keys::INSTALL_UPDATE).is_none());
+    assert!(rt.find(keys::WHATS_NEW).is_some());
+    updates.stop();
+
+    // Without a disk image, only What's New shows; while working, progress shows.
+    let mut ui = SettingsUi::showing(Some(true));
+    ui.show_update(Status {
+        available: Some(Release {
+            version: Version::parse("0.3.0").unwrap(),
+            page: "https://example.invalid/v0.3.0".into(),
+            disk_image: None,
+            notes: String::new(),
+        }),
+        install: Install::Idle,
+        asked: Some(Asked::Answered),
+    });
+    let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, true);
+    frames(&mut rt);
+    assert!(rt.find(keys::INSTALL_UPDATE).is_none());
+    assert!(rt.find(keys::WHATS_NEW).is_some());
+
+    let mut ui = SettingsUi::showing(Some(true));
+    ui.show_update(Status {
+        available: Some(Release {
+            version: Version::parse("0.3.0").unwrap(),
+            page: "https://example.invalid/v0.3.0".into(),
+            disk_image: Some("https://example.invalid/attune.dmg".into()),
+            notes: String::new(),
+        }),
+        install: Install::Working("Downloading Attune 0.3.0…".into()),
+        asked: None,
+    });
+    let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, true);
+    frames(&mut rt);
+    assert_eq!(
+        text_of(&rt, keys::UPDATE_STATUS).as_deref(),
+        Some("Downloading Attune 0.3.0…")
+    );
+    assert!(rt.find(keys::INSTALL_UPDATE).is_none());
+    assert!(rt.find(keys::WHATS_NEW).is_some());
+}
+
+#[test]
+fn settings_general_warns_when_menu_bar_icon_is_hidden() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    };
+
+    // 0 = hidden (Some(false)), 1 = visible (Some(true)), 2 = unavailable (None)
+    let state = Arc::new(AtomicU8::new(0));
+    let reader = state.clone();
+    let ui = SettingsUi::showing(Some(true)).with_status_item_visible(move || {
+        match reader.load(Ordering::Relaxed) {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    });
+    let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, true);
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    assert!(
+        rt.find(keys::MENU_BAR_HIDDEN).is_some(),
+        "hidden notice shown when status item is not visible"
+    );
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("System Settings › Menu Bar")),
+        "notice tells the user how to turn it on"
+    );
+
+    state.store(1, Ordering::Relaxed);
+    frames(&mut rt);
+    assert!(
+        rt.find(keys::MENU_BAR_HIDDEN).is_none(),
+        "notice clears once status item is visible"
+    );
+
+    state.store(2, Ordering::Relaxed);
+    frames(&mut rt);
+    assert!(
+        rt.find(keys::MENU_BAR_HIDDEN).is_none(),
+        "no notice when status item visibility is unavailable"
+    );
+}
+
 /// Presses the element keyed `key`.
 fn press(rt: &mut Runtime<SettingsUi>, key: &str) {
     let (x, y) = rt

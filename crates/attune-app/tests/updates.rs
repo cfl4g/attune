@@ -178,7 +178,7 @@ fn updates_offer_the_newest_published_release_with_this_macs_disk_image() {
     // The menu offers it between meetings, and not during one.
     let status = updates.status();
     assert_eq!(
-        update_lines(&Phase::Idle, &status)[..7],
+        update_lines(&Phase::Idle, &status)[..6],
         [
             (
                 "Check for Updates…".to_owned(),
@@ -186,18 +186,61 @@ fn updates_offer_the_newest_published_release_with_this_macs_disk_image() {
             ),
             ("—".to_owned(), None),
             ("Attune 0.3.0 is available".to_owned(), None),
-            ("Notes.".to_owned(), None),
             (
                 "Install Update and Restart".to_owned(),
                 Some(StatusAction::InstallUpdate)
             ),
             (
-                "Open Release Page…".to_owned(),
+                "What's New…".to_owned(),
                 Some(StatusAction::OpenReleasePage)
             ),
             (
                 "Skip This Version".to_owned(),
                 Some(StatusAction::SkipUpdate)
+            ),
+        ]
+    );
+    // Without a disk image, only the notice, What's New… and Skip show.
+    let mut no_dmg = status.clone();
+    if let Some(release) = no_dmg.available.as_mut() {
+        release.disk_image = None;
+    }
+    assert_eq!(
+        update_lines(&Phase::Idle, &no_dmg)[..5],
+        [
+            (
+                "Check for Updates…".to_owned(),
+                Some(StatusAction::CheckForUpdates)
+            ),
+            ("—".to_owned(), None),
+            ("Attune 0.3.0 is available".to_owned(), None),
+            (
+                "What's New…".to_owned(),
+                Some(StatusAction::OpenReleasePage)
+            ),
+            (
+                "Skip This Version".to_owned(),
+                Some(StatusAction::SkipUpdate)
+            ),
+        ]
+    );
+    // While installing, the menu shows progress and What's New…, without
+    // Install or Skip.
+    let mut working = status.clone();
+    working.install = Install::Working("Downloading Attune 0.3.0…".into());
+    assert_eq!(
+        update_lines(&Phase::Idle, &working)[..5],
+        [
+            (
+                "Check for Updates…".to_owned(),
+                Some(StatusAction::CheckForUpdates)
+            ),
+            ("—".to_owned(), None),
+            ("Attune 0.3.0 is available".to_owned(), None),
+            ("Downloading Attune 0.3.0…".to_owned(), None),
+            (
+                "What's New…".to_owned(),
+                Some(StatusAction::OpenReleasePage)
             ),
         ]
     );
@@ -220,6 +263,17 @@ fn updates_offer_nothing_when_the_app_is_newest_or_github_refuses() {
         updates.status(),
         Status::default(),
         "this version is the newest"
+    );
+    updates.stop();
+
+    let feed = Feed::serve(200, &feed_of(vec![release("v0.3.0", false, false, &[])]));
+    let updates =
+        Updates::spawn(feed.url.clone(), current(), None, LATER, clock::system()).unwrap();
+    updates.check_now();
+    assert!(until(|| updates.status().asked == Some(Asked::Answered)));
+    assert_eq!(
+        updates.status().report(current()).as_deref(),
+        Some("Attune 0.3.0 is available.")
     );
     updates.stop();
 
@@ -303,11 +357,11 @@ fn install_refuses_during_a_meeting_and_outside_an_app_bundle() {
     // The menu keeps the offer, with the reason and the release page.
     let lines = update_lines(&Phase::Idle, &updates.status());
     assert_eq!(lines[2].0, "Attune 0.3.0 is available");
-    assert_eq!(lines[4], (format!("Not installed: {reason}"), None));
+    assert_eq!(lines[3], (format!("Not installed: {reason}"), None));
     assert_eq!(
-        lines[5],
+        lines[4],
         (
-            "Open Release Page…".to_owned(),
+            "What's New…".to_owned(),
             Some(StatusAction::OpenReleasePage)
         )
     );
@@ -348,6 +402,17 @@ fn check_for_updates_reports_up_to_date_or_why_not_whatever_the_setting() {
     assert!(
         until(|| *woken.lock().unwrap() >= 2),
         "listeners hear the check and its answer"
+    );
+    updates.stop();
+
+    let feed = Feed::serve(200, &feed_of(vec![release("v0.3.0", false, false, &[])]));
+    let updates =
+        Updates::spawn(feed.url.clone(), current(), None, LATER, clock::system()).unwrap();
+    updates.check_now();
+    assert!(until(|| updates.status().asked == Some(Asked::Answered)));
+    assert_eq!(
+        updates.status().report(current()).as_deref(),
+        Some("Attune 0.3.0 is available.")
     );
     updates.stop();
 
