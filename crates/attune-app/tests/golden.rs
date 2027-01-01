@@ -584,6 +584,7 @@ fn golden_formats_picker() {
 fn settings(tab: Tab) -> SettingsUi {
     let mut ui = SettingsUi::showing(Some(true))
         .with_terms(scenes::every_meeting_terms())
+        .with_call_notice(attune_app::settings::CallNoticePrefs::default())
         .with_launch_at_login(attune_app::shell::LaunchAtLogin::fake(false))
         .with_types_window(|| {})
         .with_meetings_dir(std::path::PathBuf::from(
@@ -695,6 +696,16 @@ fn golden_settings_general_with_notifications_off() {
     check_settings("settings-general", || {
         let mut ui =
             settings(Tab::General).with_notifications(attune_app::notify::Setting::new(false));
+        ui.show_tab(Tab::General);
+        ui
+    });
+}
+
+#[test]
+fn golden_settings_general_with_call_notice_enabled() {
+    check_settings("settings-call-notice", || {
+        let call_notice = attune_app::settings::CallNoticePrefs::new(true, None);
+        let mut ui = settings(Tab::General).with_call_notice(call_notice);
         ui.show_tab(Tab::General);
         ui
     });

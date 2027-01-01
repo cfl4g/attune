@@ -35,6 +35,39 @@ use crate::updates::{Release, Version};
 /// The settings file's name in the support folder.
 pub const FILE: &str = "settings.json";
 
+/// The default call recording disclosure notice copied to the clipboard when
+/// a Call recording starts and the setting is enabled.
+pub const DEFAULT_CALL_NOTICE: &str = "I'm using Attune locally on my Mac to transcribe this meeting (https://github.com/cfl4g/attune).";
+
+/// Maximum number of characters kept in a saved call recording notice.
+pub const MAX_CALL_NOTICE_CHARS: usize = 500;
+
+/// Normalizes a call recording notice: trims outer whitespace, collapses
+/// newlines to single spaces, and caps length at [`MAX_CALL_NOTICE_CHARS`].
+/// Blank text becomes `None` so callers fall back to [`DEFAULT_CALL_NOTICE`].
+pub fn normalize_call_notice(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len().min(MAX_CALL_NOTICE_CHARS));
+    let mut in_newline = false;
+    for ch in raw.trim().chars() {
+        if ch == '\n' || ch == '\r' {
+            if !in_newline {
+                out.push(' ');
+                in_newline = true;
+            }
+        } else {
+            in_newline = false;
+            out.push(ch);
+        }
+    }
+    let capped: String = out.chars().take(MAX_CALL_NOTICE_CHARS).collect();
+    let trimmed = capped.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 /// What `settings.json` holds. Fields the person never set are absent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -125,6 +158,14 @@ pub struct Settings {
     /// ([`crate::call_watch`]); absent is on on macOS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detect_calls: Option<bool>,
+    /// Whether Attune copies a disclosure notice to the clipboard and posts a
+    /// silent notification when a Call recording starts; absent is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_call_notice: Option<bool>,
+    /// Custom call recording disclosure notice; absent or blank uses
+    /// [`DEFAULT_CALL_NOTICE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_notice_text: Option<String>,
     /// Whether the Live Map maps new meetings (the new-meeting screen's
     /// switch); absent is on. A `speaker_detection` key an older build
     /// wrote is ignored: speaker detection is always on.
@@ -242,6 +283,10 @@ impl Settings {
             .user_name
             .as_deref()
             .and_then(attune_core::coach::normalize_user_name);
+        settings.call_notice_text = settings
+            .call_notice_text
+            .as_deref()
+            .and_then(normalize_call_notice);
         settings
     }
 
@@ -733,6 +778,95 @@ impl LabsPrefs {
     }
 }
 
+/// Shared opt-in call recording notice preferences (`copy_call_notice` and
+/// `call_notice_text`), synced between Settings › General › Recording and the
+/// main window's notifier.
+#[derive(Clone)]
+pub struct CallNoticePrefs {
+    enabled: Arc<AtomicBool>,
+    text: Arc<Mutex<Option<String>>>,
+    path: Option<PathBuf>,
+}
+
+impl Default for CallNoticePrefs {
+    fn default() -> Self {
+        Self::new(false, None)
+    }
+}
+
+impl CallNoticePrefs {
+    pub fn new(enabled: bool, text: Option<String>) -> Self {
+        let normalized = text.as_deref().and_then(normalize_call_notice);
+        CallNoticePrefs {
+            enabled: Arc::new(AtomicBool::new(enabled)),
+            text: Arc::new(Mutex::new(normalized)),
+            path: None,
+        }
+    }
+
+    /// Loads from `settings.json` at `path` (off by default) and persists each
+    /// subsequent change there.
+    pub fn saved_in(path: PathBuf) -> Self {
+        let saved = Settings::load(&path);
+        CallNoticePrefs {
+            path: Some(path),
+            ..Self::new(
+                saved.copy_call_notice.unwrap_or(false),
+                saved.call_notice_text,
+            )
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        if self.enabled.swap(on, Ordering::Relaxed) != on
+            && let Some(path) = &self.path
+            && let Err(error) = Settings::update(path, |s| s.copy_call_notice = Some(on))
+        {
+            eprintln!(
+                "attune-app: could not save call notice toggle in {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    /// The saved custom notice text, or `None` when absent/blank.
+    pub fn custom_text(&self) -> Option<String> {
+        self.text.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The notice text to copy: the normalized custom text, or
+    /// [`DEFAULT_CALL_NOTICE`] when absent or blank.
+    pub fn resolved_text(&self) -> String {
+        self.custom_text()
+            .unwrap_or_else(|| DEFAULT_CALL_NOTICE.to_string())
+    }
+
+    /// Normalizes and saves `raw`; blank text or the default message clears
+    /// `call_notice_text` so future loads fall back to [`DEFAULT_CALL_NOTICE`].
+    pub fn set_text(&self, raw: &str) {
+        let normalized = normalize_call_notice(raw).filter(|text| text != DEFAULT_CALL_NOTICE);
+        {
+            let mut guard = self.text.lock().unwrap_or_else(|e| e.into_inner());
+            if *guard == normalized {
+                return;
+            }
+            *guard = normalized.clone();
+        }
+        if let Some(path) = &self.path
+            && let Err(error) = Settings::update(path, |s| s.call_notice_text = normalized)
+        {
+            eprintln!(
+                "attune-app: could not save call notice text in {}: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
 /// Where the live app keeps `settings.json`: its support folder
 /// (`~/Library/Application Support/<bundle identifier>` on macOS,
 /// `$XDG_DATA_HOME/Attune` or `~/.local/share/Attune` on Linux,
@@ -1181,5 +1315,62 @@ mod tests {
         let reloaded = LabsPrefs::saved_in(path);
         assert!(reloaded.coach_name_hint_dismissed());
         assert!(!reloaded.should_show_coach_name_hint());
+    }
+
+    #[test]
+    fn call_notice_defaults_off_normalizes_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+
+        // Old settings file without call notice fields loads as off + default text.
+        fs::write(&path, br#"{"language": "en"}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.copy_call_notice, None);
+        assert_eq!(old.call_notice_text, None);
+
+        let prefs = CallNoticePrefs::saved_in(path.clone());
+        assert!(!prefs.enabled(), "off by default");
+        assert_eq!(prefs.custom_text(), None);
+        assert_eq!(prefs.resolved_text(), DEFAULT_CALL_NOTICE);
+
+        // Enabling persists copy_call_notice = true.
+        prefs.set_enabled(true);
+        assert!(prefs.enabled());
+        assert_eq!(Settings::load(&path).copy_call_notice, Some(true));
+
+        // Normalization trims outer whitespace, collapses newlines to single spaces,
+        // and caps at 500 chars.
+        prefs.set_text("  Hello team,\r\n\nI'm transcribing locally.  ");
+        assert_eq!(
+            prefs.custom_text().as_deref(),
+            Some("Hello team, I'm transcribing locally.")
+        );
+        assert_eq!(
+            prefs.resolved_text(),
+            "Hello team, I'm transcribing locally."
+        );
+        let reloaded = CallNoticePrefs::saved_in(path.clone());
+        assert!(reloaded.enabled());
+        assert_eq!(
+            reloaded.resolved_text(),
+            "Hello team, I'm transcribing locally."
+        );
+
+        let long = "a".repeat(MAX_CALL_NOTICE_CHARS + 50);
+        prefs.set_text(&long);
+        assert_eq!(prefs.resolved_text().chars().count(), MAX_CALL_NOTICE_CHARS);
+
+        // Blank text clears call_notice_text and falls back to DEFAULT_CALL_NOTICE.
+        prefs.set_text("   \n\t ");
+        assert_eq!(prefs.custom_text(), None);
+        assert_eq!(prefs.resolved_text(), DEFAULT_CALL_NOTICE);
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json.get("call_notice_text"), None);
+        assert_eq!(json["copy_call_notice"], true);
+        assert_eq!(json["language"], "en", "other settings stay");
+
+        // Hand-edited blank call_notice_text loads as None.
+        fs::write(&path, br#"{"call_notice_text": "  \n  "}"#).unwrap();
+        assert_eq!(Settings::load(&path).call_notice_text, None);
     }
 }
