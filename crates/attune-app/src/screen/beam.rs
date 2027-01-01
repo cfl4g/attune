@@ -2229,7 +2229,7 @@ impl Ui {
                 .meeting()
                 .and_then(super::MeetingPage::saved)
                 .and_then(|meeting| meeting.speaker_names.get(&voice).cloned()),
-            Page::Search => return,
+            Page::Search | Page::Actions => return,
         };
         self.rename = TextEdit::new(named.unwrap_or_default());
         self.rename.focused = true;
@@ -2277,7 +2277,7 @@ impl Ui {
                 self.send(Command::Speakers(edit));
             }
             Page::Meeting(_) => self.edit_saved(edit),
-            Page::Search => {}
+            Page::Search | Page::Actions => {}
         }
     }
 }

@@ -759,13 +759,13 @@ impl Ui {
         match self.page {
             Page::Meeting(id) => Some(id),
             Page::Live => self.snapshot.meeting,
-            Page::Search => None,
+            Page::Search | Page::Actions => None,
         }
     }
 
     /// While the panel shows, its tab's count is seen. From `poll`.
     pub(super) fn see_tab(&mut self) {
-        if !self.side_panel || self.page == Page::Search {
+        if !self.side_panel || matches!(self.page, Page::Search | Page::Actions) {
             return;
         }
         let tab = if matches!(self.page, Page::Meeting(_)) {
@@ -1074,6 +1074,7 @@ fn carried_over(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
         }
         let meeting = carried.meeting.clone();
         let seen = item.clone();
+        let tracked_id = carried.tracked_ids.get(n).copied().flatten();
         let named = |text: &str| with_names(text, |s| carried.meeting.speaker_name(Some(s)));
         let (edit_meeting, edit_seen) = (carried.meeting.clone(), item.clone());
         let menu = KitMenu::new(format!("carried-menu-{n}"))
@@ -1088,6 +1089,7 @@ fn carried_over(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
                     edit_meeting.clone(),
                     edit_seen.clone(),
                     kind,
+                    tracked_id,
                 )
             }))
             .trigger(
@@ -1107,7 +1109,13 @@ fn carried_over(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
             .gap(8.0)
             .child(
                 rune_kit::Checkbox::new(false)
-                    .on_toggle(move |ui: &mut Ui| ui.mark_carried_done(&meeting, seen.clone()))
+                    .on_toggle(move |ui: &mut Ui| {
+                        if let Some(action_id) = tracked_id {
+                            ui.toggle_action_done(action_id, true);
+                        } else {
+                            ui.mark_carried_done(&meeting, seen.clone());
+                        }
+                    })
                     .build(p.k)
                     .label("Done")
                     .help(format!("Mark done in \u{201C}{title}\u{201D}"))

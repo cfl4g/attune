@@ -168,6 +168,7 @@ pub(super) fn recents(
 pub(super) fn sidebar(ui: &Ui, p: Paint) -> El {
     let (live_title, live_icon, dot) = live_row(ui, p);
     let marks = ui.marks.get();
+    let open_actions = ui.open_actions_count();
     let nav = col()
         .key("nav")
         .role("list")
@@ -178,9 +179,18 @@ pub(super) fn sidebar(ui: &Ui, p: Paint) -> El {
             keys::NEW_MEETING,
             live_title,
             live_icon,
-            dot,
+            dot.map(NavBadge::Dot),
             ui.page == Page::Live,
             Ui::new_meeting,
+        ))
+        .child(nav_row(
+            p,
+            keys::ACTIONS,
+            "Actions",
+            &crate::icons::LIST_CHECKS,
+            (open_actions > 0).then_some(NavBadge::Count(open_actions)),
+            ui.page == Page::Actions,
+            Ui::show_actions,
         ))
         .child(nav_row(
             p,
@@ -288,7 +298,7 @@ fn recents_list(ui: &Ui, p: Paint) -> El {
     } else {
         let selected = match ui.page {
             Page::Meeting(id) => Some(id),
-            Page::Live | Page::Search => None,
+            Page::Live | Page::Search | Page::Actions => None,
         };
         col()
             .key("recent-rows")
@@ -650,13 +660,18 @@ fn title_field(ui: &Ui, p: Paint) -> El {
         .shrink()
 }
 
+enum NavBadge {
+    Dot(rune::Color),
+    Count(usize),
+}
+
 /// A navigation row: an icon and its title, filled while its page shows.
 fn nav_row(
     p: Paint,
     key: &str,
     title: &str,
     glyph: &'static Icon,
-    dot: Option<rune::Color>,
+    badge: Option<NavBadge>,
     on: bool,
     select: fn(&mut Ui),
 ) -> El {
@@ -690,14 +705,26 @@ fn nav_row(
                 .truncate()
                 .a11y_hidden(),
         );
-    if let Some(dot) = dot {
-        item = item.child(
-            el().key(format!("{key}-dot"))
-                .size(7.0, 7.0)
-                .radius(3.5)
-                .fill(dot)
-                .a11y_hidden(),
-        );
+    match badge {
+        Some(NavBadge::Dot(dot)) => {
+            item = item.child(
+                el().key(format!("{key}-dot"))
+                    .size(7.0, 7.0)
+                    .radius(3.5)
+                    .fill(dot)
+                    .a11y_hidden(),
+            );
+        }
+        Some(NavBadge::Count(count)) => {
+            item = item.child(
+                text(count.to_string())
+                    .key(format!("{key}-count"))
+                    .font(p.tabular(p.k.ty.small))
+                    .color(p.faint())
+                    .a11y_hidden(),
+            );
+        }
+        None => {}
     }
     col()
         .py(metrics::NAV_ROW_GAP / 2.0)

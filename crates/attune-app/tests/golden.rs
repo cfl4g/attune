@@ -805,8 +805,33 @@ fn golden_trash_meeting_scene() {
 }
 
 #[test]
+fn golden_trash_meeting_actions_scene() {
+    check_golden("trash-meeting-actions");
+}
+
+#[test]
 fn golden_trash_refused_scene() {
     check_golden("trash-refused");
+}
+
+#[test]
+fn golden_actions_scene() {
+    check_golden("actions");
+}
+
+#[test]
+fn golden_actions_completed_scene() {
+    check_golden("actions-completed");
+}
+
+#[test]
+fn golden_actions_add_scene() {
+    check_golden("actions-add");
+}
+
+#[test]
+fn golden_meeting_outcomes_tracked_scene() {
+    check_golden("meeting-outcomes-tracked");
 }
 
 #[test]

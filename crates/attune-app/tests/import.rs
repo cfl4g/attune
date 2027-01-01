@@ -183,7 +183,7 @@ fn answer(rt: &mut Runtime<Ui>, extension: &str, path: &Path) {
 fn opened(rt: &Runtime<Ui>) -> Option<MeetingId> {
     match rt.state.page {
         Page::Meeting(id) => Some(id),
-        Page::Live | Page::Search => None,
+        Page::Live | Page::Search | Page::Actions => None,
     }
 }
 

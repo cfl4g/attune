@@ -29,6 +29,7 @@
 //! - Nothing in the view does work beyond building the rows near the
 //!   viewport, each memoised on its passage.
 
+mod actions;
 mod alert_notice;
 mod audio;
 mod beam;
@@ -70,6 +71,7 @@ use crate::models::{Downloads, Progress};
 use crate::probe::{ProbeStep, ScrollProbe};
 use crate::style::{Paint, motion};
 
+pub use actions::{ProjectFilter, StatusFilter};
 pub use audio::Shown as AudioExportShown;
 pub use beam::{SPEAKING_HOLD, Talk, talk};
 pub use dates::Calendar;
@@ -201,14 +203,15 @@ pub mod keys {
     /// `carried-owner-<n>`.
     pub const CARRIED_OVER: &str = "carried-over";
     pub const CARRIED_OVER_OPEN: &str = "carried-over-open";
-    /// The Outcomes tab's Copy and Send to Reminders (its note
+    /// The Outcomes tab's Copy, Accept all, and Send to Reminders (its note
     /// `reminders-notice`), and an outcome's fields: its kind's menu
     /// (`outcome-kind-button`, items `outcome-kind-item<i>`, the core kinds
     /// first), title, owner and due date, the due date spelled out, Save
     /// and Cancel. Its card's menu `outcome-menu-<n>` lists Edit…, Make
     /// action item… (open questions), Send to Reminders (action items, with
-    /// Reminders), Remove, as `outcome-menu-<n>-item<i>`.
+    /// Reminders), Accept, Link to existing action…, Remove, as `outcome-menu-<n>-item<i>`.
     pub const COPY_OUTCOMES: &str = "copy-outcomes";
+    pub const ACCEPT_ALL_ACTIONS: &str = "accept-all-actions";
     pub const SEND_REMINDERS: &str = "send-reminders";
     pub const REMINDERS_NOTICE: &str = "reminders-notice";
     pub const OUTCOME_KIND: &str = "outcome-kind";
@@ -384,6 +387,7 @@ pub mod keys {
     /// (`new-project-field`) over the list.
     pub const SIDEBAR: &str = "sidebar";
     pub const NEW_MEETING: &str = "nav-new-meeting";
+    pub const ACTIONS: &str = "nav-actions";
     pub const SEARCH: &str = "nav-search";
     pub const RECENTS: &str = "recents";
     pub const NEW_PROJECT: &str = "new-project";
@@ -413,6 +417,8 @@ pub mod keys {
     pub const TRASH_DIALOG: &str = "trash-dialog";
     pub const TRASH_CONFIRM: &str = "trash-confirm";
     pub const TRASH_OK: &str = "trash-ok";
+    pub const TRASH_DELETE_ACTIONS: &str = "trash-delete-actions";
+    pub const TRASH_ACTIONS_NOTE: &str = "trash-actions-note";
 
     /// A saved meeting's page: its rows are `passage-<id>` as the live
     /// transcript's are, and each voice a beam card `beam-<n>` (`n` the
@@ -470,6 +476,29 @@ pub mod keys {
     /// `result-<id>` and hits `hit-<id>-<n>`.
     pub const SEARCH_FIELD: &str = "search-field";
     pub const RESULTS: &str = "results";
+
+    /// The Actions page: header, Add action, Open/Completed filters, project
+    /// filter, search filter, inline form fields, list and error banner.
+    pub const ACTIONS_PAGE: &str = "actions-page";
+    pub const ACTIONS_ADD: &str = "actions-add";
+    pub const ACTIONS_FILTER_OPEN: &str = "actions-filter-open";
+    pub const ACTIONS_FILTER_COMPLETED: &str = "actions-filter-completed";
+    pub const ACTIONS_PROJECT_FILTER: &str = "actions-project-filter";
+    pub const ACTIONS_SEARCH: &str = "actions-search";
+    pub const ACTIONS_LIST: &str = "actions-list";
+    pub const ACTIONS_ERROR: &str = "actions-error";
+    pub const ACTION_FORM: &str = "action-form";
+    pub const ACTION_TITLE: &str = "action-title-field";
+    pub const ACTION_OWNER: &str = "action-owner-field";
+    pub const ACTION_DUE: &str = "action-due-field";
+    pub const ACTION_DUE_HINT: &str = "action-due-hint";
+    pub const ACTION_PROJECT: &str = "action-project";
+    pub const ACTION_SAVE: &str = "action-save";
+    pub const ACTION_CANCEL: &str = "action-cancel";
+    /// Link to existing action dialog opened from a meeting's Outcomes tab.
+    pub const LINK_ACTION_DIALOG: &str = "link-action-dialog";
+    pub const LINK_ACTION_SEARCH: &str = "link-action-search";
+    pub const LINK_ACTION_CANCEL: &str = "link-action-cancel";
 }
 
 /// A kit menu that comes in from its trigger: the kit's menus appear at
@@ -527,10 +556,11 @@ impl Marks {
         };
         let tab = match ui.page {
             Page::Meeting(_) => ui.intelligence.saved_tab,
-            Page::Live | Page::Search => ui.intelligence.tab,
+            Page::Live | Page::Search | Page::Actions => ui.intelligence.tab,
         };
         let (nav, row) = match ui.page {
             Page::Live => (Some(keys::NEW_MEETING), None),
+            Page::Actions => (Some(keys::ACTIONS), None),
             Page::Search => (Some(keys::SEARCH), None),
             Page::Meeting(id) => (None, Some(id)),
         };
@@ -581,6 +611,8 @@ fn rolling(key: &str, words: String, count: usize) -> rune_kit::RollingText {
 pub enum Page {
     /// The meeting the session records, or the empty one before it.
     Live,
+    /// The master list of tracked actions across meetings.
+    Actions,
     /// A saved meeting, from the library.
     Meeting(MeetingId),
     Search,
@@ -623,6 +655,12 @@ enum Menu {
     Loop(usize),
     /// A note's row in the Notes tab, by its place in the meeting's notes.
     Note(usize),
+    /// The Actions page's project filter menu.
+    ActionsProjectFilter,
+    /// The Actions page's add/edit form project picker.
+    ActionFormProject,
+    /// A tracked action row's menu on the Actions page.
+    Action(attune_core::actions::ActionId),
 }
 
 /// Where the transcript is relative to the latest words.
@@ -780,6 +818,7 @@ pub struct Ui {
     /// picked; none in scenes and tests that do not give one.
     settings: Option<std::path::PathBuf>,
     search: search::SearchPage,
+    actions: actions::ActionsPage,
     menu: Option<Menu>,
     /// New meeting after a meeting finished: the live page shows an empty
     /// meeting until the next one starts.
@@ -1045,6 +1084,7 @@ impl Ui {
             manual_speaker_edits: std::collections::HashSet::new(),
             settings: None,
             search: search::SearchPage::default(),
+            actions: actions::ActionsPage::default(),
             menu: None,
             cleared: false,
             opened_after_stop: None,
@@ -2019,7 +2059,7 @@ impl Ui {
                 .and_then(|m| m.saved())
                 .filter(|m| m.origin == attune_core::meeting::Origin::Attune)
                 .map(|_| id),
-            Page::Search => None,
+            Page::Search | Page::Actions => None,
         }
     }
 
@@ -2049,7 +2089,7 @@ impl Ui {
     /// while a meeting runs, else on the saved meeting shown.
     fn new_note(&mut self) {
         self.menu = None;
-        if self.page == Page::Search || self.snapshot.phase.is_active() {
+        if matches!(self.page, Page::Search | Page::Actions) || self.snapshot.phase.is_active() {
             self.page = Page::Live;
         }
         self.side_panel = true;
@@ -2555,12 +2595,14 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let mut layer = Vec::new();
     let titlebar = titlebar::titlebar(ui, p, cx.chrome_insets(), &mut layer);
     project::dialog(ui, p, &mut layer);
+    actions::link_dialog(ui, p, &mut layer);
     outcomes::dialog(ui, p, &mut layer);
     outcomes::summary_dialog(ui, p, &mut layer);
     resume::dialogs(ui, p, &mut layer);
     map_meeting::dialog(ui, p, &mut layer);
     let (key, page) = match ui.page {
         Page::Live => ("page-live".to_string(), live::page(ui, p, &mut layer)),
+        Page::Actions => ("page-actions".to_string(), actions::page(ui, p, &mut layer)),
         Page::Meeting(id) => (format!("page-{}", id.0), meeting::page(ui, p, &mut layer)),
         Page::Search => ("page-search".to_string(), search::page(ui, p)),
     };
@@ -2689,8 +2731,8 @@ pub fn on_key(ui: &mut Ui, event: &KeyEvent, tx: &mut Tx) -> bool {
         // the meeting on screen; otherwise the key goes on.
         return ui.undo_edit();
     } else if event.is_command('i') {
-        // The live page and a saved meeting have the panel; search does not.
-        if ui.page == Page::Search {
+        // The live page and a saved meeting have the panel; search and actions do not.
+        if matches!(ui.page, Page::Search | Page::Actions) {
             ui.page = Page::Live;
         }
         tx.motion(motion::PANEL);

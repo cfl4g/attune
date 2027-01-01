@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use attune_core::actions::ActionId;
 use attune_core::export::Reminder;
 use attune_core::meeting::SavedMeeting;
 use attune_core::outcomes::Outcome;
@@ -57,7 +58,7 @@ pub enum Reply {
     /// (those after it were not tried).
     Added {
         meeting: Arc<SavedMeeting>,
-        added: Vec<Outcome>,
+        added: Vec<(Option<ActionId>, Outcome)>,
         failed: Option<String>,
     },
     /// Access is refused: nothing was added.
@@ -66,7 +67,7 @@ pub enum Reply {
 
 struct Job {
     meeting: Arc<SavedMeeting>,
-    items: Vec<(Outcome, Reminder)>,
+    items: Vec<(Option<ActionId>, Outcome, Reminder)>,
 }
 
 /// The `attune-reminders` thread; it ends when this is dropped.
@@ -101,9 +102,9 @@ impl Reminders {
                         Access::Granted => {
                             let mut added = Vec::new();
                             let mut failed = None;
-                            for (outcome, reminder) in job.items {
+                            for (action_id, outcome, reminder) in job.items {
                                 match store.add(&reminder) {
-                                    Ok(()) => added.push(outcome),
+                                    Ok(()) => added.push((action_id, outcome)),
                                     Err(reason) => {
                                         failed = Some(reason);
                                         break;
@@ -145,9 +146,13 @@ impl Reminders {
         *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
     }
 
-    /// Adds `items` of `meeting`, each an action item with its reminder,
-    /// in order, without waiting.
-    pub fn send(&self, meeting: Arc<SavedMeeting>, items: Vec<(Outcome, Reminder)>) {
+    /// Adds `items` of `meeting`, each an action item (and its tracked
+    /// [`ActionId`], when tracked) with its reminder, in order, without waiting.
+    pub fn send(
+        &self,
+        meeting: Arc<SavedMeeting>,
+        items: Vec<(Option<ActionId>, Outcome, Reminder)>,
+    ) {
         // A stopped thread adds nothing, and the window hears nothing back.
         self.jobs.send(Job { meeting, items }).ok();
     }

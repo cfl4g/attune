@@ -28,7 +28,7 @@ use attune_core::session::{Command, Phase};
 use attune_core::store::Trash;
 use attune_core::transcript::MeetingId;
 use rune::{El, Key, PointerPress, PopupItem, PopupMenu, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Dialog, TextArea, TextInput};
 use uuid::Uuid;
 
 use super::{Page, Ui, keys};
@@ -41,8 +41,14 @@ pub(super) enum ProjectDialog {
     Edit(Box<Editor>),
     /// Delete project…: asks before deleting it.
     Delete(Project),
-    /// Move to Trash…: asks before the meeting goes, by its title.
-    Trash { id: MeetingId, title: String },
+    /// Move to Trash…: asks before the meeting goes, by its title, disclosing
+    /// any linked tracked actions (kept by default, optionally deleted).
+    Trash {
+        id: MeetingId,
+        title: String,
+        linked_actions: usize,
+        delete_actions: bool,
+    },
     /// Move to Trash… refused: the meeting's title and why it stays.
     Refused { title: String, reason: String },
 }
@@ -259,19 +265,35 @@ impl Ui {
             return;
         };
         let title = meeting.display_title().to_string();
+        let linked_actions = self.catalog.actions_for_meeting(id).len();
         self.project_dialog = Some(match self.in_use(id) {
             Some(in_use) => ProjectDialog::Refused {
                 title,
                 reason: in_use.trash_reason().to_string(),
             },
-            None => ProjectDialog::Trash { id, title },
+            None => ProjectDialog::Trash {
+                id,
+                title,
+                linked_actions,
+                delete_actions: false,
+            },
         });
+    }
+
+    /// Toggles whether moving the meeting to Trash also deletes its tracked actions.
+    fn toggle_trash_delete_actions(&mut self) {
+        if let Some(ProjectDialog::Trash { delete_actions, .. }) = &mut self.project_dialog {
+            *delete_actions = !*delete_actions;
+        }
     }
 
     /// Move to Trash: the library's thread moves the package; the meeting
     /// leaves the sidebar, its project and search when it publishes.
     fn trash_meeting(&mut self) {
-        let Some(ProjectDialog::Trash { id, .. }) = self.project_dialog.take() else {
+        let Some(ProjectDialog::Trash {
+            id, delete_actions, ..
+        }) = self.project_dialog.take()
+        else {
             return;
         };
         if let Some(page) = self.meeting.as_mut().filter(|page| page.id == id) {
@@ -279,7 +301,7 @@ impl Ui {
         }
         if let (Some(library), Some(trash)) = (&self.library, &self.trash) {
             let seen = self.catalog.failed_edit.as_ref().map_or(0, |f| f.edit);
-            library.trash(id, trash.clone());
+            library.trash_with_actions(id, trash.clone(), delete_actions);
             self.trashing = Some((id, seen));
         }
     }
@@ -533,33 +555,84 @@ fn build_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
                 .key(keys::PROJECT_DELETE),
         ))
         .build(p.k, layer),
-        Some(ProjectDialog::Trash { title, .. }) => Dialog::new(
-            keys::TRASH_DIALOG,
-            format!("Move \u{201C}{title}\u{201D} to the Trash?"),
-        )
-        .open(true)
-        .fit()
-        .width(420.0)
-        .on_close(|ui: &mut Ui| ui.close_project_dialog())
-        .child(
-            text("Its recording, transcript, notes and summary go to the Trash together.")
-                .key("trash-detail")
-                .font(p.k.ty.ui)
-                .color(p.muted())
-                .wrap()
-                .px(16.0),
-        )
-        .child(footer(
-            p,
-            Button::new("Move to Trash")
-                .variant(ButtonVariant::Danger)
-                .control_size(ControlSize::Small)
-                .on_press(|ui: &mut Ui| ui.trash_meeting())
-                .build(p.k)
-                .pressable()
-                .key(keys::TRASH_CONFIRM),
-        ))
-        .build(p.k, layer),
+        Some(ProjectDialog::Trash {
+            title,
+            linked_actions,
+            delete_actions,
+            ..
+        }) => {
+            let linked = *linked_actions;
+            let delete_checked = *delete_actions;
+            let mut body = col().w_full().px(16.0).gap(10.0).child(
+                text("Its recording, transcript, notes and summary go to the Trash together.")
+                    .key("trash-detail")
+                    .font(p.k.ty.ui)
+                    .color(p.muted())
+                    .wrap(),
+            );
+            if linked > 0 {
+                let note = if linked == 1 {
+                    "1 tracked action links to this meeting and stays in Actions.".to_string()
+                } else {
+                    format!("{linked} tracked actions link to this meeting and stay in Actions.")
+                };
+                let checkbox_label = if linked == 1 {
+                    "Also delete 1 tracked action".to_string()
+                } else {
+                    format!("Also delete {linked} tracked actions")
+                };
+                body = body
+                    .child(
+                        text(note)
+                            .key(keys::TRASH_ACTIONS_NOTE)
+                            .font(p.k.ty.ui)
+                            .color(p.text())
+                            .wrap(),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .child(
+                                Checkbox::new(delete_checked)
+                                    .on_toggle(|ui: &mut Ui| ui.toggle_trash_delete_actions())
+                                    .build(p.k)
+                                    .label(checkbox_label.clone())
+                                    .key(keys::TRASH_DELETE_ACTIONS),
+                            )
+                            .child(
+                                text(checkbox_label)
+                                    .font(p.k.ty.ui)
+                                    .color(p.text())
+                                    .wrap()
+                                    .grow(1.0)
+                                    .shrink()
+                                    .a11y_hidden(),
+                            ),
+                    );
+            }
+            Dialog::new(
+                keys::TRASH_DIALOG,
+                format!("Move \u{201C}{title}\u{201D} to the Trash?"),
+            )
+            .open(true)
+            .fit()
+            .width(420.0)
+            .on_close(|ui: &mut Ui| ui.close_project_dialog())
+            .child(body)
+            .child(footer(
+                p,
+                Button::new("Move to Trash")
+                    .variant(ButtonVariant::Danger)
+                    .control_size(ControlSize::Small)
+                    .on_press(|ui: &mut Ui| ui.trash_meeting())
+                    .build(p.k)
+                    .pressable()
+                    .key(keys::TRASH_CONFIRM),
+            ))
+            .build(p.k, layer);
+        }
         Some(ProjectDialog::Refused { title, reason }) => Dialog::new(
             keys::TRASH_DIALOG,
             format!("\u{201C}{title}\u{201D} stays where it is"),

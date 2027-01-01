@@ -43,6 +43,9 @@ use std::time::{Duration, SystemTime};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+use crate::actions::{
+    self, AcceptOutcome, ActionEdit, ActionId, ActionSource, NewAction, TrackedAction,
+};
 use crate::clock::Clock;
 use crate::correction::TranscriptEdit;
 use crate::date::Timestamp;
@@ -233,8 +236,12 @@ impl OpenMeeting {
 pub struct CarriedOver {
     /// The project's meeting before.
     pub meeting: Arc<SavedMeeting>,
-    /// Its action items neither done nor removed, in its order.
+    /// Its action items neither done nor removed, in its order (reflecting
+    /// tracked action state where tracked).
     pub items: Vec<Outcome>,
+    /// For each item in `items`, the [`ActionId`] when backed by a tracked
+    /// action, or `None` for an untracked meeting outcome.
+    pub tracked_ids: Vec<Option<ActionId>>,
 }
 
 /// An edit the library could not save.
@@ -273,6 +280,11 @@ pub struct LibrarySnapshot {
     pub skipped: Arc<[Skipped]>,
     /// Every project, Attune's and the Swift Attune's, by name.
     pub projects: Arc<[Project]>,
+    /// Every tracked action in the durable actions store.
+    pub actions: Arc<[TrackedAction]>,
+    /// Set when `actions.json` could not be read (damaged or newer version);
+    /// writes are refused until resolved so nothing is silently overwritten.
+    pub actions_error: Option<String>,
     /// The last edit (a speaker's, a project, a filing) that could not be
     /// saved, until one is.
     pub failed_edit: Option<FailedEdit>,
@@ -293,6 +305,8 @@ impl Snapshot for LibrarySnapshot {
             && self.meetings == other.meetings
             && self.skipped == other.skipped
             && self.projects == other.projects
+            && self.actions == other.actions
+            && self.actions_error == other.actions_error
             && self.failed_edit == other.failed_edit
             && self.index.len() == other.index.len()
             && self.index.iter().all(|(id, entry)| {
@@ -307,6 +321,40 @@ impl Snapshot for LibrarySnapshot {
 impl LibrarySnapshot {
     pub fn meeting(&self, id: MeetingId) -> Option<&MeetingSummary> {
         self.meetings.iter().find(|m| m.id == id)
+    }
+
+    /// The tracked action with `id`, if present.
+    pub fn action(&self, id: ActionId) -> Option<&TrackedAction> {
+        self.actions.iter().find(|a| a.id == id)
+    }
+
+    /// The tracked action corresponding to an extracted `outcome` in `meeting`.
+    pub fn tracked_action_for(
+        &self,
+        meeting: MeetingId,
+        outcome: &Outcome,
+    ) -> Option<&TrackedAction> {
+        actions::find_for_outcome(&self.actions, meeting, outcome)
+    }
+
+    /// Every tracked action linked to `meeting`.
+    pub fn actions_for_meeting(&self, meeting: MeetingId) -> Vec<&TrackedAction> {
+        self.actions
+            .iter()
+            .filter(|a| a.has_meeting(meeting))
+            .collect()
+    }
+
+    /// Returns this snapshot with `actions` set, for scenes and tests.
+    pub fn with_actions(mut self, actions: Vec<TrackedAction>) -> Self {
+        self.actions = actions.into();
+        self
+    }
+
+    /// Returns this snapshot with `actions_error` set, for scenes and tests.
+    pub fn with_actions_error(mut self, reason: impl Into<String>) -> Self {
+        self.actions_error = Some(reason.into());
+        self
     }
 
     /// The meeting as the library read it, to show or export.
@@ -350,17 +398,35 @@ impl LibrarySnapshot {
             .filter(|m| m.created_at < meeting.created_at)
             .max_by_key(|m| m.created_at)?;
         let previous = self.index.get(&before.id)?.meeting.clone();
-        let items: Vec<Outcome> = match &previous.progress {
-            Some(Progress::Written(written)) => written
+        let mut items = Vec::new();
+        let mut tracked_ids = Vec::new();
+        let mut seen_tracked = HashSet::new();
+        if let Some(Progress::Written(written)) = &previous.progress {
+            for outcome in written
                 .shown()
-                .filter(|o| o.kind == OutcomeKind::ActionItem && !o.done)
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
-        };
+                .filter(|o| o.kind == OutcomeKind::ActionItem)
+            {
+                if let Some(tracked) = self.tracked_action_for(previous.id, outcome) {
+                    if seen_tracked.insert(tracked.id) && !tracked.done {
+                        items.push(tracked.as_outcome_for(previous.id));
+                        tracked_ids.push(Some(tracked.id));
+                    }
+                } else if !outcome.done {
+                    items.push(outcome.clone());
+                    tracked_ids.push(None);
+                }
+            }
+        }
+        for tracked in self.actions_for_meeting(previous.id) {
+            if !tracked.done && seen_tracked.insert(tracked.id) {
+                items.push(tracked.as_outcome_for(previous.id));
+                tracked_ids.push(Some(tracked.id));
+            }
+        }
         (!items.is_empty()).then_some(CarriedOver {
             meeting: previous,
             items,
+            tracked_ids,
         })
     }
 
@@ -582,6 +648,9 @@ type Cached = (Fingerprint, Result<(MeetingSummary, Arc<Entry>), String>);
 pub struct Catalog {
     roots: Roots,
     cache: HashMap<PathBuf, Cached>,
+    actions_stamp: Option<Option<(u64, Option<SystemTime>)>>,
+    actions: Arc<[TrackedAction]>,
+    actions_error: Option<String>,
 }
 
 impl Catalog {
@@ -589,6 +658,9 @@ impl Catalog {
         Catalog {
             roots,
             cache: HashMap::new(),
+            actions_stamp: None,
+            actions: Arc::default(),
+            actions_error: None,
         }
     }
 
@@ -687,9 +759,25 @@ impl Catalog {
         }
         self.cache.retain(|folder, _| seen.contains(folder));
         skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
+        let actions_store = store::MeetingStore::new(&self.roots.meetings).actions();
+        let actions_stamp = stamp(&actions_store.file_path());
+        if self.actions_stamp != Some(actions_stamp) {
+            match actions_store.read() {
+                Ok(list) => {
+                    self.actions = list.into();
+                    self.actions_error = None;
+                }
+                Err(error) => {
+                    self.actions_error = Some(error.to_string());
+                }
+            }
+            self.actions_stamp = Some(actions_stamp);
+        }
         LibrarySnapshot {
             skipped: skipped.into(),
             projects: read_projects(&self.roots.meetings, self.roots.swift.as_deref()).into(),
+            actions: self.actions.clone(),
+            actions_error: self.actions_error.clone(),
             ..assemble(meetings, index)
         }
     }
@@ -711,6 +799,8 @@ fn assemble(
         meetings: meetings.into(),
         skipped: Arc::default(),
         projects: Arc::default(),
+        actions: Arc::default(),
+        actions_error: None,
         failed_edit: None,
         index: Arc::new(index),
     }
@@ -762,7 +852,12 @@ enum Request {
     DeleteProject(uuid::Uuid),
     AddNote(MeetingId, Note),
     EditNote(MeetingId, Note, NoteEdit),
-    Trash(MeetingId, store::Trash),
+    AddAction(NewAction),
+    AcceptAction(AcceptOutcome),
+    AcceptAllActions(Vec<AcceptOutcome>),
+    EditAction(ActionId, ActionEdit),
+    DeleteAction(ActionId),
+    Trash(MeetingId, store::Trash, bool),
     Shutdown,
 }
 
@@ -938,9 +1033,46 @@ impl Library {
                                 let saved = store.edit_note(meeting, &seen, &edit);
                                 failed = failure(edits, Some(meeting), saved);
                             }
-                            Ok(Request::Trash(meeting, trash)) => {
+                            Ok(Request::AddAction(new)) => {
+                                let now = Timestamp::from_system(clock.wall());
                                 edits += 1;
-                                let moved = store.trash(meeting, trash.as_ref());
+                                let saved = store.actions().add(new, now).map(|_| ());
+                                failed = failure(edits, None, saved);
+                            }
+                            Ok(Request::AcceptAction(item)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let meeting = item.meeting;
+                                let saved = store.actions().accept(item, now).map(|_| ());
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::AcceptAllActions(items)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let meeting = items.first().map(|i| i.meeting);
+                                let saved = store.actions().accept_all(items, now).map(|_| ());
+                                failed = failure(edits, meeting, saved);
+                            }
+                            Ok(Request::EditAction(id, edit)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let saved = store.actions().edit(id, &edit, now).map(|_| ());
+                                failed = failure(edits, None, saved);
+                            }
+                            Ok(Request::DeleteAction(id)) => {
+                                edits += 1;
+                                let saved = store.actions().delete(id).map(|_| ());
+                                failed = failure(edits, None, saved);
+                            }
+                            Ok(Request::Trash(meeting, trash, delete_actions)) => {
+                                edits += 1;
+                                let moved = store.trash(meeting, trash.as_ref()).and_then(|()| {
+                                    if delete_actions {
+                                        store.actions().delete_for_meeting(meeting).map(|_| ())
+                                    } else {
+                                        Ok(())
+                                    }
+                                });
                                 failed = failure(edits, Some(meeting), moved);
                             }
                             Ok(Request::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
@@ -1135,15 +1267,62 @@ impl Library {
             .ok();
     }
 
+    /// Adds a manual tracked action on the library's thread and publishes it.
+    pub fn add_action(&self, action: NewAction) {
+        self.requests.send(Request::AddAction(action)).ok();
+    }
+
+    /// Accepts an extracted meeting action into the durable actions store
+    /// (idempotent: accepting twice never duplicates).
+    pub fn accept_action(&self, item: AcceptOutcome) {
+        self.requests.send(Request::AcceptAction(item)).ok();
+    }
+
+    /// Accepts every unaccepted action item from a meeting in one atomic write.
+    pub fn accept_all_actions(&self, items: Vec<AcceptOutcome>) {
+        self.requests.send(Request::AcceptAllActions(items)).ok();
+    }
+
+    /// Edits tracked action `id` on the library's thread and publishes it.
+    pub fn edit_action(&self, id: ActionId, edit: ActionEdit) {
+        self.requests.send(Request::EditAction(id, edit)).ok();
+    }
+
+    /// Marks tracked action `id` complete or reopens it.
+    pub fn set_action_done(&self, id: ActionId, done: bool) {
+        self.edit_action(id, ActionEdit::SetDone(done));
+    }
+
+    /// Attaches a meeting source link to tracked action `id`.
+    pub fn link_action(&self, id: ActionId, source: ActionSource) {
+        self.edit_action(id, ActionEdit::LinkSource(source));
+    }
+
+    /// Deletes tracked action `id` from the durable actions store.
+    pub fn delete_action(&self, id: ActionId) {
+        self.requests.send(Request::DeleteAction(id)).ok();
+    }
+
     /// Moves Attune meeting `meeting`'s package to the Trash with
-    /// `trash` on the library's thread ([`MeetingStore::trash`]), then
-    /// publishes the library without it (out of Recents, its project and
-    /// search), or [`LibrarySnapshot::failed_edit`] with why it stays: it
-    /// records, is continued or is being finished. A read-only meeting is
-    /// never moved; asking fails as for a meeting not there.
+    /// `trash` on the library's thread ([`MeetingStore::trash`]), keeping its
+    /// tracked actions intact by default.
     pub fn trash(&self, meeting: MeetingId, trash: store::Trash) {
+        self.trash_with_actions(meeting, trash, false);
+    }
+
+    /// Moves Attune meeting `meeting`'s package to the Trash; when
+    /// `delete_actions` is true and the move succeeds, also deletes tracked
+    /// actions linked to `meeting`.
+    pub fn trash_with_actions(
+        &self,
+        meeting: MeetingId,
+        trash: store::Trash,
+        delete_actions: bool,
+    ) {
         // A stopped library moves nothing.
-        self.requests.send(Request::Trash(meeting, trash)).ok();
+        self.requests
+            .send(Request::Trash(meeting, trash, delete_actions))
+            .ok();
     }
 
     /// Renames or merges a saved meeting's voices on the library's thread

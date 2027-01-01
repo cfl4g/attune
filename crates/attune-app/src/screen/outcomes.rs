@@ -53,6 +53,7 @@
 use std::sync::Arc;
 
 use attune_agents::Synthesis;
+use attune_core::actions::{AcceptOutcome, ActionEdit, ActionId, TrackedAction};
 use attune_core::date::Day;
 use attune_core::export;
 use attune_core::meeting::{Origin, SavedMeeting, Status};
@@ -62,7 +63,7 @@ use attune_core::outcomes::{
     SummaryFormat, SummaryVersion, Written,
 };
 use attune_core::speakers::with_names;
-use rune::{ClipboardContent, Cursor, El, Key, TextEdit, Tx, col, el, row, text};
+use rune::{ClipboardContent, Cursor, El, Key, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, ControlSize, Dialog, IconButton, IconButtonVariant,
     Menu as KitMenu, MenuItem, Placement, TextArea, TextInput,
@@ -98,6 +99,8 @@ pub(super) struct OutcomeForm {
     /// The meeting it is in, and the outcome as the card showed it.
     meeting: Arc<SavedMeeting>,
     seen: Outcome,
+    /// When `Some`, edits the authoritative tracked action instead of `outcomes.json`.
+    pub(super) tracked: Option<ActionId>,
     pub(super) kind: OutcomeKind,
     /// Each field as it opened: one left so keeps what it showed (a
     /// speaker's reference behind a name, a due date as said).
@@ -166,7 +169,8 @@ pub(super) enum ReminderDialog {
     /// The action item was sent before: send it again?
     Again {
         meeting: Arc<SavedMeeting>,
-        outcome: Outcome,
+        tracked: Option<ActionId>,
+        outcome: Box<Outcome>,
     },
     /// macOS refused access: how to allow it.
     Refused,
@@ -241,12 +245,22 @@ impl Ui {
         meeting: Arc<SavedMeeting>,
         seen: Outcome,
         kind: OutcomeKind,
+        tracked: Option<ActionId>,
     ) {
         self.menu = None;
         let named = |text: &str| with_names(text, |s| meeting.speaker_name(Some(s)));
-        let title_shown = named(&seen.title);
-        let owner_shown = seen.owner.as_deref().map(named).unwrap_or_default();
-        let due_shown = match &seen.due {
+        let (effective, meeting_day) = match tracked.and_then(|id| self.catalog.action(id)) {
+            Some(action) => (
+                action.as_outcome_for(meeting.id),
+                action
+                    .due_reference_day
+                    .unwrap_or_else(|| self.meeting_day(&meeting)),
+            ),
+            None => (seen.clone(), self.meeting_day(&meeting)),
+        };
+        let title_shown = named(&effective.title);
+        let owner_shown = effective.owner.as_deref().map(named).unwrap_or_default();
+        let due_shown = match &effective.due {
             Some(Due::Said(words)) => words.clone(),
             Some(Due::On(day)) => dates::field_day(*day),
             None => String::new(),
@@ -255,11 +269,11 @@ impl Ui {
         self.outcome_text.focused = true;
         self.outcome_owner = TextEdit::new(owner_shown.clone());
         self.outcome_due = TextEdit::new(due_shown.clone());
-        let meeting_day = self.meeting_day(&meeting);
         self.outcome_form = Some(OutcomeForm {
             card,
             meeting,
-            seen,
+            seen: effective,
+            tracked,
             kind,
             title_shown,
             owner_shown,
@@ -269,13 +283,19 @@ impl Ui {
     }
 
     /// Opens saved card `n`'s fields: Edit… on it, or with `kind` set.
-    fn open_saved_form(&mut self, n: usize, seen: Outcome, kind: OutcomeKind) {
+    fn open_saved_form(
+        &mut self,
+        n: usize,
+        seen: Outcome,
+        kind: OutcomeKind,
+        tracked: Option<ActionId>,
+    ) {
         let meeting = self
             .meeting()
             .and_then(|m| m.open())
             .map(|o| o.meeting.clone());
         if let Some(meeting) = meeting {
-            self.open_form(Card::Saved(n), meeting, seen, kind);
+            self.open_form(Card::Saved(n), meeting, seen, kind, tracked);
         }
     }
 
@@ -338,6 +358,24 @@ impl Ui {
         let Some(form) = self.outcome_form.take() else {
             return;
         };
+        if let Some(action_id) = form.tracked {
+            let due_reference_day = match &revision.due {
+                Some(Due::Said(_)) => Some(form.meeting_day),
+                _ => None,
+            };
+            if let Some(library) = &self.library {
+                library.edit_action(
+                    action_id,
+                    ActionEdit::UpdateFromMeeting {
+                        title: revision.title,
+                        owner: revision.owner,
+                        due: revision.due,
+                        due_reference_day,
+                    },
+                );
+            }
+            return;
+        }
         if revision != Revision::of(&form.seen) {
             self.edit_outcome_in(&form.meeting, form.seen, OutcomeEdit::Revise(revision));
         }
@@ -356,40 +394,60 @@ impl Ui {
     }
 
     /// Outcome card `n` of the open meeting, as shown.
-    fn shown_outcome(&self, n: usize) -> Option<Outcome> {
-        self.meeting()
-            .and_then(|m| m.saved())
-            .and_then(|meeting| match &meeting.progress {
-                Some(Progress::Written(written)) => written
-                    .groups()
-                    .into_iter()
-                    .flat_map(|(_, items)| items)
-                    .nth(n)
-                    .cloned(),
-                _ => None,
-            })
+    fn shown_outcome(&self, n: usize) -> Option<(Outcome, Option<ActionId>)> {
+        let meeting = self.meeting().and_then(|m| m.saved())?;
+        let Progress::Written(written) = meeting.progress.as_ref()? else {
+            return None;
+        };
+        displayed_groups(self, meeting, written)
+            .into_iter()
+            .flat_map(|(_, items)| items)
+            .nth(n)
+            .map(|item| (item.outcome, item.tracked.map(|t| t.id)))
     }
 
     /// Shows outcome card `n`'s fields, for scenes.
     pub(crate) fn rewrite_outcome(&mut self, n: usize) {
-        if let Some(seen) = self.shown_outcome(n) {
+        if let Some((seen, tracked)) = self.shown_outcome(n) {
             let kind = seen.kind.clone();
-            self.open_saved_form(n, seen, kind);
+            self.open_saved_form(n, seen, kind, tracked);
         }
     }
 
     /// Shows open question `n`'s fields to make it an action item, for
     /// scenes.
     pub(crate) fn make_action_item(&mut self, n: usize) {
-        if let Some(seen) = self.shown_outcome(n) {
-            self.open_saved_form(n, seen, OutcomeKind::ActionItem);
+        if let Some((seen, tracked)) = self.shown_outcome(n) {
+            self.open_saved_form(n, seen, OutcomeKind::ActionItem, tracked);
         }
     }
 
     /// Send to Reminders on outcome card `n`, for scenes.
     pub(crate) fn send_outcome(&mut self, n: usize) {
-        if let Some(seen) = self.shown_outcome(n) {
-            self.send_one(seen);
+        if let Some((seen, tracked)) = self.shown_outcome(n) {
+            self.send_one(tracked, seen);
+        }
+    }
+
+    /// Accepts one extracted action item from `meeting` into the durable Actions store.
+    pub(super) fn accept_outcome(&mut self, meeting: &SavedMeeting, outcome: &Outcome) {
+        self.menu = None;
+        if let Some(library) = &self.library {
+            let payload = AcceptOutcome::from_meeting(meeting, outcome, self.meeting_day(meeting));
+            library.accept_action(payload);
+        }
+    }
+
+    /// Accepts every unaccepted action item in `meeting` into the durable Actions store.
+    pub(super) fn accept_all_outcomes(&mut self, meeting: &SavedMeeting, outcomes: Vec<Outcome>) {
+        self.menu = None;
+        if let Some(library) = &self.library {
+            let day = self.meeting_day(meeting);
+            let items = outcomes
+                .iter()
+                .map(|o| AcceptOutcome::from_meeting(meeting, o, day))
+                .collect();
+            library.accept_all_actions(items);
         }
     }
 
@@ -429,7 +487,8 @@ impl Ui {
             && let Some(seen) = carried.items.get(n).cloned()
         {
             let kind = seen.kind.clone();
-            self.open_form(Card::Carried(n), carried.meeting, seen, kind);
+            let tracked = carried.tracked_ids.get(n).copied().flatten();
+            self.open_form(Card::Carried(n), carried.meeting, seen, kind, tracked);
         }
     }
 
@@ -793,24 +852,24 @@ impl Ui {
         self.show_summary(SummaryView::Current);
     }
 
-    /// The open action items of the open meeting not yet in Reminders.
-    fn unsent(&self) -> Vec<Outcome> {
-        let Some(Progress::Written(written)) = self
-            .meeting()
-            .and_then(|m| m.saved())
-            .and_then(|m| m.progress.as_ref())
-        else {
+    /// The open action items of the open meeting not yet in Reminders,
+    /// agreeing with tracked state where an item is tracked.
+    fn unsent(&self) -> Vec<(Option<ActionId>, Outcome)> {
+        let Some(meeting) = self.meeting().and_then(|m| m.saved()) else {
             return Vec::new();
         };
-        written
-            .of_kind(&OutcomeKind::ActionItem)
-            .filter(|o| !o.done && o.sent_to_reminders.is_none())
-            .cloned()
+        let Some(Progress::Written(written)) = meeting.progress.as_ref() else {
+            return Vec::new();
+        };
+        displayed_action_items(self, meeting, written)
+            .into_iter()
+            .filter(|item| !item.outcome.done && item.outcome.sent_to_reminders.is_none())
+            .map(|item| (item.tracked.map(|t| t.id), item.outcome))
             .collect()
     }
 
     /// Adds `items`, action items of the open meeting, to Reminders.
-    fn send_to_reminders(&mut self, items: Vec<Outcome>) {
+    fn send_to_reminders(&mut self, items: Vec<(Option<ActionId>, Outcome)>) {
         self.menu = None;
         let Some(meeting) = self
             .meeting()
@@ -822,17 +881,21 @@ impl Ui {
         self.send_of(meeting, items);
     }
 
-    fn send_of(&mut self, meeting: Arc<SavedMeeting>, items: Vec<Outcome>) {
+    fn send_of(&mut self, meeting: Arc<SavedMeeting>, items: Vec<(Option<ActionId>, Outcome)>) {
         let (Some(reminders), false) = (&self.reminders, items.is_empty()) else {
             return;
         };
-        let day = self.meeting_day(&meeting);
+        let meeting_day = self.meeting_day(&meeting);
         let count = items.len();
         let items = items
             .into_iter()
-            .map(|o| {
+            .map(|(tracked, o)| {
+                let day = tracked
+                    .and_then(|id| self.catalog.action(id))
+                    .and_then(|a| a.due_reference_day)
+                    .unwrap_or(meeting_day);
                 let reminder = export::reminder(&meeting, &o, day);
-                (o, reminder)
+                (tracked, o, reminder)
             })
             .collect();
         reminders.send(meeting, items);
@@ -843,24 +906,33 @@ impl Ui {
 
     /// Send to Reminders on one card: at once, or after asking when it was
     /// sent before.
-    fn send_one(&mut self, outcome: Outcome) {
+    fn send_one(&mut self, tracked: Option<ActionId>, outcome: Outcome) {
         self.menu = None;
         if outcome.sent_to_reminders.is_none() {
-            return self.send_to_reminders(vec![outcome]);
+            return self.send_to_reminders(vec![(tracked, outcome)]);
         }
         let meeting = self
             .meeting()
             .and_then(|m| m.open())
             .map(|o| o.meeting.clone());
         if let Some(meeting) = meeting {
-            self.reminder_dialog = Some(ReminderDialog::Again { meeting, outcome });
+            self.reminder_dialog = Some(ReminderDialog::Again {
+                meeting,
+                tracked,
+                outcome: Box::new(outcome),
+            });
         }
     }
 
     /// The dialog's Send Again.
     fn send_again(&mut self) {
-        if let Some(ReminderDialog::Again { meeting, outcome }) = self.reminder_dialog.take() {
-            self.send_of(meeting, vec![outcome]);
+        if let Some(ReminderDialog::Again {
+            meeting,
+            tracked,
+            outcome,
+        }) = self.reminder_dialog.take()
+        {
+            self.send_of(meeting, vec![(tracked, *outcome)]);
         }
     }
 
@@ -879,8 +951,14 @@ impl Ui {
             } => {
                 let now = self.calendar.now();
                 let count = added.len();
-                for outcome in added {
-                    self.edit_outcome_in(&meeting, outcome, OutcomeEdit::SentToReminders(now));
+                for (tracked, outcome) in added {
+                    if let Some(action_id) = tracked {
+                        if let Some(library) = &self.library {
+                            library.edit_action(action_id, ActionEdit::SentToReminders(now));
+                        }
+                    } else {
+                        self.edit_outcome_in(&meeting, outcome, OutcomeEdit::SentToReminders(now));
+                    }
                 }
                 if let Some(page) = self.meeting.as_mut().filter(|p| p.id == meeting.id) {
                     page.sending = Some(match failed {
@@ -1092,6 +1170,83 @@ fn generate_controls(
     Some(controls.child(button))
 }
 
+/// An outcome card ready to render: when `tracked` is `Some`, `outcome` holds
+/// the authoritative tracked state rather than the stale meeting extraction.
+struct DisplayedOutcome {
+    outcome: Outcome,
+    tracked: Option<TrackedAction>,
+}
+
+/// Resolves all action items for `meeting`: extracted items merged with their
+/// tracked actions, plus any tracked action linked to `meeting` whose original
+/// extraction was dropped on regeneration.
+fn displayed_action_items(
+    ui: &Ui,
+    meeting: &SavedMeeting,
+    written: &Written,
+) -> Vec<DisplayedOutcome> {
+    let mut items = Vec::new();
+    let mut seen_tracked = std::collections::HashSet::new();
+    for extracted in written.of_kind(&OutcomeKind::ActionItem) {
+        if let Some(tracked) = ui.catalog.tracked_action_for(meeting.id, extracted) {
+            if seen_tracked.insert(tracked.id) {
+                let mut effective = tracked.as_outcome_for(meeting.id);
+                if effective.evidence.is_empty() {
+                    effective.evidence = extracted.evidence.clone();
+                }
+                items.push(DisplayedOutcome {
+                    outcome: effective,
+                    tracked: Some(tracked.clone()),
+                });
+            }
+        } else {
+            items.push(DisplayedOutcome {
+                outcome: extracted.clone(),
+                tracked: None,
+            });
+        }
+    }
+    for tracked in ui.catalog.actions_for_meeting(meeting.id) {
+        if seen_tracked.insert(tracked.id) {
+            items.push(DisplayedOutcome {
+                outcome: tracked.as_outcome_for(meeting.id),
+                tracked: Some(tracked.clone()),
+            });
+        }
+    }
+    items
+}
+
+/// Groups every outcome shown for `meeting`, resolving action items against
+/// the durable tracked actions store.
+fn displayed_groups(
+    ui: &Ui,
+    meeting: &SavedMeeting,
+    written: &Written,
+) -> Vec<(OutcomeKind, Vec<DisplayedOutcome>)> {
+    let mut groups = Vec::new();
+    let action_items = displayed_action_items(ui, meeting, written);
+    if !action_items.is_empty() {
+        groups.push((OutcomeKind::ActionItem, action_items));
+    }
+    for (kind, items) in written.groups() {
+        if *kind == OutcomeKind::ActionItem {
+            continue;
+        }
+        groups.push((
+            kind.clone(),
+            items
+                .into_iter()
+                .map(|o| DisplayedOutcome {
+                    outcome: o.clone(),
+                    tracked: None,
+                })
+                .collect(),
+        ));
+    }
+    groups
+}
+
 /// Every outcome by kind: a section per kind, a card per outcome, under the
 /// type picker (when allowed), Send to Reminders and Copy.
 fn outcomes(
@@ -1102,7 +1257,7 @@ fn outcomes(
     layer: &mut Vec<El>,
 ) -> Vec<El> {
     let show_type = can_switch_meeting_type(ui, meeting);
-    let groups = written.groups();
+    let groups = displayed_groups(ui, meeting, written);
     if groups.is_empty() {
         let mut out = Vec::new();
         if show_type {
@@ -1173,6 +1328,15 @@ fn outcomes(
     let day = ui.meeting_day(meeting);
     let mut n = 0;
     for (g, (kind, items)) in groups.into_iter().enumerate() {
+        let unaccepted: Vec<Outcome> = if kind == OutcomeKind::ActionItem {
+            items
+                .iter()
+                .filter(|item| item.tracked.is_none())
+                .map(|item| item.outcome.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut header = row()
             .key(format!("outcome-group-{g}"))
             .w_full()
@@ -1186,12 +1350,33 @@ fn outcomes(
                     .color(p.muted()),
             )
             .child(el().grow(1.0));
+        if kind == OutcomeKind::ActionItem && !unaccepted.is_empty() {
+            let meeting_for_all = meeting.clone();
+            let batch = unaccepted;
+            header = header.child(
+                Button::new("Accept all")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help("Add every unaccepted action item to Actions")
+                    .on_press(move |ui: &mut Ui| {
+                        ui.accept_all_outcomes(&meeting_for_all, batch.clone())
+                    })
+                    .build(p.k)
+                    .pressable()
+                    .key(keys::ACCEPT_ALL_ACTIONS),
+            );
+        }
         if g == 0 && !show_type {
             header = header.children(send.clone()).child(copy.clone());
         }
         out.push(header);
-        for outcome in items {
-            let parts = card(meeting, outcome, n, day, p);
+        for item in items {
+            let anchor = item
+                .tracked
+                .as_ref()
+                .and_then(|t| t.due_reference_day)
+                .unwrap_or(day);
+            let parts = card(meeting, &item.outcome, n, anchor, p);
             let editing = ui
                 .outcome_form
                 .as_ref()
@@ -1200,7 +1385,16 @@ fn outcomes(
                 let Parts { card, times, .. } = parts;
                 card.child(form(ui, p, layer)).child(times)
             } else {
-                with_menu(ui, parts, outcome, n, p, layer)
+                with_menu(
+                    ui,
+                    meeting,
+                    parts,
+                    &item.outcome,
+                    item.tracked.as_ref(),
+                    n,
+                    p,
+                    layer,
+                )
             });
             n += 1;
         }
@@ -1243,11 +1437,15 @@ fn sending_note(p: Paint, sending: &Sending) -> El {
 }
 
 /// The card with its menu (Edit…, Make action item…, Send to Reminders,
-/// Remove) and, for an action item, its done box in front of the title.
+/// Accept / Link / Tracked, Remove) and, for an action item, its done box in
+/// front of the title.
+#[allow(clippy::too_many_arguments)]
 fn with_menu(
     ui: &Ui,
+    meeting: &Arc<SavedMeeting>,
     parts: Parts,
     outcome: &Outcome,
+    tracked: Option<&TrackedAction>,
     n: usize,
     p: Paint,
     layer: &mut Vec<El>,
@@ -1258,22 +1456,22 @@ fn with_menu(
         details,
         times,
     } = parts;
+    let tracked_id = tracked.map(|t| t.id);
     let edit = outcome.clone();
-    let remove = outcome.clone();
     let mut menu = KitMenu::new(format!("outcome-menu-{n}"))
         .gutter(4.0)
-        .min_width(180.0)
+        .min_width(196.0)
         .open(ui.menu == Some(Menu::Outcome(n)))
         .on_close(|ui: &mut Ui| ui.menu = None)
         .item(MenuItem::new("Edit…").on_select(move |ui: &mut Ui| {
             let kind = edit.kind.clone();
-            ui.open_saved_form(n, edit.clone(), kind)
+            ui.open_saved_form(n, edit.clone(), kind, tracked_id)
         }));
     if outcome.kind == OutcomeKind::OpenQuestion {
         let question = outcome.clone();
         menu = menu.item(
             MenuItem::new("Make action item…").on_select(move |ui: &mut Ui| {
-                ui.open_saved_form(n, question.clone(), OutcomeKind::ActionItem)
+                ui.open_saved_form(n, question.clone(), OutcomeKind::ActionItem, None)
             }),
         );
     }
@@ -1284,15 +1482,62 @@ fn with_menu(
         } else {
             "Send to Reminders"
         };
-        menu =
-            menu.item(MenuItem::new(label).on_select(move |ui: &mut Ui| ui.send_one(item.clone())));
+        menu = menu.item(
+            MenuItem::new(label)
+                .on_select(move |ui: &mut Ui| ui.send_one(tracked_id, item.clone())),
+        );
     }
-    let menu = menu
-        .item(
+    if outcome.kind == OutcomeKind::ActionItem {
+        if let Some(action) = tracked {
+            let action_id = action.id;
+            menu = menu.item(
+                MenuItem::new("Show in Actions")
+                    .on_select(move |ui: &mut Ui| ui.show_action(action_id)),
+            );
+            if action.sources.len() > 1 {
+                let mid = meeting.id;
+                menu = menu.item(
+                    MenuItem::new("Unlink from meeting")
+                        .on_select(move |ui: &mut Ui| ui.unlink_action_meeting(action_id, mid)),
+                );
+            }
+            menu = menu.item(
+                MenuItem::new("Delete action")
+                    .danger(true)
+                    .on_select(move |ui: &mut Ui| ui.delete_action(action_id)),
+            );
+        } else {
+            let accept_meeting = meeting.clone();
+            let accept_item = outcome.clone();
+            let link_meeting = meeting.clone();
+            let link_item = outcome.clone();
+            let remove = outcome.clone();
+            menu =
+                menu.item(MenuItem::new("Accept").on_select(move |ui: &mut Ui| {
+                    ui.accept_outcome(&accept_meeting, &accept_item)
+                }))
+                .item(
+                    MenuItem::new("Link to existing action…").on_select(move |ui: &mut Ui| {
+                        ui.open_link_action_dialog(link_meeting.clone(), link_item.clone())
+                    }),
+                )
+                .item(
+                    MenuItem::new("Remove")
+                        .danger(true)
+                        .on_select(move |ui: &mut Ui| {
+                            ui.edit_outcome(remove.clone(), OutcomeEdit::Remove)
+                        }),
+                );
+        }
+    } else {
+        let remove = outcome.clone();
+        menu = menu.item(
             MenuItem::new("Remove")
                 .danger(true)
                 .on_select(move |ui: &mut Ui| ui.edit_outcome(remove.clone(), OutcomeEdit::Remove)),
-        )
+        );
+    }
+    let menu = menu
         .trigger(
             IconButton::new(&icons::OUTLINE_DOTS)
                 .variant(IconButtonVariant::Ghost)
@@ -1313,7 +1558,11 @@ fn with_menu(
             // column's gap before the title.
             Checkbox::new(done)
                 .on_toggle(move |ui: &mut Ui| {
-                    ui.edit_outcome(seen.clone(), OutcomeEdit::Done(!done))
+                    if let Some(action_id) = tracked_id {
+                        ui.toggle_action_done(action_id, !done);
+                    } else {
+                        ui.edit_outcome(seen.clone(), OutcomeEdit::Done(!done));
+                    }
                 })
                 .build(p.k)
                 .label("Done")
@@ -1326,9 +1575,85 @@ fn with_menu(
                 .mt(2.0),
         );
     }
+    let footer = if outcome.kind == OutcomeKind::ActionItem {
+        let mut bar = row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(times.grow(1.0).shrink());
+        if let Some(action) = tracked {
+            let action_id = action.id;
+            let label = if action.sources.len() > 1 {
+                format!("Tracked · {} meetings", action.sources.len())
+            } else {
+                "Tracked".to_string()
+            };
+            bar = bar.child(
+                row()
+                    .key(format!("outcome-tracked-{n}"))
+                    .role("button")
+                    .label(label.clone())
+                    .help("Show in Actions")
+                    .gap(4.0)
+                    .center_y()
+                    .px(6.0)
+                    .py(2.0)
+                    .radius(p.k.radius.sm)
+                    .fill(p.k.c.layer_02)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut Ui| ui.show_action(action_id))
+                    .pressable()
+                    .child(
+                        icon(&icons::CHECK_SMALL, 12.0)
+                            .color(p.accent())
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        text(label)
+                            .font(p.k.ty.small_medium)
+                            .color(p.accent())
+                            .a11y_hidden(),
+                    ),
+            );
+        } else {
+            let accept_meeting = meeting.clone();
+            let accept_item = outcome.clone();
+            let link_meeting = meeting.clone();
+            let link_item = outcome.clone();
+            bar = bar
+                .child(
+                    IconButton::new(&crate::icons::LINK)
+                        .variant(IconButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .label("Link to existing action")
+                        .help("Link to existing action")
+                        .on_press(move |ui: &mut Ui| {
+                            ui.open_link_action_dialog(link_meeting.clone(), link_item.clone())
+                        })
+                        .build(p.k)
+                        .pressable()
+                        .key(format!("outcome-link-{n}")),
+                )
+                .child(
+                    Button::new("Accept")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .help("Add to Actions")
+                        .on_press(move |ui: &mut Ui| {
+                            ui.accept_outcome(&accept_meeting, &accept_item)
+                        })
+                        .build(p.k)
+                        .pressable()
+                        .key(format!("outcome-accept-{n}")),
+                );
+        }
+        bar
+    } else {
+        times
+    };
     card.child(top.child(title.grow(1.0).shrink()).child(menu))
         .children(details)
-        .child(times)
+        .child(footer)
 }
 
 /// The fields of the card being edited, in its title's place: the kind,
@@ -1388,17 +1713,17 @@ pub(super) fn form(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             keys::OUTCOME_KIND,
         ))
         .build_moving(Placement::BottomStart, p, layer);
-    let mut fields = col()
-        .w_full()
-        .gap(6.0)
-        .child(row().w_full().child(kind))
-        .child(field(
-            &ui.outcome_text,
-            "Outcome",
-            "What the meeting came to",
-            keys::OUTCOME_FIELD,
-            |ui| &mut ui.outcome_text,
-        ));
+    let mut fields = col().w_full().gap(6.0);
+    if form.tracked.is_none() {
+        fields = fields.child(row().w_full().child(kind));
+    }
+    fields = fields.child(field(
+        &ui.outcome_text,
+        "Outcome",
+        "What the meeting came to",
+        keys::OUTCOME_FIELD,
+        |ui| &mut ui.outcome_text,
+    ));
     if form.kind == OutcomeKind::ActionItem {
         let (hint, valid) = due_hint(ui, form);
         // The kit's labels are for assistive tech only; these two fields
@@ -1706,10 +2031,26 @@ fn sections(
                 .filter(|line| !line.is_empty())
                 .map(|line| named(&line))
                 .collect(),
-            SectionBody::Outcomes(kind) => written
-                .of_kind(kind)
-                .map(|o| format!("- {}", listed(o, kind, day, &named)))
-                .collect(),
+            SectionBody::Outcomes(kind) => {
+                if *kind == OutcomeKind::ActionItem {
+                    displayed_action_items(ui, meeting, written)
+                        .into_iter()
+                        .map(|item| {
+                            let anchor = item
+                                .tracked
+                                .as_ref()
+                                .and_then(|t| t.due_reference_day)
+                                .unwrap_or(day);
+                            format!("- {}", listed(&item.outcome, kind, anchor, &named))
+                        })
+                        .collect()
+                } else {
+                    written
+                        .of_kind(kind)
+                        .map(|o| format!("- {}", listed(o, kind, day, &named)))
+                        .collect()
+                }
+            }
         };
         let own = matches!(section.body, SectionBody::Written(_));
         let field = editing == Some(n);
@@ -2242,7 +2583,9 @@ pub(super) fn dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
             .child(primary)
     };
     match dialog {
-        ReminderDialog::Again { meeting, outcome } => {
+        ReminderDialog::Again {
+            meeting, outcome, ..
+        } => {
             let title = with_names(&outcome.title, |s| meeting.speaker_name(Some(s)));
             Dialog::new(keys::REMINDER_DIALOG, "Send to Reminders again?")
                 .open(true)

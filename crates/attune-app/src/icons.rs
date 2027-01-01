@@ -199,3 +199,17 @@ pub static HEART: Icon = Icon {
     view: 24.0,
     body: r#"<path d="M19.5 13.5 12 20.5l-7.5-7a5.1 5.1 0 0 1 7.5-6.9 5.1 5.1 0 0 1 7.5 6.9z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+
+/// Actions list: two check marks with lines beside them (Lucide `list-checks`).
+pub static LIST_CHECKS: Icon = Icon {
+    name: "attune-list-checks",
+    view: 24.0,
+    body: r#"<path d="M3.5 7.5 5.5 9.5 9 6M3.5 16.5 5.5 18.5 9 15M12.5 7.5h8M12.5 12h8M12.5 16.5h8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Link an extracted outcome to an existing tracked action (Lucide `link-2`).
+pub static LINK: Icon = Icon {
+    name: "attune-link",
+    view: 24.0,
+    body: r#"<path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

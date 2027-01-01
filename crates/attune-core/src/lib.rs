@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod alerts;
 pub mod audio_export;
 pub mod biometrics;

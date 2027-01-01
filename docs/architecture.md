@@ -1537,6 +1537,10 @@ One folder per meeting in the meetings folder (`ATTUNE_MEETINGS_DIR`, else
     outcomes.json                  what it came to, written after the final pass
     alerts.json                    its alert rules and alerts, written while it records
     notes.json                     the person's notes, written as they type them
+  .projects/<project id>.json      a project (attune_core::projects)
+  .actions/
+    actions.json                   tracked actions, format "attune-rs actions", version 1, 0600
+    active.lock                    an flock held while changing actions.json
 ```
 
 The format names ("attune-rs meeting", "attune-rs alerts", ...) keep the spelling every
@@ -1597,6 +1601,24 @@ from another meetings folder reads as it did there.
   meetings name a project no longer there and every list shows them in none; the hidden
   folder is no package, so the library and recovery pass it by. The Swift app's, in
   `Projects` beside its sessions, are read and never written; one in both is Attune's.
+- **Actions** (`attune_core::actions`, `<meetings folder>/.actions/actions.json`, format "attune-rs actions", version 1):
+  durable tracked actions stored separately from meeting summaries. Each `TrackedAction`
+  has a stable `ActionId`, title, completion status, optional owner, optional `Due` date
+  with its reference meeting day, optional project ID, optional `sent_to_reminders` timestamp,
+  and a list of `ActionSource` links back to meetings (each keeping the meeting ID, a
+  title and timestamp snapshot, cited passage times, and normalized extracted titles).
+  Every write acquires an exclusive lock on `.actions/active.lock`, reloads `actions.json`
+  first, and writes atomically through a synced temporary file. A damaged file or a file
+  saved by a newer version of Attune causes reads and writes to fail with
+  `StoreError::Unreadable` and is never overwritten. The `attune-library` thread reads the
+  store on scan, publishes `LibrarySnapshot::actions` and `actions_error`, and handles
+  manual additions, single and bulk acceptance from meetings (idempotent per meeting
+  outcome), cross-meeting source linking, edits, completion toggles, and deletions. Once
+  an extracted action item is accepted or linked, the Actions page, the meeting's Outcomes
+  and Summary tabs, live carry-over, and Send to Reminders all read and update the same
+  `TrackedAction`. Moving a meeting to the Trash keeps its tracked actions by default, and
+  Attune offers to delete them in the same dialog. Removed meetings display as unavailable
+  until restored.
 - **Terms** (format version 4): the terms the meeting was recognized with (`terms`, left
   out while empty), saved as the engines are made, so the final pass, and recovery after
   a crash, take them too. An older document has none.

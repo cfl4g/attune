@@ -249,6 +249,8 @@ pub enum StoreError {
     /// A correction named a passage the meeting no longer has as it was
     /// shown: something else changed it since.
     NoSuchPassage,
+    /// An action edit named a tracked action that is no longer in the store.
+    NoSuchAction,
     /// A project of the Swift Attune's: Attune reads it and never
     /// writes it.
     ReadOnly,
@@ -291,6 +293,7 @@ impl fmt::Display for StoreError {
                 f,
                 "the passage changed before the correction was saved; correct it as it is now"
             ),
+            StoreError::NoSuchAction => write!(f, "that action is no longer in Actions"),
             StoreError::ReadOnly => write!(
                 f,
                 "the Swift Attune's projects are read only here; change them in the Swift Attune"
@@ -685,6 +688,12 @@ impl MeetingStore {
     /// ([`crate::projects`]).
     pub fn projects_folder(&self) -> PathBuf {
         self.root.join(crate::projects::FOLDER)
+    }
+
+    /// The durable actions store beside the meetings folder
+    /// ([`crate::actions::ActionStore`]).
+    pub fn actions(&self) -> crate::actions::ActionStore {
+        crate::actions::ActionStore::new(self.root.join(crate::actions::FOLDER))
     }
 
     /// Saves what meeting `id` was about so far, its topics and the rest
@@ -1247,13 +1256,18 @@ impl Claim {
 pub(crate) fn write_atomically(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
     let target = folder.join(name);
     let temporary = folder.join(format!("{name}.tmp"));
-    {
+    let written = (|| -> Result<(), StoreError> {
         let mut file = owner_only_file(OpenOptions::new().write(true).create(true).truncate(true))
             .open(&temporary)
             .map_err(io_error(&temporary))?;
         restrict_to_owner(&file).map_err(io_error(&temporary))?;
         file.write_all(bytes).map_err(io_error(&temporary))?;
         file.sync_all().map_err(io_error(&temporary))?;
+        Ok(())
+    })();
+    if let Err(error) = written {
+        fs::remove_file(&temporary).ok();
+        return Err(error);
     }
     fs::rename(&temporary, &target).map_err(io_error(&target))?;
     sync_dir(folder).map_err(io_error(folder))

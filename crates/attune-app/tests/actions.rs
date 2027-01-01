@@ -1,0 +1,751 @@
+//! End-to-end tests for the Actions page, accepting and linking meeting
+//! actions, one-authority edits across meeting view and Actions page,
+//! regeneration survival, carry-over and Reminders agreement, restarts,
+//! trash/restore/permanent deletion, and damaged/newer-version protection.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "an integration test's helpers sit outside #[test]; a failed unwrap fails the test"
+)]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use attune_app::meters::Meters;
+use attune_app::offscreen;
+use attune_app::reminders::{Access, ReminderStore, Reminders};
+use attune_app::scenes;
+use attune_app::screen::{Page, SIZE, Tab, Ui, keys};
+use attune_core::actions;
+use attune_core::clock;
+use attune_core::date::{Day, Timestamp};
+use attune_core::export::Reminder;
+use attune_core::language::Language;
+use attune_core::library::{Library, Roots};
+use attune_core::outcomes::{
+    Brief, MeetingOutcomes, Outcome, OutcomeKind, Progress, SectionBody, SummaryFormat,
+    SummarySection, Written,
+};
+use attune_core::session::{Phase, Publisher, SessionHandle, SessionSnapshot};
+use attune_core::store::{MeetingStore, SavedTurn, Stage};
+use attune_core::time::StreamTime;
+use attune_core::transcript::{MeetingId, SpeakerId, TurnId, Word};
+use common::{FRAME, click, settle, text_of, texts, with_poll};
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
+use uuid::Uuid;
+
+fn help_of(rt: &Runtime<Ui>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.help)
+}
+
+fn label_of(rt: &Runtime<Ui>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.label)
+}
+
+fn type_text(rt: &mut Runtime<Ui>, text: &str) {
+    rt.key(KeyEvent {
+        key: Key::Text(text.into()),
+        mods: Mods::default(),
+    });
+    settle(rt);
+}
+
+const PLANNING: &str = "0c5e7a1b-3d2f-4e8a-9b6c-1f0e2d3c4b5a";
+const LIVE: &str = "7d4b2a90-6e1c-4f3d-8a5b-9c0d1e2f3a4b";
+
+fn id(text: &str) -> MeetingId {
+    MeetingId(Uuid::parse_str(text).unwrap())
+}
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../attune-core/tests/fixtures/attune")
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            copy_folder(&path, &to.join(path.file_name().unwrap()));
+        } else if path.extension().is_some_and(|e| e == "json") {
+            fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+}
+
+fn until(rt: &mut Runtime<Ui>, what: &str, check: impl Fn(&Runtime<Ui>) -> bool) {
+    for _ in 0..150 {
+        rt.frame(FRAME);
+        if check(rt) {
+            settle(rt);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// Creates a synthetic saved meeting B ("Follow-up") with two passages and an
+/// extracted action item citing the second passage at 00:12.
+fn create_follow_up_meeting(store: &MeetingStore, project: Option<Uuid>) -> MeetingId {
+    let meeting_id = MeetingId(Uuid::parse_str("a1b2c3d4-1111-4222-8333-444455556666").unwrap());
+    let created = Timestamp::parse("2026-11-05T14:00:00Z").unwrap();
+    let claim = store
+        .create(meeting_id, created, Language::English)
+        .unwrap();
+    let mut doc = claim.read().unwrap().unwrap();
+    doc.title = "Follow-up".into();
+    doc.project = project;
+    doc.stage = Stage::Final;
+    doc.turns = vec![
+        SavedTurn {
+            id: TurnId(1),
+            speaker: Some(SpeakerId(1)),
+            words: vec![Word::new(
+                "Quick check-in on the café launch.",
+                StreamTime::from_secs_f64(1.0),
+                StreamTime::from_secs_f64(4.0),
+            )],
+        },
+        SavedTurn {
+            id: TurnId(2),
+            speaker: Some(SpeakerId(2)),
+            words: vec![Word::new(
+                "Let's check the café budget status before next week.",
+                StreamTime::from_secs_f64(12.0),
+                StreamTime::from_secs_f64(16.0),
+            )],
+        },
+    ];
+    doc.speaker_names.insert(SpeakerId(1), "Ada".into());
+    doc.speaker_names.insert(SpeakerId(2), "Grace".into());
+    claim.save(&mut doc, created).unwrap();
+
+    let mut outcomes = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![Outcome::found(
+                OutcomeKind::ActionItem,
+                "Check café budget status".into(),
+                Some("{P2}".into()),
+                Some("next week".into()),
+                vec![StreamTime::from_secs_f64(12.0)],
+            )],
+            ..Written::default()
+        }),
+    );
+    outcomes.add_summary(
+        SummaryFormat::Standard,
+        vec![SummarySection {
+            title: "Action items".into(),
+            body: SectionBody::Outcomes(OutcomeKind::ActionItem),
+        }],
+        created,
+    );
+    store.save_outcomes(meeting_id, &outcomes).unwrap();
+    meeting_id
+}
+
+fn spawn_app(
+    meetings: &Path,
+    trash_dir: &Path,
+    session: Option<SessionHandle>,
+    reminders: Option<Reminders>,
+) -> (Runtime<Ui>, Library) {
+    let library = Library::spawn(
+        Roots {
+            meetings: meetings.to_path_buf(),
+            swift: None,
+        },
+        Duration::from_secs(3_600),
+        clock::system(),
+    )
+    .unwrap();
+    let trash_into = trash_dir.to_path_buf();
+    let trash: attune_core::store::Trash = Arc::new(move |folder: &Path| {
+        let name = folder.file_name().unwrap();
+        fs::rename(folder, trash_into.join(name))
+    });
+    let mut ui = match session {
+        Some(session) => Ui::new(session, Meters::new()),
+        None => Ui::showing(SessionSnapshot::default()),
+    }
+    .with_calendar(scenes::calendar())
+    .with_library(library.clone())
+    .with_trash(trash);
+    if let Some(reminders) = reminders {
+        ui = ui.with_reminders(reminders);
+    }
+    let mut rt = with_poll(offscreen::runtime(ui, SIZE));
+    until(&mut rt, "library loaded", |rt| rt.state.catalog.loaded);
+    (rt, library)
+}
+
+#[test]
+fn accept_link_edit_regenerate_complete_restart_and_delete_source_meeting() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let store = MeetingStore::new(&meetings);
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+
+    // Create a project and file Planning (A) and Follow-up (B) into it.
+    let project = library.create_project("Café").unwrap();
+    let meeting_a = id(PLANNING);
+    library.file(meeting_a, Some(project));
+    let meeting_b = create_follow_up_meeting(&store, Some(project));
+    library.refresh();
+    until(&mut rt, "meeting B listed", |rt| {
+        rt.state.catalog.meeting(meeting_b).is_some()
+            && rt.state.catalog.meeting(meeting_a).and_then(|m| m.project) == Some(project)
+    });
+
+    // Existing meetings are never auto-imported into Actions.
+    click(&mut rt, keys::ACTIONS);
+    assert_eq!(rt.state.page, Page::Actions);
+    assert!(rt.state.catalog.actions.is_empty());
+    assert_eq!(
+        text_of(&rt, "empty-title").as_deref(),
+        Some("No open actions")
+    );
+
+    // 1. Accept an action in Meeting A.
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    assert!(rt.find("outcome-accept-0").is_some());
+    assert!(rt.find(keys::ACCEPT_ALL_ACTIONS).is_some());
+    click(&mut rt, "outcome-accept-0");
+    until(&mut rt, "action accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    let action_id = rt.state.catalog.actions[0].id;
+    assert!(rt.find("outcome-tracked-0").is_some());
+    assert!(rt.find("outcome-accept-0").is_none());
+
+    // Actions page shows the tracked action with project and clickable source passage.
+    click(&mut rt, keys::ACTIONS);
+    assert_eq!(
+        text_of(&rt, &format!("action-title-{}", action_id.0)).as_deref(),
+        Some("Draft the café opening budget")
+    );
+    assert!(
+        text_of(&rt, &format!("action-meta-{}", action_id.0))
+            .unwrap()
+            .contains("Café")
+    );
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-0", action_id.0)).as_deref(),
+        Some("Planning · 00:05")
+    );
+
+    // Clicking the source opens Meeting A at the cited passage.
+    click(&mut rt, &format!("action-source-{}-0", action_id.0));
+    assert_eq!(rt.state.page, Page::Meeting(meeting_a));
+    assert!(rt.state.meeting().unwrap().marked().is_some());
+
+    // 2. Link the same action from Meeting B.
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_b, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    click(&mut rt, "outcome-link-0");
+    assert!(rt.find(keys::LINK_ACTION_SEARCH).is_some());
+    click(&mut rt, &format!("link-action-{}", action_id.0));
+    until(&mut rt, "meeting B linked", |rt| {
+        rt.state.catalog.actions.len() == 1 && rt.state.catalog.actions[0].sources.len() == 2
+    });
+    assert_eq!(
+        text_of(&rt, "outcome-title-0").as_deref(),
+        Some("Draft the café opening budget"),
+        "meeting B shows the authoritative tracked action title"
+    );
+    assert_eq!(
+        label_of(&rt, "outcome-tracked-0").as_deref(),
+        Some("Tracked · 2 meetings")
+    );
+
+    // 3. Edit the due date from Meeting B (one authority across A, B and Actions).
+    click(&mut rt, "outcome-more-0");
+    click(&mut rt, "outcome-menu-0-item0");
+    rt.update(|ui, _| {
+        ui.outcome_due = TextEdit::new("20 Nov 2026");
+    });
+    settle(&mut rt);
+    click(&mut rt, keys::OUTCOME_SAVE);
+    until(&mut rt, "due date updated", |rt| {
+        rt.state.catalog.actions[0].due
+            == Some(attune_core::outcomes::Due::On(
+                Day::from_civil(2026, 11, 20).unwrap(),
+            ))
+    });
+    assert!(
+        text_of(&rt, "outcome-detail-0")
+            .unwrap()
+            .contains("Due Fri 20 Nov")
+    );
+
+    // 4. Generate Meeting A's outcomes again (fresh extraction with old wording/date + new item).
+    let mut regenerated = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Draft the café opening budget".into(),
+                    Some("{P2}".into()),
+                    Some("before the supplier call".into()),
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Order espresso cups".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(9.0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    );
+    regenerated.add_summary(
+        SummaryFormat::Standard,
+        vec![SummarySection {
+            title: "Action items".into(),
+            body: SectionBody::Outcomes(OutcomeKind::ActionItem),
+        }],
+        Timestamp::parse("2026-11-06T09:00:00Z").unwrap(),
+    );
+    store.save_outcomes(meeting_a, &regenerated).unwrap();
+    library.refresh();
+    until(&mut rt, "regenerated meeting A loaded", |rt| {
+        rt.state
+            .catalog
+            .open(meeting_a)
+            .and_then(|o| match o.meeting.progress.as_ref()? {
+                Progress::Written(w) => Some(w.outcomes.len()),
+                _ => None,
+            })
+            == Some(2)
+    });
+
+    // Meeting A keeps tracked state (Due Fri 20 Nov) and does not auto-import or duplicate.
+    assert_eq!(rt.state.catalog.actions.len(), 1);
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    assert!(rt.find("outcome-tracked-0").is_some());
+    assert!(
+        text_of(&rt, "outcome-detail-0")
+            .unwrap()
+            .contains("Due Fri 20 Nov")
+    );
+    assert!(
+        rt.find("outcome-accept-1").is_some(),
+        "new extracted action remains unaccepted"
+    );
+
+    // 5. Complete the action from the Actions page.
+    click(&mut rt, keys::ACTIONS);
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-0", action_id.0)).as_deref(),
+        Some("Planning · 00:05")
+    );
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-1", action_id.0)).as_deref(),
+        Some("Follow-up · 00:12")
+    );
+    click(&mut rt, &format!("action-done-{}", action_id.0));
+    until(&mut rt, "action completed", |rt| {
+        rt.state.catalog.actions[0].done
+    });
+    assert_eq!(
+        text_of(&rt, "empty-title").as_deref(),
+        Some("No open actions")
+    );
+    click(&mut rt, keys::ACTIONS_FILTER_COMPLETED);
+    assert!(rt.find(&format!("action-{}", action_id.0)).is_some());
+
+    // Meeting B reflects completion immediately too.
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_b, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    assert_eq!(
+        help_of(&rt, "outcome-done-0").as_deref(),
+        Some("Mark as not done")
+    );
+
+    // 6. Restart: drop Runtime and Library, launch fresh instances on the same folder.
+    drop(rt);
+    drop(library);
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+    assert_eq!(rt.state.catalog.actions.len(), 1);
+    assert_eq!(rt.state.catalog.actions[0].id, action_id);
+    assert!(rt.state.catalog.actions[0].done);
+    assert_eq!(rt.state.catalog.actions[0].sources.len(), 2);
+
+    // 7. Delete Meeting A (default: keeps tracked actions, discloses clearly in dialog).
+    rt.update(|ui, _| ui.ask_to_trash(meeting_a));
+    settle(&mut rt);
+    assert_eq!(
+        text_of(&rt, keys::TRASH_ACTIONS_NOTE).as_deref(),
+        Some("1 tracked action links to this meeting and stays in Actions.")
+    );
+    assert!(rt.find(keys::TRASH_DELETE_ACTIONS).is_some());
+    click(&mut rt, keys::TRASH_CONFIRM);
+    until(&mut rt, "meeting A trashed", |rt| {
+        rt.state.catalog.meeting(meeting_a).is_none()
+    });
+
+    // Still 1 action, with Meeting A shown as removed and Meeting B still a live link.
+    assert_eq!(rt.state.catalog.actions.len(), 1);
+    click(&mut rt, keys::ACTIONS);
+    click(&mut rt, keys::ACTIONS_FILTER_COMPLETED);
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-0", action_id.0)).as_deref(),
+        Some("Planning (meeting removed)")
+    );
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-1", action_id.0)).as_deref(),
+        Some("Follow-up · 00:12")
+    );
+
+    // Clicking Meeting B still opens Meeting B at its passage!
+    click(&mut rt, &format!("action-source-{}-1", action_id.0));
+    assert_eq!(rt.state.page, Page::Meeting(meeting_b));
+    assert!(rt.state.meeting().unwrap().marked().is_some());
+
+    // Restoring Meeting A reconnects its link automatically.
+    fs::rename(trash_dir.join(PLANNING), meetings.join(PLANNING)).unwrap();
+    library.refresh();
+    until(&mut rt, "meeting A restored", |rt| {
+        rt.state.catalog.meeting(meeting_a).is_some()
+    });
+    click(&mut rt, keys::ACTIONS);
+    click(&mut rt, keys::ACTIONS_FILTER_COMPLETED);
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-0", action_id.0)).as_deref(),
+        Some("Planning · 00:05")
+    );
+
+    // Permanently deleting Meeting A leaves the action intact with no dead link.
+    fs::remove_dir_all(meetings.join(PLANNING)).unwrap();
+    library.refresh();
+    until(&mut rt, "meeting A permanently deleted", |rt| {
+        rt.state.catalog.meeting(meeting_a).is_none()
+    });
+    assert_eq!(rt.state.catalog.actions.len(), 1);
+    assert_eq!(
+        text_of(&rt, &format!("action-source-{}-0", action_id.0)).as_deref(),
+        Some("Planning (meeting removed)")
+    );
+}
+
+#[test]
+fn manual_add_edit_complete_reopen_and_delete_on_actions_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+    let project = library.create_project("Operations").unwrap();
+    until(&mut rt, "project saved", |rt| {
+        rt.state.catalog.projects.iter().any(|p| p.id == project)
+    });
+
+    click(&mut rt, keys::ACTIONS);
+    click(&mut rt, keys::ACTIONS_ADD);
+    assert!(rt.find(keys::ACTION_FORM).is_some());
+
+    // Fill manual action fields and add.
+    click(&mut rt, "action-project-button");
+    click(&mut rt, "action-project-item2");
+    click(&mut rt, keys::ACTION_TITLE);
+    type_text(&mut rt, "Renew domain certificates");
+    click(&mut rt, keys::ACTION_OWNER);
+    type_text(&mut rt, "Ada");
+    click(&mut rt, keys::ACTION_DUE);
+    type_text(&mut rt, "18 Nov 2026");
+    click(&mut rt, keys::ACTION_SAVE);
+    until(&mut rt, "manual action added", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    let action_id = rt.state.catalog.actions[0].id;
+    assert_eq!(
+        text_of(&rt, &format!("action-title-{}", action_id.0)).as_deref(),
+        Some("Renew domain certificates")
+    );
+    assert_eq!(
+        text_of(&rt, &format!("action-meta-{}", action_id.0)).as_deref(),
+        Some("Ada · Due Wed 18 Nov · Operations")
+    );
+
+    // Edit action inline.
+    click(&mut rt, &format!("action-more-{}", action_id.0));
+    click(&mut rt, &format!("action-menu-{}-item0", action_id.0));
+    assert!(rt.find(keys::ACTION_FORM).is_some());
+    click(&mut rt, keys::ACTION_OWNER);
+    type_text(&mut rt, " Lovelace");
+    click(&mut rt, keys::ACTION_SAVE);
+    until(&mut rt, "action edited", |rt| {
+        rt.state.catalog.actions[0].owner.as_deref() == Some("Ada Lovelace")
+    });
+
+    // Complete and then reopen.
+    click(&mut rt, &format!("action-done-{}", action_id.0));
+    until(&mut rt, "action completed", |rt| {
+        rt.state.catalog.actions[0].done
+    });
+    click(&mut rt, keys::ACTIONS_FILTER_COMPLETED);
+    click(&mut rt, &format!("action-done-{}", action_id.0));
+    until(&mut rt, "action reopened", |rt| {
+        !rt.state.catalog.actions[0].done
+    });
+    click(&mut rt, keys::ACTIONS_FILTER_OPEN);
+    assert!(rt.find(&format!("action-{}", action_id.0)).is_some());
+
+    // Delete action from its menu.
+    click(&mut rt, &format!("action-more-{}", action_id.0));
+    click(&mut rt, &format!("action-menu-{}-item2", action_id.0));
+    until(&mut rt, "action deleted", |rt| {
+        rt.state.catalog.actions.is_empty()
+    });
+}
+
+#[test]
+fn accept_all_and_trash_with_delete_actions_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let store = MeetingStore::new(&meetings);
+    let meeting_a = id(PLANNING);
+
+    // Give Meeting A two action items.
+    let mut two = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Draft the café opening budget".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Book contractor walkthrough".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(8.0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    );
+    two.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-02T10:30:00Z").unwrap(),
+    );
+    store.save_outcomes(meeting_a, &two).unwrap();
+
+    let (mut rt, _library) = spawn_app(&meetings, &trash_dir, None, None);
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+
+    // Accept one first, then Accept all: should yield 2 actions total (no duplicate).
+    click(&mut rt, "outcome-accept-0");
+    until(&mut rt, "first accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    click(&mut rt, keys::ACCEPT_ALL_ACTIONS);
+    until(&mut rt, "all accepted", |rt| {
+        rt.state.catalog.actions.len() == 2
+    });
+    assert!(rt.find(keys::ACCEPT_ALL_ACTIONS).is_none());
+
+    // Open Trash dialog, opt in to delete tracked actions, confirm.
+    rt.update(|ui, _| ui.ask_to_trash(meeting_a));
+    settle(&mut rt);
+    assert_eq!(
+        text_of(&rt, keys::TRASH_ACTIONS_NOTE).as_deref(),
+        Some("2 tracked actions link to this meeting and stay in Actions.")
+    );
+    click(&mut rt, keys::TRASH_DELETE_ACTIONS);
+    click(&mut rt, keys::TRASH_CONFIRM);
+    until(&mut rt, "meeting trashed and actions deleted", |rt| {
+        rt.state.catalog.meeting(meeting_a).is_none() && rt.state.catalog.actions.is_empty()
+    });
+}
+
+#[derive(Default)]
+struct Log {
+    added: Vec<Reminder>,
+}
+
+struct StandIn(Arc<Mutex<Log>>);
+
+impl ReminderStore for StandIn {
+    fn access(&mut self) -> Access {
+        Access::Granted
+    }
+    fn add(&mut self, reminder: &Reminder) -> Result<(), String> {
+        self.0.lock().unwrap().added.push(reminder.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn tracked_actions_agree_with_carry_over_and_send_to_reminders() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+
+    let log = Arc::new(Mutex::new(Log::default()));
+    let log_for_store = log.clone();
+    let reminders = Reminders::spawn(move || Box::new(StandIn(log_for_store))).unwrap();
+    let publisher = Publisher::new();
+    let (session, _cmds) = SessionHandle::detached(publisher.clone());
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, Some(session), Some(reminders));
+    let project = library.create_project("Café").unwrap();
+    let meeting_a = id(PLANNING);
+    let meeting_live = id(LIVE);
+    library.file(meeting_a, Some(project));
+    library.file(meeting_live, Some(project));
+    until(&mut rt, "filed", |rt| {
+        rt.state.catalog.meeting(meeting_a).and_then(|m| m.project) == Some(project)
+            && rt
+                .state
+                .catalog
+                .meeting(meeting_live)
+                .and_then(|m| m.project)
+                == Some(project)
+    });
+
+    // Accept action in Meeting A, edit title from Actions page, then Send to Reminders.
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    click(&mut rt, "outcome-accept-0");
+    until(&mut rt, "accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    let action_id = rt.state.catalog.actions[0].id;
+
+    library.edit_action(
+        action_id,
+        actions::ActionEdit::Update {
+            title: "Finalize café budget".into(),
+            owner: Some("Grace".into()),
+            due: Some(attune_core::outcomes::Due::On(
+                Day::from_civil(2026, 11, 12).unwrap(),
+            )),
+            due_reference_day: None,
+            project: Some(project),
+        },
+    );
+    until(&mut rt, "edited", |rt| {
+        rt.state.catalog.actions[0].title == "Finalize café budget"
+    });
+
+    // Send to Reminders sends the authoritative tracked title/owner/due and marks tracked state!
+    click(&mut rt, keys::SEND_REMINDERS);
+    until(&mut rt, "reminder recorded on tracked action", |rt| {
+        rt.state.catalog.actions[0].sent_to_reminders.is_some()
+    });
+    let added = log.lock().unwrap().added.clone();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].title, "Finalize café budget");
+    assert_eq!(added[0].due, Day::from_civil(2026, 11, 12));
+    assert!(
+        text_of(&rt, "outcome-detail-0")
+            .unwrap()
+            .contains("In Reminders")
+    );
+
+    // Carry-over in the live meeting shows the authoritative tracked action and completes it.
+    publisher.publish(SessionSnapshot {
+        meeting: Some(meeting_live),
+        phase: Phase::Recording,
+        ..SessionSnapshot::default()
+    });
+    rt.update(|ui, _| {
+        ui.page = Page::Live;
+        ui.side_panel = true;
+    });
+    until(&mut rt, "carried over shows tracked title", |rt| {
+        text_of(rt, "carried-title-0").as_deref() == Some("Finalize café budget")
+    });
+    click(&mut rt, "carried-done-0");
+    until(&mut rt, "tracked action completed via carry-over", |rt| {
+        rt.state.catalog.actions[0].done && rt.find(keys::CARRIED_OVER).is_none()
+    });
+}
+
+#[test]
+fn newer_version_actions_file_shows_error_banner_and_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    fs::create_dir_all(meetings.join(actions::FOLDER)).unwrap();
+    let path = meetings.join(actions::FOLDER).join(actions::FILE);
+    let future = serde_json::json!({
+        "format": actions::FORMAT,
+        "version": actions::VERSION + 2,
+        "revision": 9,
+        "actions": []
+    });
+    let bytes = serde_json::to_vec_pretty(&future).unwrap();
+    fs::write(&path, &bytes).unwrap();
+
+    let (mut rt, _library) = spawn_app(&meetings, &trash_dir, None, None);
+    click(&mut rt, keys::ACTIONS);
+    assert!(rt.find(keys::ACTIONS_ERROR).is_some());
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t.contains("Actions could not be read"))
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}

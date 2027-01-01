@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use attune_core::actions::{ActionId, ActionSource, TrackedAction};
 use attune_core::clock::ManualClock;
-use attune_core::date::Timestamp;
+use attune_core::date::{Day, Timestamp};
 use attune_core::echo::LevelMeter;
 use attune_core::engine::{
     AudioKind, AudioPacket, EngineEvent, SpeakerEvent, TimedEvent, parse_events,
@@ -44,7 +45,7 @@ use attune_core::store::MeetingStore;
 use crate::engine_choice::{Choices, Engine, EnginesView, Failed, Fallback, Pass, Pending, Role};
 use crate::models::{DownloadStatus, Fetching, Progress};
 use crate::probe::PROBE_PASSAGES;
-use crate::screen::{Calendar, SummaryView, Tab, Ui};
+use crate::screen::{Calendar, StatusFilter, SummaryView, Tab, Ui};
 
 /// A named change to the starting state.
 pub type Scene = (&'static str, fn(&mut Ui));
@@ -691,8 +692,40 @@ pub const SCENES: &[Scene] = &[
     }),
     // Move to Trash…: it asks first.
     ("trash-meeting", |ui| ui.ask_to_trash(meetings::CALL)),
+    // Move to Trash… on a meeting with linked tracked actions: discloses what
+    // stays and offers to delete them too.
+    ("trash-meeting-actions", |ui| {
+        ui.show_library(library_with_actions());
+        ui.ask_to_trash(meetings::PLANNING);
+    }),
     // Move to Trash… on a meeting still being finished: it stays, and why.
     ("trash-refused", |ui| ui.ask_to_trash(meetings::STANDUP)),
+    // The Actions page: open actions across meetings, multi-meeting links,
+    // a manual action, and a source whose meeting was removed.
+    ("actions", |ui| {
+        ui.show_library(library_with_actions());
+        ui.show_actions();
+    }),
+    // The Actions page showing completed actions.
+    ("actions-completed", |ui| {
+        ui.show_library(library_with_actions());
+        ui.show_actions();
+        ui.set_actions_status(StatusFilter::Completed);
+    }),
+    // The Actions page with the manual Add action form open.
+    ("actions-add", |ui| {
+        ui.show_library(library_with_actions());
+        ui.show_actions();
+        ui.start_add_action();
+    }),
+    // A saved meeting's Outcomes tab showing one tracked action (linked to two
+    // meetings) beside an unaccepted action.
+    ("meeting-outcomes-tracked", |ui| {
+        ui.show_library(library_with_actions());
+        ui.open_meeting(meetings::PLANNING, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    }),
     // A meeting in the Café opening under way: the Outcomes tab shows
     // what the launch sync, the meeting before in it, left open.
     ("carried-over", |ui| {
@@ -1200,6 +1233,107 @@ pub fn library_with_own_project() -> LibrarySnapshot {
 
 /// The Swift Attune project two of the library's Swift meetings belong to.
 pub const CAFE_OPENING: Uuid = Uuid::from_u128(0x0a77_0100);
+
+/// Invented tracked actions across the scenes' library, including a
+/// multi-meeting link, a removed source meeting, a manual action, and a
+/// completed action.
+pub fn library_with_actions() -> LibrarySnapshot {
+    let at = |text: &str| Timestamp::parse(text).unwrap_or_default();
+    let due_on =
+        |y: i64, m: i64, d: i64| Day::from_civil(y, m, d).map(attune_core::outcomes::Due::On);
+    let removed_meeting = MeetingId(Uuid::from_u128(0x0a77_9999));
+
+    let actions = vec![
+        TrackedAction {
+            id: ActionId(Uuid::from_u128(0x0ac7_0001)),
+            title: "Take over the vendor contract".into(),
+            done: false,
+            owner: Some("Grace".into()),
+            due: due_on(2026, 11, 13),
+            due_reference_day: None,
+            project: Some(CAFE_OPENING),
+            sources: vec![
+                ActionSource {
+                    meeting: meetings::PLANNING,
+                    meeting_title: "Untitled meeting".into(),
+                    meeting_at: at("2026-11-09T14:05:00Z"),
+                    evidence: vec![StreamTime::from_secs_f64(5.0)],
+                    matched_titles: vec!["take over the vendor contract".into()],
+                    linked_at: at("2026-11-09T14:30:00Z"),
+                },
+                ActionSource {
+                    meeting: meetings::LAUNCH,
+                    meeting_title: "Launch sync".into(),
+                    meeting_at: at("2026-11-05T10:00:00Z"),
+                    evidence: vec![StreamTime::from_secs_f64(4.0)],
+                    matched_titles: vec!["send the menu".into()],
+                    linked_at: at("2026-11-09T14:35:00Z"),
+                },
+            ],
+            sent_to_reminders: Some(at("2026-11-09T14:40:00Z")),
+            created_at: at("2026-11-09T14:30:00Z"),
+            updated_at: at("2026-11-09T14:40:00Z"),
+            completed_at: None,
+        },
+        TrackedAction {
+            id: ActionId(Uuid::from_u128(0x0ac7_0002)),
+            title: "Confirm espresso machine delivery window".into(),
+            done: false,
+            owner: Some("Ada".into()),
+            due: due_on(2026, 11, 18),
+            due_reference_day: None,
+            project: Some(CAFE_OPENING),
+            sources: vec![ActionSource {
+                meeting: removed_meeting,
+                meeting_title: "Supplier call".into(),
+                meeting_at: at("2026-11-01T09:00:00Z"),
+                evidence: vec![StreamTime::from_secs_f64(18.0)],
+                matched_titles: vec!["confirm espresso machine delivery window".into()],
+                linked_at: at("2026-11-01T09:45:00Z"),
+            }],
+            sent_to_reminders: None,
+            created_at: at("2026-11-01T09:45:00Z"),
+            updated_at: at("2026-11-01T09:45:00Z"),
+            completed_at: None,
+        },
+        TrackedAction {
+            id: ActionId(Uuid::from_u128(0x0ac7_0003)),
+            title: "Renew domain certificates".into(),
+            done: false,
+            owner: Some("Ada".into()),
+            due: due_on(2026, 11, 20),
+            due_reference_day: None,
+            project: None,
+            sources: Vec::new(),
+            sent_to_reminders: None,
+            created_at: at("2026-11-08T11:00:00Z"),
+            updated_at: at("2026-11-08T11:00:00Z"),
+            completed_at: None,
+        },
+        TrackedAction {
+            id: ActionId(Uuid::from_u128(0x0ac7_0004)),
+            title: "Share floor plan with the café team".into(),
+            done: true,
+            owner: Some("Grace".into()),
+            due: due_on(2026, 11, 6),
+            due_reference_day: None,
+            project: Some(CAFE_OPENING),
+            sources: vec![ActionSource {
+                meeting: meetings::BUDGET,
+                meeting_title: "Budget review".into(),
+                meeting_at: at("2026-10-28T13:00:00Z"),
+                evidence: vec![StreamTime::from_secs_f64(2.0)],
+                matched_titles: vec!["share floor plan with the café team".into()],
+                linked_at: at("2026-10-28T13:30:00Z"),
+            }],
+            sent_to_reminders: None,
+            created_at: at("2026-10-28T13:30:00Z"),
+            updated_at: at("2026-11-06T16:00:00Z"),
+            completed_at: Some(at("2026-11-06T16:00:00Z")),
+        },
+    ];
+    library().with_actions(actions)
+}
 
 /// What the Swift Attune wrote about the launch sync, as Attune reads
 /// it (`attune_core::swift`): its topics, a loop left open, its outcomes

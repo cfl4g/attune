@@ -158,7 +158,7 @@ impl Ui {
                     session: &self.snapshot,
                 })
             }
-            Page::Search => None,
+            Page::Search | Page::Actions => None,
         }
     }
 
@@ -225,7 +225,7 @@ impl Ui {
                 Some(open) => (keys::MEETING_TRANSCRIPT, &open.passages[..]),
                 None => return,
             },
-            Page::Search => return,
+            Page::Search | Page::Actions => return,
         };
         if let Some(id) = topics::passage_at(passages, time) {
             let row = match self.page {
@@ -237,7 +237,7 @@ impl Ui {
                     .meeting()
                     .and_then(|m| m.open())
                     .and_then(|open| open.passages.iter().position(|p| p.id == id)),
-                Page::Search => None,
+                Page::Search | Page::Actions => None,
             };
             self.show_passage(list, id, true, tx);
             self.pending_jump = Some((list, id, None));
