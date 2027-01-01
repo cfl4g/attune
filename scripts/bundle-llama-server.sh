@@ -18,11 +18,11 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 destination=${1:?usage: bundle-llama-server.sh <destination directory> <licence path>}
 licence=${2:?usage: bundle-llama-server.sh <destination directory> <licence path>}
 
-build=b13695
-commit=e4b54f391e206bd8c6527ee0d01ef16bf499b503
+build=v1.3.0
+commit=f1abd29bce8675f9c57a8d970e8a520b37f87b2a
 tarball=llama-$build-src.tar.gz
 url=https://github.com/ggml-org/llama.cpp/archive/$commit.tar.gz
-sha256=5f859bad6411a46f1d0e1e8f9a0b01ef475b502318f7dd87b14356637cbccfc5
+sha256=32e3ac8ddba48a30eaa966d5a8024c6ccdcc039cf23e92748e88c8e7c56175b9
 patch_dir="$root/vendor/patches/llama.cpp"
 
 # Debian 12's libvulkan-dev ships 1.3.239 headers, which predate

@@ -1144,7 +1144,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ### Bundled llama-server (llama.cpp)
 
-- **Pinned revision:** `b13695` (`ggml-org/llama.cpp@e4b54f391e20`)
+- **Pinned revision:** `v1.3.0` (`ggml-org/llama.cpp@f1abd29bce86`)
 - **Linux Vulkan-Headers:** `v1.3.275` (`KhronosGroup/Vulkan-Headers@217e93c664ec`)
 
 #### llama.cpp and ggml

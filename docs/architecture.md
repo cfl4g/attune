@@ -2393,7 +2393,7 @@ actions are cut, ADR 0007).
 ### How `llama-server` ships
 
 `scripts/build-app.sh` runs `scripts/bundle-llama-server.sh`, which downloads llama.cpp's
-pinned b13695 source commit (`e4b54f391e206bd8c6527ee0d01ef16bf499b503`, verified by source
+pinned v1.3.0 source commit (`f1abd29bce8675f9c57a8d970e8a520b37f87b2a`, verified by source
 tarball SHA-256), applies `vendor/patches/llama.cpp/0001-decision-prefix-cache.patch`,
 builds `llama-server` with AppleClang and embedded Metal (cached in `target/llama-server`
 by build and patch hash), and copies `llama-server` and its libraries into

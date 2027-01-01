@@ -40,8 +40,8 @@ patches, depend on it and delete this copy.
 ## llama.cpp patches
 
 `patches/llama.cpp/` carries patches applied by `scripts/bundle-llama-server.sh` when
-building `llama-server` from pinned `ggml-org/llama.cpp` b13695
-(`e4b54f391e206bd8c6527ee0d01ef16bf499b503`):
+building `llama-server` from pinned `ggml-org/llama.cpp` v1.3.0
+(`f1abd29bce8675f9c57a8d970e8a520b37f87b2a`):
 
 | Patch | What it adds |
 | --- | --- |

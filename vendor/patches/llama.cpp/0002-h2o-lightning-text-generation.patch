@@ -1,8 +1,8 @@
 diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
-index 44cf10a..7287d44 100644
+index 0181946..4f6a9f8 100644
 --- a/tools/server/server-common.cpp
 +++ b/tools/server/server-common.cpp
-@@ -242,7 +242,6 @@ std::vector<std::string> server_model_output_modalities(common_decision_type dec
+@@ -244,7 +244,6 @@ std::vector<std::string> server_model_output_modalities(common_decision_type dec
          case COMMON_DECISION_TYPE_VLLM_D3:
          case COMMON_DECISION_TYPE_LFM2_D1:
          case COMMON_DECISION_TYPE_LFM2_D1_OMNI:
@@ -10,7 +10,7 @@ index 44cf10a..7287d44 100644
          case COMMON_DECISION_TYPE_NEMOTRON_DECISION:
          case COMMON_DECISION_TYPE_MINICPM_OCR_JEV:
          case COMMON_DECISION_TYPE_LFM3_D1:
-@@ -251,6 +250,7 @@ std::vector<std::string> server_model_output_modalities(common_decision_type dec
+@@ -253,6 +252,7 @@ std::vector<std::string> server_model_output_modalities(common_decision_type dec
              out = {"decisions"};
              break;
          case COMMON_DECISION_TYPE_GRANITE_SWITCH:
