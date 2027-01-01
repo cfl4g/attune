@@ -176,8 +176,27 @@ impl Ui {
     /// Gives the window the synthesis, which Generate summary asks to write
     /// a meeting's outcomes and summary.
     pub fn with_synthesis(mut self, synthesis: Synthesis) -> Self {
+        self.intelligence.synthesis_waiting = synthesis.waiting().latest();
         self.intelligence.synthesis = Some(synthesis);
         self
+    }
+
+    /// Takes the latest synthesis waiting set; true when it changed.
+    pub(super) fn refresh_synthesis(&mut self) -> bool {
+        let Some(synthesis) = &self.intelligence.synthesis else {
+            return false;
+        };
+        let latest = synthesis.waiting().latest();
+        if latest.revision == self.intelligence.synthesis_waiting.revision {
+            return false;
+        }
+        self.intelligence.synthesis_waiting = latest;
+        true
+    }
+
+    /// Whether `id` currently has a type-switch job queued or in flight.
+    pub(super) fn is_synthesis_waiting(&self, id: attune_core::transcript::MeetingId) -> bool {
+        self.intelligence.synthesis_waiting.meetings.contains(&id)
     }
 
     /// Gives the window Send to Reminders.
@@ -532,6 +551,13 @@ impl Ui {
     /// synthesis; asks first over a summary the person edited or restored.
     pub(crate) fn choose_saved_meeting_type(&mut self, meeting_type: MeetingType) {
         self.menu = None;
+        if self
+            .meeting()
+            .and_then(|m| m.saved())
+            .is_some_and(|m| self.is_synthesis_waiting(m.id))
+        {
+            return;
+        }
         if self.asks_before_writing() {
             self.summary_question = Some(SummaryQuestion::Type(meeting_type));
             return;
@@ -541,8 +567,14 @@ impl Ui {
 
     fn write_meeting_type_as(&mut self, meeting_type: MeetingType) {
         let meeting = self.meeting().and_then(|m| m.saved()).cloned();
-        if let (Some(synthesis), Some(meeting)) = (&self.intelligence.synthesis, meeting) {
+        let synthesis = self.intelligence.synthesis.clone();
+        if let (Some(synthesis), Some(meeting)) = (synthesis, meeting) {
+            if self.is_synthesis_waiting(meeting.id) {
+                return;
+            }
+            self.cancel_summary_edit();
             synthesis.generate_with_type(&meeting, meeting_type);
+            self.refresh_synthesis();
             if let Some(page) = self.page_mut() {
                 page.pending_format = None;
             }
@@ -915,7 +947,25 @@ pub(super) fn pane(ui: &Ui, p: Paint, pane: Pane, layer: &mut Vec<El>) -> Vec<El
     };
     let meeting = &*open.meeting;
     let generate = generate(ui, meeting, p, "Generate summary");
+    let pending_note = || {
+        vec![panel::working_note(
+            p,
+            keys::OUTCOMES_NOTICE,
+            "Writing the outcomes and summary",
+            "After the final transcript, on this Mac.",
+        )]
+    };
     let written = match &meeting.progress {
+        Some(Progress::Pending) => return pending_note(),
+        Some(Progress::Writing { parts_read, parts }) => {
+            return vec![panel::working_note(
+                p,
+                keys::OUTCOMES_NOTICE,
+                "Writing the outcomes and summary",
+                &format!("{parts_read} of {parts} parts read"),
+            )];
+        }
+        _ if ui.is_synthesis_waiting(meeting.id) => return pending_note(),
         None => {
             let mut out = vec![panel::empty(
                 p,
@@ -931,22 +981,6 @@ pub(super) fn pane(ui: &Ui, p: Paint, pane: Pane, layer: &mut Vec<El>) -> Vec<El
                 layer,
             ));
             return out;
-        }
-        Some(Progress::Pending) => {
-            return vec![panel::working_note(
-                p,
-                keys::OUTCOMES_NOTICE,
-                "Writing the outcomes and summary",
-                "After the final transcript, on this Mac.",
-            )];
-        }
-        Some(Progress::Writing { parts_read, parts }) => {
-            return vec![panel::working_note(
-                p,
-                keys::OUTCOMES_NOTICE,
-                "Writing the outcomes and summary",
-                &format!("{parts_read} of {parts} parts read"),
-            )];
         }
         Some(Progress::Failed { reason }) => {
             let mut out = vec![panel::note(
@@ -1017,6 +1051,7 @@ fn generate(ui: &Ui, meeting: &SavedMeeting, p: Paint, label: &str) -> Option<El
 /// or Failed and whose synthesis is not currently running.
 fn can_switch_meeting_type(ui: &Ui, meeting: &SavedMeeting) -> bool {
     if ui.intelligence.synthesis.is_none()
+        || ui.is_synthesis_waiting(meeting.id)
         || meeting.origin != Origin::Attune
         || !matches!(meeting.status, Status::Final | Status::Failed(_))
     {

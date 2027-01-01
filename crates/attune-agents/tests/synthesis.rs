@@ -2354,3 +2354,153 @@ fn generate_with_type_switches_type_keeps_summary_format_manual_outcomes_and_sum
         "{summary_system}"
     );
 }
+
+#[test]
+fn generate_with_type_while_worker_busy_reads_latest_brief_and_keeps_post_click_edits() {
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+
+    let fixture = Fixture::new("synthesis-generate-with-type-busy");
+    // Replies:
+    // 1-2: initial run for Meeting B (Sales call, Standard)
+    // 3-4: run for Meeting A (blocks in with_project_briefs before request 3)
+    // 5-6: queued type-switch run for Meeting B (Interview, Brief)
+    let mut scripted = replies();
+    scripted.extend(replies());
+    scripted.push(
+        json!({
+            "loops": {
+                "L2": "open_question",
+                "L3": {"kind": "action_item", "title": "Settle the catering next week"},
+            },
+            "outcomes": [
+                {"kind": "Strength", "title": "Structured execution", "turns": ["t2"]},
+                {"kind": "decision", "title": "Launch on Thursday", "turns": ["t3", "t1"]},
+            ],
+        })
+        .to_string()
+        .into(),
+    );
+    scripted.push(Value::String(
+        "## Role and background\n- Brief recap.".into(),
+    ));
+    fixture.script(MODEL, script(&scripted));
+
+    let store = MeetingStore::new(fixture.dir.join("Meetings"));
+    let id_a = save(&store, Stage::Final);
+    let id_b = save(&store, Stage::Final);
+
+    struct Release(Option<mpsc::Sender<()>>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                tx.send(()).ok();
+            }
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let server = Arc::new(ModelServer::new(fixture.settings()));
+    let synthesis = Synthesis::spawn(server, MODEL, store.clone(), attune_core::clock::system())
+        .unwrap()
+        .with_project_briefs(move |id| {
+            if id == id_a {
+                started_tx.send(()).ok();
+                release_rx.lock().unwrap().recv().ok();
+            }
+            None
+        });
+    let mut release = Release(Some(release_tx));
+
+    // Finish initial run for Meeting B (Sales call, Standard).
+    synthesis.mapped(id_b, brief());
+    wait(&fixture, "initial outcomes for B", || {
+        matches!(progress(&store, id_b), Some(Progress::Written(_)))
+    });
+
+    // Start Meeting A and wait until the worker is blocked inside Meeting A.
+    synthesis.mapped(id_a, brief());
+    started_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("worker started Meeting A");
+
+    // Queue a type switch for Meeting B while the worker is busy on Meeting A.
+    let meeting_b_at_click = open(&store, id_b);
+    synthesis.generate_with_type(&meeting_b_at_click, MeetingType::from_id("interview"));
+
+    // While Meeting B is still queued (Written on disk), apply edits after the click:
+    // revise an outcome, edit the summary by hand, and update brief.summary_format.
+    let mut edited = store::read_outcomes(&store.folder(id_b)).unwrap();
+    assert!(
+        matches!(edited.progress, Progress::Written(_)),
+        "B should still be Written while A holds the worker"
+    );
+    let action_item = match &edited.progress {
+        Progress::Written(w) => w
+            .outcomes
+            .iter()
+            .find(|o| o.kind == OutcomeKind::ActionItem && o.title == "Send the contract")
+            .cloned()
+            .unwrap(),
+        other => panic!("unexpected progress: {other:?}"),
+    };
+    assert!(edited.edit(
+        &action_item,
+        &OutcomeEdit::Revise(Revision {
+            kind: OutcomeKind::ActionItem,
+            title: "Post-click edited contract task".into(),
+            owner: action_item.owner.clone(),
+            due: action_item.due.clone(),
+        }),
+    ));
+    let last_version = edited.summaries.len() - 1;
+    assert!(edited.edit_summary(
+        last_version,
+        &SummaryEdit::Section {
+            section: 0,
+            text: "Summary edited after clicking type switch.".into(),
+        },
+        Timestamp::from_unix(1_762_610_950),
+    ));
+    edited.brief.summary_format = SummaryFormat::Brief;
+    store.save_outcomes(id_b, &edited).unwrap();
+
+    // Release Meeting A so Meeting B's queued type switch runs.
+    release.0.take().unwrap().send(()).unwrap();
+    wait(&fixture, "B rewritten as Interview", || {
+        store::read_outcomes(&store.folder(id_b)).is_some_and(|o| {
+            o.brief.meeting_type.id == "interview" && matches!(o.progress, Progress::Written(_))
+        })
+    });
+
+    let after = store::read_outcomes(&store.folder(id_b)).unwrap();
+    assert_eq!(after.brief.meeting_type.id, "interview");
+    assert_eq!(
+        after.brief.summary_format,
+        SummaryFormat::Brief,
+        "brief updates saved while queued must not be overwritten by click-time copy"
+    );
+    assert_eq!(
+        after.summaries.len(),
+        3,
+        "summary edited after clicking type switch must stay in History"
+    );
+    assert_eq!(after.summaries[1].made, Made::Edited);
+    assert_eq!(
+        after.summaries[1].sections[0].body,
+        SectionBody::Written("Summary edited after clicking type switch.".into())
+    );
+    assert_eq!(after.summaries[2].format, SummaryFormat::Brief);
+
+    let after_written = written(&store, id_b);
+    assert!(
+        after_written
+            .outcomes
+            .iter()
+            .any(|o| o.title == "Post-click edited contract task" && o.is_the_persons()),
+        "outcome edited after clicking type switch must survive: {:?}",
+        after_written.outcomes
+    );
+}

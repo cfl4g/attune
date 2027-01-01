@@ -587,6 +587,8 @@ fn main() -> ExitCode {
         let formats = summary_formats.clone();
         let types = rune::App::new(types_window::spec())
             .init(move || TypesUi::new(meeting_types, formats))
+            .on_close(types_window::on_close)
+            .on_quit(types_window::on_close)
             .window_options(
                 rune::WindowOptions::default()
                     .visible(false)

@@ -2279,10 +2279,11 @@ publication.
   are then; a failure keeps the summary there was and says why, and a quit leaves it for
   the next launch. `Synthesis::generate_with_format` runs the full outcomes-and-summary
   generation for an unsummarized or failed meeting using the format picked in the Summary
-  tab. `Synthesis::generate_with_type` copies `meeting.brief_for_passes()`, sets
-  `brief.meeting_type` to the chosen type, preserves `summary_format`, user-edited outcomes
-  (`Brief::kept`), and summary version history, and queues `Job::Generate` to re-extract
-  outcomes and rewrite the summary.
+  tab. `Synthesis::generate_with_type` queues `Job::WithType` and marks the meeting as
+  waiting (`Synthesis::waiting`) until the job finishes, fails, or is dropped. When the
+  worker starts, `Job::WithType` reads the latest saved brief, user-edited outcomes
+  (`Brief::kept`), and the history of summary versions from disk, replaces
+  `brief.meeting_type`, and re-extracts outcomes and rewrites the summary.
 - **The summary request**: the type's sections (General: Overview and Key takeaways)
   for the model to write, the listing sections (the type's kinds, then Decisions,
   Action items and Open questions, unless the type has a heading of that name) named as

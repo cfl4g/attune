@@ -74,7 +74,7 @@ pub mod speaker_names;
 pub mod summary;
 pub mod title;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -91,6 +91,7 @@ use attune_core::outcomes::{
     Brief, MeetingOutcomes, Outcome, PartSummary, Progress, SummaryFormat, SummarySection, Written,
     merge,
 };
+use attune_core::publish::{Publisher, Snapshot};
 use attune_core::store::{self, MeetingStore};
 use attune_core::terms::Terms;
 use attune_core::transcript::{MeetingId, Passage, SpeakerId};
@@ -102,12 +103,65 @@ use crate::error::ModelError;
 use crate::live_map::prompts;
 use crate::server::{ModelServer, Priority};
 
+/// Meetings waiting in the synthesis queue for a type switch to start or
+/// finish, published whenever the set changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SynthesisWaiting {
+    pub revision: u64,
+    pub meetings: HashSet<MeetingId>,
+}
+
+impl Snapshot for SynthesisWaiting {
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn set_revision(&mut self, revision: u64) {
+        self.revision = revision;
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.meetings == other.meetings
+    }
+}
+
+/// Clears a meeting's waiting mark when its queued job finishes, fails, or is
+/// dropped (including on worker stop or failed channel send).
+struct WaitingToken {
+    id: MeetingId,
+    counts: Arc<Mutex<HashMap<MeetingId, usize>>>,
+    publisher: Arc<Publisher<SynthesisWaiting>>,
+}
+
+impl Drop for WaitingToken {
+    fn drop(&mut self) {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = counts.get_mut(&self.id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(&self.id);
+            }
+        }
+        let meetings = counts.keys().copied().collect();
+        drop(counts);
+        self.publisher.publish(SynthesisWaiting {
+            revision: 0,
+            meetings,
+        });
+    }
+}
+
+type WithTypeJob = (MeetingType, Brief, Option<MeetingOutcomes>);
+
 enum Job {
     Mapped(MeetingId, Box<Brief>),
     Finalized(MeetingId),
     /// Its brief, and a Swift meeting's outcomes as the Swift app wrote
     /// them, while Attune has written none for it.
     Generate(MeetingId, Box<(Brief, Option<MeetingOutcomes>)>),
+    /// Switch a saved meeting's type, reading the current brief and edits from
+    /// disk when the job starts so edits made while queued are never lost.
+    WithType(MeetingId, Box<WithTypeJob>, WaitingToken),
     /// As [`Job::Generate`], for the meeting as its package has it then.
     Again(MeetingId),
     /// The summary in another format, and the outcomes of a package never
@@ -138,10 +192,31 @@ struct Shared {
     jobs: Sender<Job>,
     cancel: Cancel,
     store: MeetingStore,
+    waiting_counts: Arc<Mutex<HashMap<MeetingId, usize>>>,
+    waiting: Arc<Publisher<SynthesisWaiting>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Shared {
+    fn mark_waiting(&self, id: MeetingId) -> WaitingToken {
+        let mut counts = self
+            .waiting_counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *counts.entry(id).or_insert(0) += 1;
+        let meetings = counts.keys().copied().collect();
+        drop(counts);
+        self.waiting.publish(SynthesisWaiting {
+            revision: 0,
+            meetings,
+        });
+        WaitingToken {
+            id,
+            counts: Arc::clone(&self.waiting_counts),
+            publisher: Arc::clone(&self.waiting),
+        }
+    }
+
     fn stop(&self) {
         self.cancel.cancel();
         // The thread may have ended already; then there is nothing to stop.
@@ -193,9 +268,25 @@ impl Synthesis {
                 jobs,
                 cancel,
                 store,
+                waiting_counts: Arc::new(Mutex::new(HashMap::new())),
+                waiting: Arc::new(Publisher::new()),
                 thread: Mutex::new(Some(thread)),
             }),
         })
+    }
+
+    /// Publishes the set of meetings currently waiting on a queued type switch.
+    pub fn waiting(&self) -> &Publisher<SynthesisWaiting> {
+        &self.shared.waiting
+    }
+
+    /// Whether `id` currently has a type switch queued or running.
+    pub fn is_waiting(&self, id: MeetingId) -> bool {
+        self.shared
+            .waiting_counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&id)
     }
 
     /// Gives the summary of a meeting in a project what the project's
@@ -272,10 +363,24 @@ impl Synthesis {
     /// Writes `meeting`'s outcomes and summary now using `meeting_type` in
     /// place of its brief's current type, keeping its `summary_format` and
     /// user-edited outcomes while preserving earlier summaries in History.
+    /// Reads the latest saved brief, user edits, and summary history from disk
+    /// when the worker starts the job so edits made while queued are never
+    /// lost, and marks `meeting.id` as waiting immediately until the job
+    /// finishes, fails, or is dropped.
     pub fn generate_with_type(&self, meeting: &SavedMeeting, meeting_type: MeetingType) {
-        let mut brief = meeting.brief_for_passes();
-        brief.meeting_type = meeting_type;
-        let job = Job::Generate(meeting.id, Box::new((brief, meeting.swift_outcomes())));
+        if self.shared.cancel.is_cancelled() {
+            return;
+        }
+        let token = self.shared.mark_waiting(meeting.id);
+        let job = Job::WithType(
+            meeting.id,
+            Box::new((
+                meeting_type,
+                meeting.brief_for_passes(),
+                meeting.swift_outcomes(),
+            )),
+            token,
+        );
         self.shared.jobs.send(job).ok();
     }
 
@@ -400,7 +505,7 @@ impl Worker {
     fn run(mut self, inbox: Receiver<Job>) {
         while let Ok(job) = inbox.recv() {
             self.model = self.chosen.get();
-            let id = match job {
+            let (id, _waiting_token) = match job {
                 Job::Stop => return,
                 Job::Briefs(briefs) => {
                     self.briefs = Some(briefs);
@@ -415,13 +520,20 @@ impl Worker {
                     continue;
                 }
                 Job::Mapped(id, brief) => match self.pending(id, *brief, None) {
-                    Some(id) => id,
+                    Some(id) => (id, None),
                     None => continue,
                 },
                 Job::Generate(id, job) => {
                     let (brief, swift) = *job;
                     match self.pending(id, brief, swift) {
-                        Some(id) => id,
+                        Some(id) => (id, None),
+                        None => continue,
+                    }
+                }
+                Job::WithType(id, job, token) => {
+                    let (meeting_type, fallback_brief, swift) = *job;
+                    match self.pending_with_type(id, meeting_type, fallback_brief, swift) {
+                        Some(id) => (id, Some(token)),
                         None => continue,
                     }
                 }
@@ -429,17 +541,17 @@ impl Worker {
                     Some(Ok(meeting)) => {
                         let (brief, swift) = (meeting.brief_for_passes(), meeting.swift_outcomes());
                         match self.pending(id, brief, swift) {
-                            Some(id) => id,
+                            Some(id) => (id, None),
                             None => continue,
                         }
                     }
                     _ => continue,
                 },
                 Job::Summarize(id, format, unsaved) => match self.choose(id, *format, unsaved) {
-                    Some(id) => id,
+                    Some(id) => (id, None),
                     None => continue,
                 },
-                Job::Finalized(id) => id,
+                Job::Finalized(id) => (id, None),
             };
             if self.cancel.is_cancelled() {
                 return;
@@ -465,6 +577,42 @@ impl Worker {
             kept.extend(brief.kept.iter().cloned());
             Some(MeetingOutcomes {
                 brief: Brief { kept, ..brief },
+                progress: Progress::Pending,
+                summaries,
+            })
+        });
+        match saved {
+            Ok(_) => Some(id),
+            Err(error) => {
+                eprintln!("attune-synthesis: {error}");
+                None
+            }
+        }
+    }
+
+    /// Saves meeting `id`'s outcomes as to be written with `meeting_type` in
+    /// place of its current brief's type, reading the current brief, user-edited
+    /// outcomes, and summary history from disk when the job starts so edits
+    /// made while queued survive.
+    fn pending_with_type(
+        &self,
+        id: MeetingId,
+        meeting_type: MeetingType,
+        fallback_brief: Brief,
+        swift: Option<MeetingOutcomes>,
+    ) -> Option<MeetingId> {
+        let saved = self.store.update_outcomes(id, swift, |saved| {
+            let (mut brief, kept, summaries) = match saved {
+                Some(s) => {
+                    let kept = s.the_persons();
+                    (s.brief, kept, s.summaries)
+                }
+                None => (fallback_brief, Vec::new(), Vec::new()),
+            };
+            brief.meeting_type = meeting_type;
+            brief.kept = kept;
+            Some(MeetingOutcomes {
+                brief,
                 progress: Progress::Pending,
                 summaries,
             })

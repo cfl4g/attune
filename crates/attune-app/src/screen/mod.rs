@@ -2360,6 +2360,10 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
         let waker = waker.clone();
         mapper.publisher().subscribe(move || waker());
     }
+    if let Some(synthesis) = &ui.intelligence.synthesis {
+        let waker = waker.clone();
+        synthesis.waiting().subscribe(move || waker());
+    }
     if let Some(alerts) = ui.intelligence.alerts() {
         let waker = waker.clone();
         alerts.publisher().subscribe(move || waker());
@@ -2434,6 +2438,7 @@ pub fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     changed |= ui.refresh_download();
     changed |= ui.refresh_map();
     changed |= ui.refresh_mapping();
+    changed |= ui.refresh_synthesis();
     changed |= ui.refresh_alert_rules();
     changed |= ui.refresh_meeting_types();
     changed |= ui.refresh_summary_formats();

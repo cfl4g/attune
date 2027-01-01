@@ -72,4 +72,4 @@ pub use server::{
     ServerSettings, Status, decision_parallel_for_memory, find_llama_server,
 };
 pub use speaker_names::{NameSuggestion, SpeakerNames, SpeakerNamesSnapshot};
-pub use synthesis::Synthesis;
+pub use synthesis::{Synthesis, SynthesisWaiting};

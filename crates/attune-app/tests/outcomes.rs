@@ -1607,3 +1607,246 @@ fn saved_meeting_type_picker_switches_type_asks_over_edited_summary_and_hides_wh
             .is_some_and(|o| o.brief.meeting_type == custom_type)
     });
 }
+
+#[test]
+fn saved_meeting_type_picker_marks_waiting_while_worker_busy_and_clears_when_done_or_stopped() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    struct Release(Option<mpsc::Sender<()>>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                tx.send(()).ok();
+            }
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let block_next = Arc::new(AtomicBool::new(true));
+    let block_flag = Arc::clone(&block_next);
+    let holder: Arc<Mutex<Option<Synthesis>>> = Arc::new(Mutex::new(None));
+    let holder_for_setup = Arc::clone(&holder);
+
+    let (_dir, store, mut rt) = open_planning(Tab::Summary, move |ui, dir| {
+        let models = dir.join("Models");
+        let server = Arc::new(ModelServer::new(ServerSettings::new(
+            PathBuf::from("/nonexistent/llama-server"),
+            Arc::new(attune_agents::Downloads {
+                directory: models.clone(),
+            }),
+            models.join("llama-server.log"),
+        )));
+        let synthesis = Synthesis::spawn(
+            server,
+            BuiltInModel::Gemma4E4B,
+            MeetingStore::new(dir.join("Meetings")),
+            clock::system(),
+        )
+        .unwrap()
+        .with_missing_model(move |_| {
+            if block_flag.swap(false, Ordering::SeqCst) {
+                started_tx.send(()).ok();
+                release_rx.lock().unwrap().recv().ok();
+            }
+        });
+        *holder_for_setup.lock().unwrap() = Some(synthesis.clone());
+        ui.with_synthesis(synthesis)
+    });
+    let synthesis = holder.lock().unwrap().clone().unwrap();
+    let mut release = Release(Some(release_tx));
+
+    // Create a second meeting to occupy the synthesis worker thread.
+    let busy_id = MeetingId::new();
+    let claim = store
+        .create(
+            busy_id,
+            attune_core::date::Timestamp::from_unix(1_762_610_500),
+            attune_core::language::Language::English,
+        )
+        .unwrap();
+    let mut doc = claim.read().unwrap().unwrap();
+    doc.stage = attune_core::store::Stage::Final;
+    claim
+        .save(
+            &mut doc,
+            attune_core::date::Timestamp::from_unix(1_762_610_550),
+        )
+        .unwrap();
+    synthesis.mapped(busy_id, attune_core::outcomes::Brief::default());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker started busy meeting");
+
+    // Pick Interview on PLANNING while the worker is busy on busy_id.
+    assert!(rt.find("meeting-type-button").is_some());
+    click(&mut rt, "meeting-type-button");
+    click(&mut rt, "meeting-type-item4");
+
+    // Immediately hidden and showing the Pending waiting state, even while
+    // outcomes.json on disk is still Written.
+    assert!(
+        matches!(
+            store::read_outcomes(&store.folder(id(PLANNING)))
+                .unwrap()
+                .progress,
+            Progress::Written(_)
+        ),
+        "PLANNING should still be Written on disk while busy_id holds the worker"
+    );
+    assert!(
+        rt.find("meeting-type-button").is_none(),
+        "type picker must hide immediately while queued"
+    );
+    assert_eq!(
+        text_of(&rt, "map-notice-title").as_deref(),
+        Some("Writing the outcomes and summary"),
+        "waiting state must match Pending immediately"
+    );
+    // Switching to Outcomes tab also shows the waiting state and hides the picker.
+    click(&mut rt, Tab::Outcomes.key());
+    assert!(rt.find("meeting-type-button").is_none());
+    assert_eq!(
+        text_of(&rt, "map-notice-title").as_deref(),
+        Some("Writing the outcomes and summary")
+    );
+
+    // Release busy_id so PLANNING's queued job starts, saves Pending, and
+    // finishes (here failing/leaving Pending because no model is installed):
+    // once the worker finishes the job, the waiting mark clears.
+    // First test the dropped-job path: stop synthesis while PLANNING is still
+    // queued behind busy_id, so the queued job never starts.
+    assert!(synthesis.is_waiting(id(PLANNING)));
+    drop(release.0.take());
+    synthesis.stop();
+    assert!(
+        !synthesis.is_waiting(id(PLANNING)),
+        "stopping synthesis must drop queued jobs and clear waiting mark"
+    );
+    until(&mut rt, "waiting mark cleared after synthesis stop", |rt| {
+        rt.find("meeting-type-button").is_some()
+    });
+}
+
+#[test]
+fn saved_meeting_type_picker_clears_waiting_mark_after_queued_job_runs_and_fails() {
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc;
+
+    struct Release(Option<mpsc::Sender<()>>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                tx.send(()).ok();
+            }
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let block_next = Arc::new(AtomicBool::new(true));
+    let block_flag = Arc::clone(&block_next);
+    let holder: Arc<Mutex<Option<Synthesis>>> = Arc::new(Mutex::new(None));
+    let holder_for_setup = Arc::clone(&holder);
+
+    // Block the worker on busy_id via a one-shot BlockingModelStore so
+    // PLANNING's type switch stays queued until released, then fails cleanly
+    // (no model installed) and clears the waiting mark.
+    let (_dir, store, mut rt) = open_planning(Tab::Summary, move |ui, dir| {
+        let models = dir.join("Models");
+        let server = Arc::new(ModelServer::new(ServerSettings::new(
+            PathBuf::from("/nonexistent/llama-server"),
+            Arc::new(BlockingModelStore {
+                dir: models.clone(),
+                block_first: block_flag,
+                started: started_tx,
+                release: release_rx,
+            }),
+            models.join("llama-server.log"),
+        )));
+        let synthesis = Synthesis::spawn(
+            server,
+            BuiltInModel::Gemma4E4B,
+            MeetingStore::new(dir.join("Meetings")),
+            clock::system(),
+        )
+        .unwrap();
+        *holder_for_setup.lock().unwrap() = Some(synthesis.clone());
+        ui.with_synthesis(synthesis)
+    });
+    let synthesis = holder.lock().unwrap().clone().unwrap();
+    let mut release = Release(Some(release_tx));
+
+    let busy_id = MeetingId::new();
+    let claim = store
+        .create(
+            busy_id,
+            attune_core::date::Timestamp::from_unix(1_762_610_500),
+            attune_core::language::Language::English,
+        )
+        .unwrap();
+    let mut doc = claim.read().unwrap().unwrap();
+    doc.stage = attune_core::store::Stage::Final;
+    claim
+        .save(
+            &mut doc,
+            attune_core::date::Timestamp::from_unix(1_762_610_550),
+        )
+        .unwrap();
+    synthesis.mapped(busy_id, attune_core::outcomes::Brief::default());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker started busy meeting");
+
+    // Pick Interview on PLANNING while busy_id holds the worker.
+    click(&mut rt, "meeting-type-button");
+    click(&mut rt, "meeting-type-item4");
+    assert!(rt.find("meeting-type-button").is_none());
+    assert_eq!(
+        text_of(&rt, "map-notice-title").as_deref(),
+        Some("Writing the outcomes and summary")
+    );
+
+    // Release busy_id so PLANNING's queued job runs and fails (no model),
+    // clearing the waiting mark so the type picker returns.
+    drop(release.0.take());
+    until(&mut rt, "PLANNING ran, failed, and restored picker", |rt| {
+        store::read_outcomes(&store.folder(id(PLANNING))).is_some_and(|o| {
+            o.brief.meeting_type.id == "interview" && matches!(o.progress, Progress::Failed { .. })
+        }) && !synthesis.is_waiting(id(PLANNING))
+            && rt.find("meeting-type-button").is_some()
+    });
+}
+
+struct BlockingModelStore {
+    dir: PathBuf,
+    block_first: Arc<std::sync::atomic::AtomicBool>,
+    started: std::sync::mpsc::Sender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl attune_agents::ModelStore for BlockingModelStore {
+    fn installed(&self, _model: attune_agents::ServedModel) -> Option<attune_agents::ModelFiles> {
+        if self
+            .block_first
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.started.send(()).ok();
+            self.release.lock().unwrap().recv().ok();
+        }
+        None
+    }
+
+    fn download(
+        &self,
+        model: attune_agents::ServedModel,
+    ) -> Result<attune_agents::ModelFiles, attune_agents::ModelError> {
+        let _ = &self.dir;
+        Err(attune_agents::ModelError::NotInstalled(model))
+    }
+}

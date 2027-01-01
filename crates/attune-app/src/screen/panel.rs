@@ -42,7 +42,7 @@ use attune_agents::{
     AlertSnapshot, Alerts, Ask, AskCitation, AskScope, AskSnapshot, Coach, CoachSnapshot,
     DecisionModel, LiveMapper, MapSnapshot, NameSuggestion, Recall, RecallItem, RecallSnapshot,
     RecallSource, Sentiment, SentimentSnapshot, SpeakerNames, SpeakerNamesSnapshot, SpeakerStance,
-    Synthesis,
+    Synthesis, SynthesisWaiting,
 };
 use attune_core::alerts::Alert;
 use attune_core::meeting::SavedMeeting;
@@ -170,6 +170,8 @@ pub(super) struct Intelligence {
     decision_update: bool,
     /// Writes saved meetings' outcomes; Try again asks it again.
     pub(super) synthesis: Option<Synthesis>,
+    /// Meetings currently waiting in the synthesis queue for a type switch.
+    pub(super) synthesis_waiting: Arc<SynthesisWaiting>,
     /// Matches each meeting's alert rules while it records.
     alerts: Option<Alerts>,
     pub(super) alert_snapshot: Arc<AlertSnapshot>,

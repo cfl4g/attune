@@ -678,3 +678,171 @@ fn types_window_creates_blank_type_reorders_rows_and_edits_templates() {
     press(&mut rt, &format!("{}-item0", keys::DEFAULT_FORMAT));
     assert_eq!(saved(&path)[0].default_summary_format, None);
 }
+
+/// Clicks `key` advancing only a single short frame (well under `DRAFT_DELAY`).
+fn press_immediately(rt: &mut Runtime<TypesUi>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("nothing keyed {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 120.0);
+}
+
+#[test]
+fn types_window_saves_pending_draft_on_close_before_draft_delay() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let types = types_saving(&path, Vec::new());
+    let mut rt = window(types.clone());
+
+    press(&mut rt, keys::NEW);
+    select_all(&mut rt);
+    type_text(&mut rt, "Closing fast");
+    // Advance only one short frame (well under DRAFT_DELAY = 0.25s).
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        saved(&path)[0].name,
+        "Untitled type",
+        "draft should still be unsaved before DRAFT_DELAY elapses"
+    );
+
+    // Window close hook (`App::on_close`) flushes the pending draft immediately.
+    rt.update_if(|ui, tx| {
+        types_window::on_close(ui, tx);
+        true
+    });
+    assert_eq!(
+        saved(&path)[0].name,
+        "Closing fast",
+        "App::on_close must save pending draft before DRAFT_DELAY ends"
+    );
+
+    // Typing again and dropping the window straight away also flushes the draft.
+    select_all(&mut rt);
+    type_text(&mut rt, "Dropped fast");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].name, "Closing fast");
+    drop(rt);
+    assert_eq!(
+        saved(&path)[0].name,
+        "Dropped fast",
+        "dropping TypesUi must also flush pending draft before DRAFT_DELAY ends"
+    );
+}
+
+#[test]
+fn types_window_typing_then_immediate_move_or_remove_keeps_text_on_right_row() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let types = types_saving(&path, Vec::new());
+    let mut rt = window(types.clone());
+
+    press(&mut rt, keys::NEW);
+
+    // Look-for kinds: type into row 1 and immediately move it up before DRAFT_DELAY.
+    press(&mut rt, keys::KIND_ADD);
+    type_text(&mut rt, "Alpha");
+    press(&mut rt, keys::KIND_ADD);
+    type_text(&mut rt, "Beta");
+    pause(&mut rt);
+
+    press_immediately(&mut rt, &format!("{}-name-1", keys::KIND));
+    type_text(&mut rt, " draft");
+    rt.frame(1.0 / 120.0);
+    // Confirm draft is not yet saved before moving.
+    assert_eq!(saved(&path)[0].look_for[1].name, "Beta");
+    press_immediately(&mut rt, &format!("{}-up-1", keys::KIND));
+    let current = saved(&path);
+    let kind_names: Vec<&str> = current[0]
+        .look_for
+        .iter()
+        .map(|k| k.name.as_str())
+        .collect();
+    assert_eq!(kind_names, ["Beta draft", "Alpha"]);
+
+    // Type into row 1 ("Alpha") and immediately remove row 0 ("Beta draft") before DRAFT_DELAY.
+    press_immediately(&mut rt, &format!("{}-name-1", keys::KIND));
+    type_text(&mut rt, " kept");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].look_for[1].name, "Alpha");
+    press_immediately(&mut rt, &format!("{}-remove-0", keys::KIND));
+    let current = saved(&path);
+    let kind_names: Vec<&str> = current[0]
+        .look_for
+        .iter()
+        .map(|k| k.name.as_str())
+        .collect();
+    assert_eq!(kind_names, ["Alpha kept"]);
+
+    // Starter agenda: type into row 0 and immediately move down, then type into
+    // row 0 and immediately remove row 0 without bleeding into row 1.
+    press(&mut rt, keys::AGENDA_ADD);
+    type_text(&mut rt, "Topic A");
+    press(&mut rt, keys::AGENDA_ADD);
+    type_text(&mut rt, "Topic B");
+    pause(&mut rt);
+
+    press_immediately(&mut rt, &format!("{}-topic-0", keys::AGENDA));
+    type_text(&mut rt, " edited");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].default_agenda[0].topic, "Topic A");
+    press_immediately(&mut rt, &format!("{}-down-0", keys::AGENDA));
+    let current = saved(&path);
+    let topics: Vec<&str> = current[0]
+        .default_agenda
+        .iter()
+        .map(|a| a.topic.as_str())
+        .collect();
+    assert_eq!(topics, ["Topic B", "Topic A edited"]);
+
+    press_immediately(&mut rt, &format!("{}-topic-0", keys::AGENDA));
+    type_text(&mut rt, " doomed");
+    rt.frame(1.0 / 120.0);
+    press_immediately(&mut rt, &format!("{}-remove-0", keys::AGENDA));
+    let current = saved(&path);
+    let topics: Vec<&str> = current[0]
+        .default_agenda
+        .iter()
+        .map(|a| a.topic.as_str())
+        .collect();
+    assert_eq!(topics, ["Topic A edited"]);
+
+    // Alert rules: type into row 1's name and immediately move up before DRAFT_DELAY.
+    press(&mut rt, keys::RULE_ADD);
+    type_text(&mut rt, "Rule 1");
+    press(&mut rt, &format!("{}-when-0", keys::RULE));
+    type_text(&mut rt, "cond 1");
+    press(&mut rt, keys::RULE_ADD);
+    type_text(&mut rt, "Rule 2");
+    press(&mut rt, &format!("{}-when-1", keys::RULE));
+    type_text(&mut rt, "cond 2");
+    pause(&mut rt);
+
+    press_immediately(&mut rt, &format!("{}-name-1", keys::RULE));
+    type_text(&mut rt, " live");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].alert_rules[1].name, "Rule 2");
+    press_immediately(&mut rt, &format!("{}-up-1", keys::RULE));
+    let current = saved(&path);
+    let rule_names: Vec<&str> = current[0]
+        .alert_rules
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(rule_names, ["Rule 2 live", "Rule 1"]);
+
+    // Summary sections: type into row 1 and immediately move up before DRAFT_DELAY.
+    press(&mut rt, keys::SECTION_ADD);
+    type_text(&mut rt, "Sec 1");
+    press(&mut rt, keys::SECTION_ADD);
+    type_text(&mut rt, "Sec 2");
+    pause(&mut rt);
+
+    press_immediately(&mut rt, &format!("{}-field-1", keys::SECTION));
+    type_text(&mut rt, " live");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].summary_sections[1], "Sec 2");
+    press_immediately(&mut rt, &format!("{}-up-1", keys::SECTION));
+    assert_eq!(saved(&path)[0].summary_sections, ["Sec 2 live", "Sec 1"]);
+}

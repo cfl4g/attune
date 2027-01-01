@@ -455,6 +455,9 @@ impl TypesUi {
         let edited = editor.project();
         let (_, mut own) = self.types.own();
         if let Some(slot) = own.iter_mut().find(|t| t.id == edited.id) {
+            if *slot == edited {
+                return;
+            }
             *slot = edited;
             self.types.set(own);
             self.seen = self.types.own().0;
@@ -627,6 +630,19 @@ impl TypesUi {
         }
         self.save_now();
     }
+}
+
+impl Drop for TypesUi {
+    fn drop(&mut self) {
+        self.save_now();
+    }
+}
+
+/// `App::on_close` / `App::on_quit`: flushes any typed draft before the window
+/// hides or the app exits, so closing right after typing never loses the last
+/// edit.
+pub fn on_close(ui: &mut TypesUi, _tx: &mut Tx) {
+    ui.save_now();
 }
 
 /// The window's spec.
