@@ -1837,7 +1837,7 @@ impl Ui {
         // The type it ran with, as its brief keeps it, edited or deleted
         // since or not, and its alert rules; the agenda typed for the next
         // meeting waits for it, and the brief keeps the meeting's.
-        self.choose_meeting_type(meeting.brief.meeting_type.clone());
+        self.set_continued_meeting_type(meeting.brief.meeting_type.clone());
         self.setup.changed = false;
         // The rules it ran with, kept in its package; one saved before
         // rules were kept runs its type's and the person's own.

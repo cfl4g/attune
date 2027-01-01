@@ -137,7 +137,16 @@ mod tests {
         let names: Vec<String> = types.all().into_iter().map(|t| t.name).collect();
         assert_eq!(
             names,
-            ["General", "1:1", "HR conversation", "Sales call", "Retro"]
+            [
+                "General",
+                "1:1",
+                "HR conversation",
+                "Sales call",
+                "Interview",
+                "Team sync",
+                "Project review",
+                "Retro",
+            ]
         );
         let list = vec![own("a", "Retrospective"), own("b", "Board")];
         types.set(list.clone());

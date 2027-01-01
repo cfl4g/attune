@@ -44,7 +44,7 @@ use attune_agents::meeting::{AgendaItem, MeetingSetup};
 use attune_audio::SystemAudio;
 use attune_core::alerts::Rule;
 use attune_core::language::Language;
-use attune_core::meeting_types::MeetingType;
+use attune_core::meeting_types::{AgendaTemplate, MeetingType};
 use attune_core::outcomes::SummaryFormat;
 use attune_core::session::Command;
 use attune_core::summary_formats::CustomSummaryFormat;
@@ -111,6 +111,10 @@ pub(super) struct Setup {
     /// moving counts) does not replace it.
     continuing: bool,
     agenda: Vec<Draft>,
+    /// Starter agenda items last applied from a meeting type template; `None`
+    /// when the agenda is empty or was typed by the user or loaded from
+    /// Calendar.
+    starter_agenda: Option<Vec<AgendaTemplate>>,
     /// Edits a field no longer there would go to (a removed item's).
     spare: TextEdit,
     /// Changed since the Live Map's thread was last given it.
@@ -188,6 +192,27 @@ impl Setup {
             (Some(draft), Field::DoneWhen) => &mut draft.done_when,
             (None, _) => &mut self.spare,
         }
+    }
+
+    /// Whether the card's agenda may be replaced by a meeting type's starter
+    /// agenda: true only when empty (or all blank) or still equal to the
+    /// unmodified starter agenda last applied from a meeting type.
+    fn agenda_is_replaceable(&self) -> bool {
+        if self
+            .agenda
+            .iter()
+            .all(|d| d.topic.text.trim().is_empty() && d.done_when.text.trim().is_empty())
+        {
+            return true;
+        }
+        let Some(starter) = &self.starter_agenda else {
+            return false;
+        };
+        self.agenda.len() == starter.len()
+            && self.agenda.iter().zip(starter.iter()).all(|(draft, item)| {
+                draft.topic.text == item.topic
+                    && draft.done_when.text == item.done_when.as_deref().unwrap_or("")
+            })
     }
 }
 
@@ -300,7 +325,12 @@ impl Ui {
         let now = own.iter().find(|t| t.id == chosen.id).cloned();
         self.setup.own_types = (revision, own);
         match now {
-            Some(edited) if listed && edited != *chosen => self.choose_meeting_type(edited),
+            Some(edited) if listed && edited != *chosen => {
+                let format_changed = edited.default_summary_format != chosen.default_summary_format;
+                self.apply_type_template(&edited, format_changed);
+                self.setup.meeting_type = edited;
+                self.setup.changed = true;
+            }
             None if listed => self.choose_meeting_type(MeetingType::general()),
             _ => {}
         }
@@ -308,12 +338,52 @@ impl Ui {
         true
     }
 
-    /// The next meeting's type, as the person picked it.
+    /// Applies a meeting type's template defaults to the setup card: its
+    /// default summary format (when `apply_format` is true and it resolves in
+    /// `SummaryFormats`) and its starter agenda (only when the card's agenda is
+    /// empty or still matches the previous type's unmodified starter agenda).
+    fn apply_type_template(&mut self, meeting_type: &MeetingType, apply_format: bool) {
+        if apply_format
+            && let Some(format_id) = meeting_type.default_summary_format.as_deref()
+            && let Some(format) = self.summary_format(format_id)
+        {
+            self.setup.summary_format = format;
+        }
+        if self.setup.agenda_is_replaceable() {
+            if meeting_type.default_agenda.is_empty() {
+                if self.setup.starter_agenda.is_some() {
+                    self.setup.agenda.clear();
+                    self.setup.starter_agenda = None;
+                }
+            } else {
+                self.setup.agenda = meeting_type
+                    .default_agenda
+                    .iter()
+                    .map(|item| Draft {
+                        topic: TextEdit::new(item.topic.clone()),
+                        done_when: TextEdit::new(item.done_when.clone().unwrap_or_default()),
+                    })
+                    .collect();
+                self.setup.starter_agenda = Some(meeting_type.default_agenda.clone());
+            }
+        }
+    }
+
+    /// The next meeting's type, as the person picked it (or a project's capture
+    /// defaults applied it), applying its template defaults.
     pub fn choose_meeting_type(&mut self, meeting_type: MeetingType) {
         self.menu = None;
-        self.push_setup();
+        self.apply_type_template(&meeting_type, true);
         self.setup.meeting_type = meeting_type;
         self.setup.changed = true;
+        self.push_setup();
+    }
+
+    /// Sets the meeting type for Continue without modifying the next-meeting
+    /// card's summary format or agenda.
+    pub(super) fn set_continued_meeting_type(&mut self, meeting_type: MeetingType) {
+        self.menu = None;
+        self.setup.meeting_type = meeting_type;
     }
 
     /// The type the person picked from the menu, remembered as the type
@@ -558,6 +628,7 @@ impl Ui {
                     done_when: TextEdit::new(item.done_when.unwrap_or_default()),
                 })
                 .collect();
+            self.setup.starter_agenda = None;
             self.setup.changed = true;
             FromCalendar::Ready
         };
@@ -580,6 +651,7 @@ impl Ui {
                 done_when: TextEdit::new(*done_when),
             })
             .collect();
+        self.setup.starter_agenda = None;
         self.setup.changed = true;
     }
 
@@ -682,6 +754,7 @@ impl Ui {
             || !self.setup.context.text.is_empty()
         {
             self.setup.agenda.clear();
+            self.setup.starter_agenda = None;
             self.setup.title = TextEdit::new("");
             self.setup.location = TextEdit::new("");
             self.setup.context = TextEdit::new("");
