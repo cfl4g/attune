@@ -230,6 +230,11 @@ fn golden_summary_formats_scene() {
 }
 
 #[test]
+fn golden_meeting_type_menu_scene() {
+    check_golden("meeting-type-menu");
+}
+
+#[test]
 fn golden_meeting_summary_empty_scene() {
     check_golden("meeting-summary-empty");
 }
@@ -664,7 +669,8 @@ fn golden_mini_window() {
 
 #[test]
 fn golden_settings_after_a_check() {
-    check_settings("settings-checked", || {
+    for dark in [true, false] {
+        let name = format!("settings-checked-{}", if dark { "dark" } else { "light" });
         let mut ui = settings(Tab::General);
         ui.show_update(Status {
             available: Some(Release {
@@ -676,8 +682,12 @@ fn golden_settings_after_a_check() {
             install: Install::Idle,
             asked: Some(Asked::Answered),
         });
-        ui
-    });
+        let mut rt = offscreen::runtime_of(ui, settings_window::view, settings_window::SIZE, dark);
+        rt.frame(1.0 / 60.0);
+        rt.wheel(300.0, 300.0, -240.0);
+        rt.frame(1.0 / 60.0);
+        check_render(&name, &mut rt, settings_window::SIZE);
+    }
 }
 
 #[test]
@@ -966,6 +976,32 @@ fn summary_format_menu_stays_inside_side_panel() {
     assert!(
         menu.rect[0] >= transcript_right - 1.0,
         "summary format menu left edge {:.1} overlaps transcript right edge {:.1} (menu {:?}, transcript {:?})",
+        menu.rect[0],
+        transcript_right,
+        menu.rect,
+        transcript.rect
+    );
+}
+
+/// Regression test: the saved-meeting type picker menu must stay inside the
+/// side panel without overlapping the transcript.
+#[test]
+fn meeting_type_menu_stays_inside_side_panel() {
+    let rt = common::scene_in("meeting-type-menu", true);
+    let elements = rt.elements();
+    let menu_key = format!("{}-menu", attune_app::screen::keys::MEETING_TYPE);
+    let menu = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(menu_key.as_str()))
+        .expect("meeting-type-menu scene has open type menu");
+    let transcript = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(attune_app::screen::keys::MEETING_TRANSCRIPT))
+        .expect("meeting-type-menu scene has meeting transcript");
+    let transcript_right = transcript.rect[0] + transcript.rect[2];
+    assert!(
+        menu.rect[0] >= transcript_right - 1.0,
+        "meeting type menu left edge {:.1} overlaps transcript right edge {:.1} (menu {:?}, transcript {:?})",
         menu.rect[0],
         transcript_right,
         menu.rect,

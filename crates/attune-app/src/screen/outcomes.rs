@@ -1047,12 +1047,12 @@ fn generate_controls(
 ) -> Option<El> {
     let button = generate_button(ui, meeting, p, label)?;
     let mut controls = row().w_full().gap(8.0).center_y().flex_wrap();
-    if can_switch_meeting_type(ui, meeting) {
-        controls = controls.child(meeting_type_menu(ui, meeting, p, layer));
-    }
     if pane == Pane::Summary {
         let chosen = ui.pending_format(meeting);
         controls = controls.child(format_menu(ui, &chosen, true, p, layer));
+    }
+    if can_switch_meeting_type(ui, meeting) {
+        controls = controls.child(meeting_type_menu(ui, meeting, p, layer));
     }
     Some(controls.child(button))
 }

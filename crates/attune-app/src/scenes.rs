@@ -1798,7 +1798,7 @@ pub const BOARD_REVIEW: &str = "7d1f0c9e-2a4b-4c59-9e1d-3f6a8b2c4d10";
 /// Two meeting types the person made: Board review, made from the sales
 /// call and edited in every slot, and Retro, made from General.
 pub fn own_meeting_types() -> crate::meeting_types::MeetingTypes {
-    use attune_core::meeting_types::LookFor;
+    use attune_core::meeting_types::{AgendaTemplate, LookFor};
     let board = MeetingType::new(
         BOARD_REVIEW.into(),
         "Board review",
@@ -1825,7 +1825,12 @@ pub fn own_meeting_types() -> crate::meeting_types::MeetingTypes {
             ),
         ],
         vec!["Numbers".into(), "Asks".into(), "Next board".into()],
-    );
+    )
+    .with_default_summary_format(Some(BOARD_MEMO))
+    .with_default_agenda(vec![
+        AgendaTemplate::new("Quarterly numbers", Some("revenue and burn reviewed")),
+        AgendaTemplate::new("Key asks", None),
+    ]);
     let retro = MeetingType::new(
         "2c9a4e71-5d3b-4f08-b1e6-8a7c0d2f4e95".into(),
         "Retro",

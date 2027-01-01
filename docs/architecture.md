@@ -234,22 +234,30 @@ deletes it. `alerts::under(alerts, passages, index)` gives
 the alerts that show under a passage: each belongs to the last passage starting at or
 before its time (one before every passage to the first).
 
-### Meeting types — `attune_core::meeting_types::{MeetingType, LookFor}`
+### Meeting types — `attune_core::meeting_types::{MeetingType, LookFor, AgendaTemplate}`
 
-A `MeetingType` is an ID, a name and the slots the language-model passes read: look-for
+A `MeetingType` is an ID, a name, and the slots the language-model passes read: look-for
 kinds (`LookFor`, a name and what counts; outcome extraction and the summary's lists),
-alert rules (`Rule`s with their levels; the alerts' thread) and summary sections (the
-summary's headings). It carries no prompt text of its own and no terms. Four are built
-in, read only (`MeetingType::built_in`: General, 1:1, HR conversation, Sales call; IDs
-`general`, `one-on-one`, `hr-conversation`, `sales-call`); the person makes their own by
-duplicating one (`duplicate`: a fresh UUID, "… copy"). `MeetingType::new` cuts every
-field as `Terms` cuts terms, and reading one from a file goes through it: at most 60
-characters in a name, 8 look-for kinds (a name of 40, a description of 200), 8 rules (a
-`Rule`'s own limits), 8 sections of 60; a kind without a name, a rule with neither name
-nor condition and an empty heading are dropped, as are repeated kinds and headings
-whatever their case. A meeting keeps the type it ran with in its brief
-(`outcomes::Brief::meeting_type`, `meeting_types::stored`): a built-in by its ID, one of
-the person's whole, so editing or deleting the type never changes a meeting made with it.
+alert rules (`Rule`s with their levels; the alerts' thread), summary sections (the
+summary's headings), an optional `default_summary_format` (a trimmed `SummaryFormat::id()`
+applied when the user picks the type on the new-meeting card or via project capture defaults
+with no project summary format), and optional `default_agenda` starter items
+(`AgendaTemplate`: a `topic` up to 120 characters and an optional `done_when` up to 160
+characters, capped at 12 items with blank topics dropped, pre-filled only when the card's
+agenda is empty or still matches the previous type's unmodified starter agenda). It carries
+no prompt text of its own and no terms. Seven types are built in and read only
+(`MeetingType::built_in`: General, 1:1, HR conversation, Sales call, Interview, Team sync,
+Project review; IDs `general`, `one-on-one`, `hr-conversation`, `sales-call`, `interview`,
+`team-sync`, `project-review`). Users create custom types from scratch
+(`MeetingType::new_blank`: fresh UUID, `"Untitled type"`, empty lists) or by duplicating an
+existing type (`duplicate`: fresh UUID, `"… copy"`). `MeetingType::new` and deserialization
+cut every field to its limits: at most 60 characters in a name, 8 look-for kinds (a name of
+40, a description of 200), 8 rules (a `Rule`'s own limits), 8 sections of 60, and 12 starter
+agenda items. A kind without a name, a rule with neither name nor condition, a blank agenda
+topic, and an empty heading are dropped, as are repeated kinds and headings regardless of
+case. A meeting keeps the type it ran with in its brief (`outcomes::Brief::meeting_type`,
+`meeting_types::stored`): a built-in by its ID, and a custom type whole, so editing or
+deleting the type never changes a meeting made with it.
 
 ### Summary formats — `attune_core::summary_formats::{SummaryFormat, CustomSummaryFormat, CustomSection, SummaryLength, IncludedOutcomes}`
 
@@ -1168,7 +1176,13 @@ one page in a raised panel, and a status bar along the bottom.
   the format new meetings are summed up in (`settings.json`'s `summary_format`, the next
   setup's). Before a summary is written, and after a failure, the Summary tab offers the
   same format picker beside `Generate summary` / `Try again`, passing the chosen format
-  to `Synthesis::generate_with_format`. Its Copy menu (on the current
+  to `Synthesis::generate_with_format`. For Attune meetings whose transcript is `Final` or
+  `Failed` and whose synthesis is not currently running, the Summary and Outcomes panel
+  headers also show a meeting type picker with `Edit Meeting Types…` at the bottom.
+  Selecting a different type runs `Synthesis::generate_with_type`. When the current summary
+  was edited or restored by the user, Attune asks for confirmation first and keeps the
+  edited summary as an earlier version in History. The Meeting Types editor window is also
+  reachable from the app menu (`Meeting Types…`) and Settings › General. Its Copy menu (on the current
   summary and on each earlier version) puts the shown summary (`export::summary_markdown`,
   `summary_html`) or a short recap with every outcome group (`export::recap_markdown`,
   `recap_html`) on the clipboard as Markdown and HTML. The person edits the summary
@@ -2265,7 +2279,10 @@ publication.
   are then; a failure keeps the summary there was and says why, and a quit leaves it for
   the next launch. `Synthesis::generate_with_format` runs the full outcomes-and-summary
   generation for an unsummarized or failed meeting using the format picked in the Summary
-  tab.
+  tab. `Synthesis::generate_with_type` copies `meeting.brief_for_passes()`, sets
+  `brief.meeting_type` to the chosen type, preserves `summary_format`, user-edited outcomes
+  (`Brief::kept`), and summary version history, and queues `Job::Generate` to re-extract
+  outcomes and rewrite the summary.
 - **The summary request**: the type's sections (General: Overview and Key takeaways)
   for the model to write, the listing sections (the type's kinds, then Decisions,
   Action items and Open questions, unless the type has a heading of that name) named as
