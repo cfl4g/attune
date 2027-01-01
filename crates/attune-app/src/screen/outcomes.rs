@@ -55,7 +55,8 @@ use std::sync::Arc;
 use attune_agents::Synthesis;
 use attune_core::date::Day;
 use attune_core::export;
-use attune_core::meeting::{SavedMeeting, Status};
+use attune_core::meeting::{Origin, SavedMeeting, Status};
+use attune_core::meeting_types::MeetingType;
 use attune_core::outcomes::{
     Due, Made, Outcome, OutcomeEdit, OutcomeKind, Progress, Revision, SectionBody, SummaryEdit,
     SummaryFormat, SummaryVersion, Written,
@@ -146,6 +147,8 @@ pub(super) enum SummaryQuestion {
     Generate,
     /// Another format chosen.
     Format(SummaryFormat),
+    /// Another meeting type chosen: re-extracts outcomes and rewrites summary.
+    Type(MeetingType),
 }
 
 /// Send to Reminders on the open meeting's page.
@@ -390,6 +393,13 @@ impl Ui {
         self.menu = Some(Menu::SummaryFormat);
     }
 
+    /// Opens the saved meeting's type menu, with Edit Meeting Types… in it
+    /// as the live app has it: for scenes.
+    pub(crate) fn open_saved_meeting_type_menu(&mut self) {
+        self.ensure_types_window_for_scene();
+        self.menu = Some(Menu::SavedMeetingType);
+    }
+
     /// Shows carried-over item `n`'s fields, for scenes.
     pub(crate) fn edit_carried(&mut self, n: usize) {
         let carried = self
@@ -509,12 +519,34 @@ impl Ui {
         match self.summary_question.take() {
             Some(SummaryQuestion::Generate) => self.write_outcomes_again(),
             Some(SummaryQuestion::Format(format)) => self.write_summary_as(format),
+            Some(SummaryQuestion::Type(meeting_type)) => self.write_meeting_type_as(meeting_type),
             None => {}
         }
     }
 
     fn close_summary_question(&mut self) {
         self.summary_question = None;
+    }
+
+    /// Switches the open saved meeting's type to `meeting_type` and re-runs
+    /// synthesis; asks first over a summary the person edited or restored.
+    pub(crate) fn choose_saved_meeting_type(&mut self, meeting_type: MeetingType) {
+        self.menu = None;
+        if self.asks_before_writing() {
+            self.summary_question = Some(SummaryQuestion::Type(meeting_type));
+            return;
+        }
+        self.write_meeting_type_as(meeting_type);
+    }
+
+    fn write_meeting_type_as(&mut self, meeting_type: MeetingType) {
+        let meeting = self.meeting().and_then(|m| m.saved()).cloned();
+        if let (Some(synthesis), Some(meeting)) = (&self.intelligence.synthesis, meeting) {
+            synthesis.generate_with_type(&meeting, meeting_type);
+            if let Some(page) = self.page_mut() {
+                page.pending_format = None;
+            }
+        }
     }
 
     /// Writes the open meeting's summary again in `format`, and makes it
@@ -980,8 +1012,31 @@ fn generate(ui: &Ui, meeting: &SavedMeeting, p: Paint, label: &str) -> Option<El
     )
 }
 
-/// On an unsummarized or failed Summary tab, pairs the format picker beside
-/// Generate summary / Try again; on Outcomes, shows only the button.
+/// Whether the saved meeting's type picker should show in the Summary and
+/// Outcomes panel headers: only for Attune meetings whose transcript is Final
+/// or Failed and whose synthesis is not currently running.
+fn can_switch_meeting_type(ui: &Ui, meeting: &SavedMeeting) -> bool {
+    if ui.intelligence.synthesis.is_none()
+        || meeting.origin != Origin::Attune
+        || !matches!(meeting.status, Status::Final | Status::Failed(_))
+    {
+        return false;
+    }
+    match &meeting.progress {
+        Some(Progress::Pending | Progress::Writing { .. }) => false,
+        Some(Progress::Written(_)) => {
+            meeting.brief.summary_format
+                == meeting
+                    .summary()
+                    .map(|s| s.format.clone())
+                    .unwrap_or_default()
+        }
+        None | Some(Progress::Failed { .. }) => true,
+    }
+}
+
+/// On an unsummarized or failed tab, pairs the meeting type picker (when
+/// allowed), the format picker (on Summary), and Generate summary / Try again.
 fn generate_controls(
     ui: &Ui,
     meeting: &SavedMeeting,
@@ -991,23 +1046,19 @@ fn generate_controls(
     layer: &mut Vec<El>,
 ) -> Option<El> {
     let button = generate_button(ui, meeting, p, label)?;
+    let mut controls = row().w_full().gap(8.0).center_y().flex_wrap();
+    if can_switch_meeting_type(ui, meeting) {
+        controls = controls.child(meeting_type_menu(ui, meeting, p, layer));
+    }
     if pane == Pane::Summary {
         let chosen = ui.pending_format(meeting);
-        Some(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(format_menu(ui, &chosen, true, p, layer))
-                .child(button),
-        )
-    } else {
-        Some(row().w_full().child(button))
+        controls = controls.child(format_menu(ui, &chosen, true, p, layer));
     }
+    Some(controls.child(button))
 }
 
-/// Every outcome by kind: a section per kind, a card per outcome, under
-/// Send to Reminders and Copy.
+/// Every outcome by kind: a section per kind, a card per outcome, under the
+/// type picker (when allowed), Send to Reminders and Copy.
 fn outcomes(
     ui: &Ui,
     meeting: &Arc<SavedMeeting>,
@@ -1015,13 +1066,25 @@ fn outcomes(
     p: Paint,
     layer: &mut Vec<El>,
 ) -> Vec<El> {
+    let show_type = can_switch_meeting_type(ui, meeting);
     let groups = written.groups();
     if groups.is_empty() {
-        return vec![panel::empty(
+        let mut out = Vec::new();
+        if show_type {
+            out.push(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .center_y()
+                    .child(meeting_type_menu(ui, meeting, p, layer)),
+            );
+        }
+        out.push(panel::empty(
             p,
             "No outcomes found",
             "The model found no action items, decisions, open questions or risks in this meeting.",
-        )];
+        ));
+        return out;
     }
     let page = ui.meeting();
     let copied = page.is_some_and(|page| page.copied_outcomes);
@@ -1057,6 +1120,18 @@ fn outcomes(
         button.build(p.k).pressable().key(keys::SEND_REMINDERS)
     });
     let mut out = Vec::new();
+    if show_type {
+        out.push(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(meeting_type_menu(ui, meeting, p, layer))
+                .child(el().grow(1.0))
+                .children(send.clone())
+                .child(copy.clone()),
+        );
+    }
     if let Some(sending) = page.and_then(|page| page.sending.as_ref()) {
         out.push(sending_note(p, sending));
     }
@@ -1076,7 +1151,7 @@ fn outcomes(
                     .color(p.muted()),
             )
             .child(el().grow(1.0));
-        if g == 0 {
+        if g == 0 && !show_type {
             header = header.children(send.clone()).child(copy.clone());
         }
         out.push(header);
@@ -1509,9 +1584,13 @@ fn current_summary(
             .map(|s| s.format.clone())
             .unwrap_or_default();
     let has_summary = meeting.summary().is_some();
+    let show_type = can_switch_meeting_type(ui, meeting);
     let mut bar = row().w_full().gap(6.0).center_y();
     if ui.intelligence.synthesis.is_some() {
         bar = bar.child(format_menu(ui, asked, false, p, layer));
+    }
+    if show_type {
+        bar = bar.child(meeting_type_menu(ui, meeting, p, layer));
     }
     bar = bar.child(el().grow(1.0));
     if meeting.summaries.len() > 1 {
@@ -1529,7 +1608,11 @@ fn current_summary(
     if has_summary {
         bar = bar.child(copy_summary_menu(ui, None, p, layer));
     }
-    if ui.intelligence.synthesis.is_some() || meeting.summaries.len() > 1 || has_summary {
+    if show_type
+        || ui.intelligence.synthesis.is_some()
+        || meeting.summaries.len() > 1
+        || has_summary
+    {
         out.push(bar);
     }
     if writing {
@@ -1887,6 +1970,59 @@ fn copy_summary_menu(ui: &Ui, version: Option<usize>, p: Paint, layer: &mut Vec<
         .build_moving(Placement::BottomEnd, p, layer)
 }
 
+/// A saved meeting's type menu: built-in types, then the person's own, then
+/// Edit Meeting Types…. Picking a different type re-extracts outcomes and
+/// rewrites the summary while keeping the meeting's summary format and edited
+/// outcomes.
+fn meeting_type_menu(ui: &Ui, meeting: &SavedMeeting, p: Paint, layer: &mut Vec<El>) -> El {
+    let current = &meeting.brief.meeting_type;
+    let mut menu = KitMenu::new(keys::MEETING_TYPE)
+        .gutter(4.0)
+        .min_width(188.0)
+        .max_width(196.0)
+        .open(ui.menu == Some(Menu::SavedMeetingType))
+        .on_close(|ui: &mut Ui| ui.menu = None);
+    let item = |choice: MeetingType| {
+        let checked = choice.id == current.id;
+        let same = choice == *current;
+        MenuItem::new(choice.name.clone())
+            .checked(checked)
+            .on_select(move |ui: &mut Ui| {
+                if !same {
+                    ui.choose_saved_meeting_type(choice.clone());
+                } else {
+                    ui.menu = None;
+                }
+            })
+    };
+    for choice in MeetingType::built_in() {
+        menu = menu.item(item(choice));
+    }
+    let own = ui.own_meeting_types();
+    if !own.is_empty() {
+        menu = menu.separator();
+    }
+    for choice in own {
+        menu = menu.item(item(choice.clone()));
+    }
+    if ui.has_types_window() {
+        menu = menu.separator().item(
+            MenuItem::new("Edit Meeting Types…").on_select(|ui: &mut Ui| ui.show_meeting_types()),
+        );
+    }
+    menu.trigger(
+        super::setup::trigger(
+            p,
+            current.name.clone(),
+            "Meeting type: switching re-extracts outcomes and rewrites the summary",
+            Menu::SavedMeetingType,
+            keys::MEETING_TYPE,
+        )
+        .shrink(),
+    )
+    .build_moving(Placement::BottomStart, p, layer)
+}
+
 /// The summary's format menu: built-in formats, then the person's custom
 /// formats, then Edit Summary Formats…. When `pending` is true (unsummarized
 /// or failed meeting), picking a format stores it for Generate summary / Try
@@ -1939,13 +2075,16 @@ fn format_menu(ui: &Ui, asked: &SummaryFormat, pending: bool, p: Paint, layer: &
     } else {
         "How the summary is written: choosing another writes it again, and new meetings are written so"
     };
-    menu.trigger(super::setup::trigger(
-        p,
-        asked.name().to_string(),
-        help,
-        Menu::SummaryFormat,
-        keys::SUMMARY_FORMAT,
-    ))
+    menu.trigger(
+        super::setup::trigger(
+            p,
+            asked.name().to_string(),
+            help,
+            Menu::SummaryFormat,
+            keys::SUMMARY_FORMAT,
+        )
+        .shrink(),
+    )
     .build_moving(Placement::BottomStart, p, layer)
 }
 
@@ -1964,6 +2103,11 @@ pub(super) fn summary_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
         SummaryQuestion::Format(format) => (
             format!("Write the summary as {}?", format.name()),
             "The summary you changed is replaced by a new one and kept as an earlier version.",
+        ),
+        SummaryQuestion::Type(meeting_type) => (
+            format!("Switch meeting type to {}?", meeting_type.name),
+            "The summary you changed is replaced by a new one and kept as an earlier version. \
+             The outcomes you changed stay.",
         ),
     };
     let footer = row()

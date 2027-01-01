@@ -309,6 +309,11 @@ impl Ui {
         self.setup.types.find(id)
     }
 
+    /// The person's custom meeting types as last seen.
+    pub(super) fn own_meeting_types(&self) -> &[MeetingType] {
+        &self.setup.own_types.1
+    }
+
     /// Takes the person's types when the Meeting Types window changed
     /// them. The card's type, if one of theirs, becomes its edited version,
     /// or General once deleted; a type the card took from a meeting

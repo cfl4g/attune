@@ -569,6 +569,15 @@ pub const SCENES: &[Scene] = &[
         ui.show_saved_tab(Tab::Summary);
         ui.open_summary_format_menu();
     }),
+    // The Summary tab's saved-meeting type picker open: built-in types,
+    // custom types, and Edit Meeting Types….
+    ("meeting-type-menu", |ui| {
+        ui.use_meeting_types(own_meeting_types());
+        ui.open_meeting(meetings::PLANNING, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Summary);
+        ui.open_saved_meeting_type_menu();
+    }),
     // An unsummarized meeting's Summary tab: format picker beside Generate
     // summary.
     ("meeting-summary-empty", |ui| {

@@ -1467,3 +1467,143 @@ fn custom_summary_format_runs_reruns_when_edited_survives_deletion_and_picks_bef
             .is_some_and(|o| o.brief.summary_format == SummaryFormat::Custom(v3.clone()))
     });
 }
+
+#[test]
+fn saved_meeting_type_picker_switches_type_asks_over_edited_summary_and_hides_when_ineligible() {
+    use attune_app::meeting_types::MeetingTypes;
+    use attune_core::meeting_types::MeetingType;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Ineligible meetings do not show the type picker:
+    // 1. Swift meetings (read-only origin)
+    let swift_rt = scene("swift-meeting");
+    assert!(
+        swift_rt.find("meeting-type-button").is_none(),
+        "Swift meeting must not show saved meeting type picker"
+    );
+    // 2. Summary currently being rewritten
+    let rewriting_rt = scene("summary-rewriting");
+    assert!(
+        rewriting_rt.find("meeting-type-button").is_none(),
+        "meeting with running summary rewrite must not show type picker"
+    );
+    // 3. Outcomes currently being written
+    let writing_rt = scene("long-outcomes-writing");
+    assert!(
+        writing_rt.find("meeting-type-button").is_none(),
+        "meeting with running outcomes synthesis must not show type picker"
+    );
+
+    // Eligible Attune meeting: picker appears in both Summary and Outcomes
+    // headers, includes Edit Meeting Types…, switches without dialog on an
+    // unedited summary, and asks for confirmation over a user-edited summary.
+    let opened_types = Arc::new(AtomicBool::new(false));
+    let opened_flag = Arc::clone(&opened_types);
+    let custom_type = MeetingType::new(
+        "custom-board".into(),
+        "Board review",
+        Vec::new(),
+        Vec::new(),
+        vec!["Numbers".into()],
+    );
+    let types = MeetingTypes::new(vec![custom_type.clone()]);
+    let types_for_ui = types.clone();
+    let (_dir, store, mut rt) = open_planning(Tab::Summary, move |ui, dir| {
+        let models = dir.join("Models");
+        let server = Arc::new(ModelServer::new(ServerSettings::new(
+            PathBuf::from("/nonexistent/llama-server"),
+            Arc::new(attune_agents::Downloads {
+                directory: models.clone(),
+            }),
+            models.join("llama-server.log"),
+        )));
+        let synthesis = Synthesis::spawn(
+            server,
+            BuiltInModel::Gemma4E4B,
+            MeetingStore::new(dir.join("Meetings")),
+            clock::system(),
+        )
+        .unwrap();
+        ui.with_synthesis(synthesis)
+            .with_meeting_types(types_for_ui.clone())
+            .with_types_window(move || opened_flag.store(true, Ordering::SeqCst))
+    });
+
+    // Visible in both Summary and Outcomes headers.
+    assert!(rt.find("meeting-type-button").is_some());
+    click(&mut rt, Tab::Outcomes.key());
+    assert!(rt.find("meeting-type-button").is_some());
+
+    // Edit Meeting Types… sits at the bottom of the menu (7 built-ins, sep, 1 custom, sep, Edit = item 10).
+    click(&mut rt, "meeting-type-button");
+    click(&mut rt, "meeting-type-item10");
+    assert!(
+        opened_types.load(Ordering::SeqCst),
+        "Edit Meeting Types… opens the Meeting Types window"
+    );
+
+    // Edit the summary by hand, then try switching type to Interview (item 4):
+    // must open confirmation dialog; Cancel leaves brief unchanged.
+    click(&mut rt, Tab::Summary.key());
+    click(&mut rt, "summary-edit-0");
+    retype(&mut rt, "Hand-edited summary.");
+    press(&mut rt, Key::Enter, rune::Mods::default());
+    until(&mut rt, "edited summary saved", |rt| {
+        text_of(rt, "summary-line-0-0").as_deref() == Some("Hand-edited summary.")
+    });
+    let before = store::read_outcomes(&store.folder(id(PLANNING))).unwrap();
+    assert_eq!(before.summaries.len(), 2);
+
+    click(&mut rt, "meeting-type-button");
+    click(&mut rt, "meeting-type-item4");
+    assert!(
+        rt.find(&format!("{}-dialog", keys::SUMMARY_AGAIN_DIALOG))
+            .is_some(),
+        "switching type over edited summary asks for confirmation"
+    );
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t == "Switch meeting type to Interview?")
+    );
+    click(&mut rt, keys::SUMMARY_AGAIN_CANCEL);
+    assert!(
+        rt.find(&format!("{}-dialog", keys::SUMMARY_AGAIN_DIALOG))
+            .is_none()
+    );
+    let after_cancel = store::read_outcomes(&store.folder(id(PLANNING))).unwrap();
+    assert_eq!(after_cancel.brief.meeting_type, MeetingType::general());
+
+    // Confirm switching type: triggers generate_with_type (fails because model
+    // is absent, recording Interview in brief and keeping both summary versions).
+    click(&mut rt, "meeting-type-button");
+    click(&mut rt, "meeting-type-item4");
+    click(&mut rt, keys::SUMMARY_AGAIN_CONFIRM);
+    until(&mut rt, "brief updated to Interview", |_| {
+        store::read_outcomes(&store.folder(id(PLANNING))).is_some_and(|o| {
+            o.brief.meeting_type.id == "interview" && matches!(o.progress, Progress::Failed { .. })
+        })
+    });
+    let after_confirm = store::read_outcomes(&store.folder(id(PLANNING))).unwrap();
+    assert_eq!(after_confirm.brief.meeting_type.id, "interview");
+    assert_eq!(
+        after_confirm.summaries, before.summaries,
+        "edited summary kept in History"
+    );
+
+    // Failed meeting still shows type picker and switches directly without
+    // dialog (since progress is Failed, not Written).
+    until(&mut rt, "failed view settled", |rt| {
+        rt.find("meeting-type-button").is_some()
+    });
+    click(&mut rt, "meeting-type-button");
+    click(&mut rt, "meeting-type-item8"); // custom Board review
+    assert!(
+        rt.find(&format!("{}-dialog", keys::SUMMARY_AGAIN_DIALOG))
+            .is_none()
+    );
+    until(&mut rt, "brief updated to custom type", |_| {
+        store::read_outcomes(&store.folder(id(PLANNING)))
+            .is_some_and(|o| o.brief.meeting_type == custom_type)
+    });
+}

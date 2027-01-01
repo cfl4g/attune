@@ -224,6 +224,10 @@ pub mod keys {
     pub const REMINDER_AGAIN: &str = "reminder-again";
     pub const REMINDER_SETTINGS: &str = "reminder-settings";
     pub const REMINDER_CANCEL: &str = "reminder-cancel";
+    /// The saved meeting's type menu in the Summary and Outcomes headers
+    /// (`meeting-type-button`, items `meeting-type-item<i>`: built-in types,
+    /// then the person's own, then Edit Meeting Types…).
+    pub const MEETING_TYPE: &str = "meeting-type";
     /// The Summary tab's format menu (`summary-format-button`, items
     /// `summary-format-item<i>`: built-in formats, then the person's own,
     /// then Edit Summary Formats…), its Copy
@@ -609,6 +613,8 @@ enum Menu {
     OutcomeKind,
     /// A live carried-over action item, by its number.
     Carried(usize),
+    /// A saved meeting's type menu in the Summary and Outcomes headers.
+    SavedMeetingType,
     /// The Summary tab's format.
     SummaryFormat,
     /// The Summary tab's Copy menu (Summary or Recap).
@@ -1558,6 +1564,12 @@ impl Ui {
         self.formats_window.is_some()
     }
 
+    pub(super) fn ensure_types_window_for_scene(&mut self) {
+        if self.types_window.is_none() {
+            self.types_window = Some(Box::new(|| {}));
+        }
+    }
+
     pub(super) fn ensure_formats_window_for_scene(&mut self) {
         if self.formats_window.is_none() {
             self.formats_window = Some(Box::new(|| {}));
@@ -1739,9 +1751,7 @@ impl Ui {
     /// The card's type menu open, with Edit Meeting Types… in it as the
     /// live app has it: for scenes.
     pub(crate) fn open_setup_type_menu(&mut self) {
-        if self.types_window.is_none() {
-            self.types_window = Some(Box::new(|| {}));
-        }
+        self.ensure_types_window_for_scene();
         self.menu = Some(Menu::SetupType);
     }
 
