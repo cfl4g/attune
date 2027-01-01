@@ -996,6 +996,66 @@ fn outcomes_keep_an_own_meeting_type_whole() {
     assert_eq!(store::read_outcomes(&store.folder(id)), None);
 }
 
+/// Version 4 and 5 `outcomes.json` files written before meeting types gained
+/// `default_summary_format` and `default_agenda` still deserialize cleanly,
+/// and custom meeting types with those fields round-trip whole.
+#[test]
+fn outcomes_v4_and_v5_deserialize_meeting_types_with_and_without_templates() {
+    use attune_core::meeting_types::{AgendaTemplate, MeetingType};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = MeetingStore::new(dir.path());
+    let id = MeetingId::new();
+    drop(store.create(id, CREATED, Language::English).unwrap());
+
+    for version in [4u32, 5u32] {
+        let legacy = serde_json::json!({
+            "format": "attune-rs outcomes",
+            "version": version,
+            "brief": {
+                "meeting_type": {
+                    "id": "custom-legacy",
+                    "name": "Legacy review",
+                    "look_for": [],
+                    "alert_rules": [],
+                    "summary_sections": ["Overview"]
+                }
+            },
+            "progress": { "state": "pending" },
+            "summaries": []
+        });
+        fs::write(
+            store.folder(id).join(store::OUTCOMES),
+            serde_json::to_vec(&legacy).unwrap(),
+        )
+        .unwrap();
+        let read = store::read_outcomes(&store.folder(id)).unwrap();
+        assert_eq!(read.brief.meeting_type.id, "custom-legacy");
+        assert_eq!(read.brief.meeting_type.default_summary_format, None);
+        assert!(read.brief.meeting_type.default_agenda.is_empty());
+    }
+
+    let templated = MeetingType::new(
+        "custom-templated".into(),
+        "Quarterly review",
+        Vec::new(),
+        Vec::new(),
+        vec!["Highlights".into()],
+    )
+    .with_default_summary_format(Some("detailed"))
+    .with_default_agenda(vec![AgendaTemplate::new("KPIs", Some("all reviewed"))]);
+    let outcomes = MeetingOutcomes::new(
+        Brief {
+            meeting_type: templated.clone(),
+            ..Brief::default()
+        },
+        Progress::Pending,
+    );
+    store.save_outcomes(id, &outcomes).unwrap();
+    let read = store::read_outcomes(&store.folder(id)).unwrap();
+    assert_eq!(read.brief.meeting_type, templated);
+}
+
 /// Custom summary formats save whole in `brief.summary_format` and each
 /// version's `format` (version 5), so editing or deleting the format later
 /// preserves existing meetings and version history while detecting when an

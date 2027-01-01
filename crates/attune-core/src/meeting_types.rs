@@ -4,11 +4,13 @@
 //! summary's lists, alert rules to the alerts' thread, summary sections to
 //! the summary (`attune_agents::synthesis`, `attune_agents::alerts`).
 //!
-//! Four types are built in and read only ([`MeetingType::built_in`]); the
-//! person makes their own by duplicating one and editing it, kept in the
-//! app's `settings.json`. Every field is cut to a limit as
-//! [`crate::terms::Terms`] cuts terms, whenever a type is made or read
-//! ([`MeetingType::new`]), so a hand-edited file cannot pass the limits.
+//! Seven types are built in and read only ([`MeetingType::built_in`]); the
+//! person makes their own from scratch ([`MeetingType::new_blank`]) or by
+//! duplicating one and editing it, kept in the app's `settings.json`. Every
+//! field is cut to a limit as [`crate::terms::Terms`] cuts terms, whenever a
+//! type is made or read ([`MeetingType::new`]), so a hand-edited file cannot
+//! pass the limits. A type may also carry a default summary format and a
+//! starter agenda applied when picked on the new-meeting card.
 //!
 //! A meeting keeps the type it ran with in its brief (`outcomes.json`,
 //! [`crate::outcomes::Brief::meeting_type`]), as alerts keep their rules: a
@@ -44,6 +46,47 @@ impl LookFor {
     }
 }
 
+/// One starter agenda item on a meeting type: a topic and, optionally,
+/// what makes it done.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "AgendaTemplateFields")]
+pub struct AgendaTemplate {
+    pub topic: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_when: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AgendaTemplateFields {
+    topic: String,
+    #[serde(default)]
+    done_when: Option<String>,
+}
+
+impl From<AgendaTemplateFields> for AgendaTemplate {
+    fn from(fields: AgendaTemplateFields) -> AgendaTemplate {
+        AgendaTemplate::new(&fields.topic, fields.done_when.as_deref())
+    }
+}
+
+impl AgendaTemplate {
+    /// At most this many characters in a topic and in a done-when.
+    pub const MAX_TOPIC: usize = 120;
+    pub const MAX_DONE_WHEN: usize = 160;
+
+    /// An item as typed: runs of whitespace become one space and text is
+    /// cut to the limits; a blank done-when becomes `None`.
+    pub fn new(topic: &str, done_when: Option<&str>) -> AgendaTemplate {
+        let done_when = done_when
+            .map(|d| cut(d, Self::MAX_DONE_WHEN))
+            .filter(|d| !d.is_empty());
+        AgendaTemplate {
+            topic: cut(topic, Self::MAX_TOPIC),
+            done_when,
+        }
+    }
+}
+
 /// A meeting type: its ID and name, and the slots it fills.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(from = "Fields")]
@@ -59,6 +102,14 @@ pub struct MeetingType {
     /// The headings the summary is written under; none is the General
     /// meeting's sections.
     pub summary_sections: Vec<String>,
+    /// Optional summary format ID applied when picking this type on a new
+    /// meeting card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_summary_format: Option<String>,
+    /// Optional starter agenda items applied when picking this type on an
+    /// empty new meeting card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_agenda: Vec<AgendaTemplate>,
 }
 
 /// A type as written, before it is cut to the limits.
@@ -72,6 +123,10 @@ struct Fields {
     alert_rules: Vec<Rule>,
     #[serde(default)]
     summary_sections: Vec<String>,
+    #[serde(default)]
+    default_summary_format: Option<String>,
+    #[serde(default)]
+    default_agenda: Vec<AgendaTemplate>,
 }
 
 impl From<Fields> for MeetingType {
@@ -83,6 +138,8 @@ impl From<Fields> for MeetingType {
             fields.alert_rules,
             fields.summary_sections,
         )
+        .with_default_summary_format(fields.default_summary_format.as_deref())
+        .with_default_agenda(fields.default_agenda)
     }
 }
 
@@ -94,17 +151,26 @@ impl Default for MeetingType {
 }
 
 /// The built-in types' IDs, in the order the type picker lists them.
-const BUILT_IN: [&str; 4] = ["general", "one-on-one", "hr-conversation", "sales-call"];
+const BUILT_IN: [&str; 7] = [
+    "general",
+    "one-on-one",
+    "hr-conversation",
+    "sales-call",
+    "interview",
+    "team-sync",
+    "project-review",
+];
 
 impl MeetingType {
     /// At most this many characters in a name; this many look-for kinds,
-    /// alert rules and summary sections; this many characters in a
-    /// section's heading.
+    /// alert rules, summary sections and starter agenda items; this many
+    /// characters in a section's heading.
     pub const MAX_NAME: usize = 60;
     pub const MAX_LOOK_FOR: usize = 8;
     pub const MAX_RULES: usize = 8;
     pub const MAX_SECTIONS: usize = 8;
     pub const MAX_SECTION: usize = 60;
+    pub const MAX_AGENDA: usize = 12;
 
     /// A type cut to the limits: runs of whitespace become one space and
     /// text is cut as each part's own `new` cuts it; a kind without a name,
@@ -150,7 +216,43 @@ impl MeetingType {
             look_for,
             alert_rules,
             summary_sections,
+            default_summary_format: None,
+            default_agenda: Vec::new(),
         }
+    }
+
+    /// Sets the type's default summary format ID, normalizing blank values to
+    /// `None`.
+    pub fn with_default_summary_format(mut self, format: Option<&str>) -> MeetingType {
+        self.default_summary_format = format
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self
+    }
+
+    /// Sets the type's starter agenda, normalizing each item, dropping blank
+    /// topics, and capping at [`Self::MAX_AGENDA`].
+    pub fn with_default_agenda(mut self, agenda: Vec<AgendaTemplate>) -> MeetingType {
+        self.default_agenda = agenda
+            .iter()
+            .map(|item| AgendaTemplate::new(&item.topic, item.done_when.as_deref()))
+            .filter(|item| !item.topic.is_empty())
+            .take(Self::MAX_AGENDA)
+            .collect();
+        self
+    }
+
+    /// A fresh custom meeting type with a new UUID, named `"Untitled type"`,
+    /// with empty slots and no default summary format or starter agenda.
+    pub fn new_blank() -> MeetingType {
+        MeetingType::new(
+            Uuid::new_v4().to_string(),
+            "Untitled type",
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
     }
 
     /// The built-in types, in the order the type picker lists them.
@@ -267,6 +369,92 @@ impl MeetingType {
                 ],
                 &["The prospect", "Needs", "Fit", "Next steps"],
             ),
+            "interview" => (
+                "interview",
+                "Interview",
+                vec![
+                    kind(
+                        "Strength",
+                        "Evidence of a skill, judgment, or experience that fits the role.",
+                    ),
+                    kind(
+                        "Concern",
+                        "A gap, inconsistency, or risk raised about the candidate's fit.",
+                    ),
+                    kind(
+                        "Candidate question",
+                        "A question the candidate asks about the role, team, or terms.",
+                    ),
+                ],
+                vec![
+                    rule(
+                        "Compensation",
+                        "the candidate asks about salary, equity, or benefits",
+                    ),
+                    rule(
+                        "Timeline",
+                        "the candidate mentions another offer, deadline, or competing process",
+                    ),
+                ],
+                &[
+                    "Role and background",
+                    "Key signals",
+                    "Concerns",
+                    "Recommendation and next steps",
+                ],
+            ),
+            "team-sync" => (
+                "team-sync",
+                "Team sync",
+                vec![
+                    kind(
+                        "Blocker",
+                        "Something stopping work from moving forward or waiting on another person or team.",
+                    ),
+                    kind(
+                        "Milestone",
+                        "A target date, launch, or delivery checkpoint the team commits to or adjusts.",
+                    ),
+                ],
+                vec![
+                    rule(
+                        "Blocker",
+                        "someone says they are blocked or waiting on another team",
+                    ),
+                    rule("Slip", "someone says a deadline or target date will slip"),
+                ],
+                &[
+                    "Updates",
+                    "Blockers and dependencies",
+                    "Priorities",
+                    "Next steps",
+                ],
+            ),
+            "project-review" => (
+                "project-review",
+                "Project review",
+                vec![
+                    kind(
+                        "Scope change",
+                        "An addition, cut, or change to what the project will deliver.",
+                    ),
+                    kind(
+                        "Lesson learned",
+                        "Something that went well or poorly and should be repeated or changed next time.",
+                    ),
+                ],
+                vec![
+                    rule(
+                        "Scope creep",
+                        "someone proposes adding work outside the agreed scope",
+                    ),
+                    rule(
+                        "Timeline risk",
+                        "someone raises a risk to the launch or delivery date",
+                    ),
+                ],
+                &["Status", "What went well", "Issues and risks", "Next steps"],
+            ),
             _ => ("general", "General", Vec::new(), Vec::new(), &[]),
         };
         MeetingType {
@@ -275,6 +463,8 @@ impl MeetingType {
             look_for,
             alert_rules,
             summary_sections: sections.iter().map(|s| s.to_string()).collect(),
+            default_summary_format: None,
+            default_agenda: Vec::new(),
         }
     }
 
@@ -292,6 +482,8 @@ impl MeetingType {
             self.alert_rules.clone(),
             self.summary_sections.clone(),
         )
+        .with_default_summary_format(self.default_summary_format.as_deref())
+        .with_default_agenda(self.default_agenda.clone())
     }
 }
 
@@ -449,5 +641,200 @@ mod tests {
         );
         let ids: Vec<String> = MeetingType::built_in().into_iter().map(|t| t.id).collect();
         assert_eq!(ids, BUILT_IN);
+    }
+
+    #[test]
+    fn new_blank_creates_an_empty_editable_type_with_fresh_id() {
+        let a = MeetingType::new_blank();
+        let b = MeetingType::new_blank();
+        assert_ne!(a.id, b.id);
+        assert!(!a.is_built_in());
+        assert_eq!(a.name, "Untitled type");
+        assert!(a.look_for.is_empty());
+        assert!(a.alert_rules.is_empty());
+        assert!(a.summary_sections.is_empty());
+        assert_eq!(a.default_summary_format, None);
+        assert!(a.default_agenda.is_empty());
+    }
+
+    #[test]
+    fn template_fields_normalize_clamp_and_stay_backwards_compatible() {
+        let long = "z".repeat(300);
+        let mut agenda = vec![
+            AgendaTemplate::new("  ", Some("dropped")),
+            AgendaTemplate::new("  Kickoff   goals  ", Some("  agreed   scope  ")),
+            AgendaTemplate::new(&long, Some(&long)),
+            AgendaTemplate::new("Wrap up", Some("   ")),
+        ];
+        agenda.extend((0..15).map(|n| AgendaTemplate::new(&format!("Topic {n}"), None)));
+        let kind = own()
+            .with_default_summary_format(Some("  detailed  "))
+            .with_default_agenda(agenda);
+        assert_eq!(kind.default_summary_format.as_deref(), Some("detailed"));
+        assert_eq!(kind.default_agenda.len(), MeetingType::MAX_AGENDA);
+        assert_eq!(kind.default_agenda[0].topic, "Kickoff goals");
+        assert_eq!(
+            kind.default_agenda[0].done_when.as_deref(),
+            Some("agreed scope")
+        );
+        assert_eq!(
+            kind.default_agenda[1].topic.chars().count(),
+            AgendaTemplate::MAX_TOPIC
+        );
+        assert_eq!(
+            kind.default_agenda[1]
+                .done_when
+                .as_ref()
+                .unwrap()
+                .chars()
+                .count(),
+            AgendaTemplate::MAX_DONE_WHEN
+        );
+        assert_eq!(kind.default_agenda[2].topic, "Wrap up");
+        assert_eq!(kind.default_agenda[2].done_when, None);
+
+        // Duplicate carries template fields.
+        let copy = kind.duplicate();
+        assert_eq!(copy.default_summary_format, kind.default_summary_format);
+        assert_eq!(copy.default_agenda, kind.default_agenda);
+
+        // Blank default summary format normalizes to None and is omitted from JSON.
+        let blank_fmt = own().with_default_summary_format(Some("   "));
+        assert_eq!(blank_fmt.default_summary_format, None);
+        let json = serde_json::to_value(&blank_fmt).unwrap();
+        assert!(json.get("default_summary_format").is_none());
+        assert!(json.get("default_agenda").is_none());
+
+        // Old JSON without the new fields deserializes cleanly.
+        let legacy: MeetingType = serde_json::from_str(
+            r#"{"id":"legacy-1","name":"Legacy","look_for":[],"alert_rules":[],"summary_sections":["Overview"]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.default_summary_format, None);
+        assert!(legacy.default_agenda.is_empty());
+
+        // Hand-edited JSON with blank format and oversized agenda normalizes on read.
+        let raw = serde_json::json!({
+            "id": "edited-1",
+            "name": "Edited",
+            "default_summary_format": "  brief ",
+            "default_agenda": [
+                {"topic": "   ", "done_when": "ignored"},
+                {"topic": long, "done_when": "   "}
+            ]
+        });
+        let read: MeetingType = serde_json::from_value(raw).unwrap();
+        assert_eq!(read.default_summary_format.as_deref(), Some("brief"));
+        assert_eq!(read.default_agenda.len(), 1);
+        assert_eq!(
+            read.default_agenda[0].topic.chars().count(),
+            AgendaTemplate::MAX_TOPIC
+        );
+        assert_eq!(read.default_agenda[0].done_when, None);
+    }
+
+    #[test]
+    fn new_built_in_types_fill_all_slots_and_serialize_by_id() {
+        let interview = MeetingType::from_id("interview");
+        assert!(interview.is_built_in());
+        assert_eq!(interview.name, "Interview");
+        assert_eq!(
+            interview
+                .look_for
+                .iter()
+                .map(|k| k.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Strength", "Concern", "Candidate question"]
+        );
+        assert_eq!(
+            interview
+                .alert_rules
+                .iter()
+                .map(|r| (r.name.as_str(), r.level))
+                .collect::<Vec<_>>(),
+            [("Compensation", Level::Normal), ("Timeline", Level::Normal)]
+        );
+        assert_eq!(
+            interview.summary_sections,
+            [
+                "Role and background",
+                "Key signals",
+                "Concerns",
+                "Recommendation and next steps",
+            ]
+        );
+
+        let sync = MeetingType::from_id("team-sync");
+        assert!(sync.is_built_in());
+        assert_eq!(sync.name, "Team sync");
+        assert_eq!(
+            sync.look_for
+                .iter()
+                .map(|k| k.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Blocker", "Milestone"]
+        );
+        assert_eq!(
+            sync.alert_rules
+                .iter()
+                .map(|r| (r.name.as_str(), r.level))
+                .collect::<Vec<_>>(),
+            [("Blocker", Level::Normal), ("Slip", Level::Normal)]
+        );
+        assert_eq!(
+            sync.summary_sections,
+            [
+                "Updates",
+                "Blockers and dependencies",
+                "Priorities",
+                "Next steps",
+            ]
+        );
+
+        let review = MeetingType::from_id("project-review");
+        assert!(review.is_built_in());
+        assert_eq!(review.name, "Project review");
+        assert_eq!(
+            review
+                .look_for
+                .iter()
+                .map(|k| k.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Scope change", "Lesson learned"]
+        );
+        assert_eq!(
+            review
+                .alert_rules
+                .iter()
+                .map(|r| (r.name.as_str(), r.level))
+                .collect::<Vec<_>>(),
+            [
+                ("Scope creep", Level::Normal),
+                ("Timeline risk", Level::Normal)
+            ]
+        );
+        assert_eq!(
+            review.summary_sections,
+            ["Status", "What went well", "Issues and risks", "Next steps"]
+        );
+
+        // Built-ins serialize by ID in stored format.
+        #[derive(Serialize, Deserialize, PartialEq, Debug)]
+        struct Holder {
+            #[serde(with = "stored")]
+            kind: MeetingType,
+        }
+        for id in ["interview", "team-sync", "project-review"] {
+            let holder = Holder {
+                kind: MeetingType::from_id(id),
+            };
+            assert_eq!(
+                serde_json::to_value(&holder).unwrap(),
+                serde_json::json!({"kind": id})
+            );
+            let roundtrip: Holder =
+                serde_json::from_value(serde_json::json!({"kind": id})).unwrap();
+            assert_eq!(roundtrip.kind, MeetingType::from_id(id));
+        }
     }
 }
