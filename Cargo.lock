@@ -47,7 +47,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "attune-agents"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-asr",
  "attune-core",
@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "attune-app"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-agents",
  "attune-asr",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "attune-asr"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-audio",
  "attune-core",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "attune-audio"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-core",
  "block2",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "attune-cli"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-asr",
  "attune-core",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "attune-core"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "dirs",
  "hound",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "attune-diar"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-asr",
  "attune-core",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "attune-quality"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "attune-asr",
  "attune-audio",
