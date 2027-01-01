@@ -250,6 +250,73 @@ fn settings_without_a_releases_feed_shows_no_update_switch() {
 }
 
 #[test]
+fn settings_call_notice_toggle_and_text_save_after_draft_delay() {
+    use attune_app::settings::{CallNoticePrefs, DEFAULT_CALL_NOTICE, FILE, Settings};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(FILE);
+    let prefs = CallNoticePrefs::saved_in(path.clone());
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_call_notice(prefs.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+
+    // Off by default: switch and help icon show, text input is hidden.
+    assert!(!rt.state.call_notice_enabled());
+    assert!(rt.find(keys::CALL_NOTICE).is_some());
+    assert!(rt.find("settings-call-notice-help").is_some());
+    assert!(rt.find(keys::CALL_NOTICE_TEXT).is_none());
+    assert!(
+        texts(&rt).contains(&"Copy meeting notice when recording a call".to_string()),
+        "switch row title"
+    );
+
+    // Turning it on saves immediately and reveals the editable notice field.
+    press(&mut rt, keys::CALL_NOTICE);
+    assert!(rt.state.call_notice_enabled());
+    assert!(prefs.enabled());
+    assert_eq!(Settings::load(&path).copy_call_notice, Some(true));
+    assert!(rt.find(keys::CALL_NOTICE_TEXT).is_some());
+
+    // Editing the notice text saves after DRAFT_DELAY (250 ms).
+    press(&mut rt, keys::CALL_NOTICE_TEXT);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::End,
+        mods: Default::default(),
+    });
+    type_text(&mut rt, " Thanks!  ");
+    // Advance past DRAFT_DELAY (30 frames at 1/120s = 250ms, run twice for margin).
+    frames(&mut rt);
+    frames(&mut rt);
+    let expected = format!("{DEFAULT_CALL_NOTICE} Thanks!");
+    assert_eq!(prefs.resolved_text(), expected);
+    assert_eq!(
+        Settings::load(&path).call_notice_text.as_deref(),
+        Some(expected.as_str())
+    );
+
+    // Without with_call_notice (non-macOS), neither switch nor input shows.
+    let (session2, _commands2) = SessionHandle::detached(Publisher::new());
+    let rt2 = offscreen::runtime_of(
+        SettingsUi::new(session2),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    assert!(rt2.find(keys::CALL_NOTICE).is_none());
+    assert!(rt2.find(keys::CALL_NOTICE_TEXT).is_none());
+    assert_eq!(
+        CallNoticePrefs::default().resolved_text(),
+        DEFAULT_CALL_NOTICE
+    );
+}
+
+#[test]
 fn settings_general_toggles_live_map_display_alerts_and_launch_at_login() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join(attune_app::settings::FILE);

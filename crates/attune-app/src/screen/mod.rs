@@ -670,6 +670,9 @@ pub struct Ui {
     /// Which other apps the next meeting records, where there is a choice
     /// (macOS). Picking one runs the view again, as any handler does.
     capture: Option<CaptureChoice>,
+    /// The session phase last seen in `took_snapshot`, to detect transitions
+    /// into `Phase::Recording` without firing on Resume (`Paused -> Recording`).
+    last_phase: Phase,
     /// The library thread, to hear from and send speaker edits to.
     library: Option<Library>,
     /// The library as last published.
@@ -964,6 +967,7 @@ impl Ui {
         session: Option<SessionHandle>,
         meters: Meters,
     ) -> Self {
+        let last_phase = snapshot.phase.clone();
         let mut ui = Ui {
             snapshot,
             session,
@@ -981,6 +985,7 @@ impl Ui {
             marks: Cell::default(),
             probe: None,
             capture: None,
+            last_phase,
             library: None,
             catalog: Arc::default(),
             calendar: Calendar::system(),
@@ -1493,7 +1498,10 @@ impl Ui {
         let Some(opens) = clicked.or_else(|| self.notified.take()) else {
             return false;
         };
-        if !self.catalog.loaded && self.catalog.meeting(opens.meeting).is_none() {
+        if opens.pass != crate::notify::Pass::CallNotice
+            && !self.catalog.loaded
+            && self.catalog.meeting(opens.meeting).is_none()
+        {
             self.notified = Some(opens);
             return false;
         }
@@ -1502,9 +1510,12 @@ impl Ui {
     }
 
     /// A click on a notification: the window comes forward on the
-    /// meeting, at the Summary tab for its outcomes.
+    /// meeting, at the Summary tab for its outcomes, or on the live meeting
+    /// page for a call recording notice.
     fn open_notified(&mut self, opens: crate::notify::Opens) {
-        if self.catalog.meeting(opens.meeting).is_some() {
+        if opens.pass == crate::notify::Pass::CallNotice {
+            self.page = Page::Live;
+        } else if self.catalog.meeting(opens.meeting).is_some() {
             self.open_meeting(opens.meeting, None);
             if let Some(tab) = opens.tab() {
                 self.intelligence.saved_tab = tab;
@@ -2254,6 +2265,15 @@ impl Ui {
 
     /// The talk on the beam and the passages shown follow a new snapshot.
     fn took_snapshot(&mut self) {
+        let prev_phase = std::mem::replace(&mut self.last_phase, self.snapshot.phase.clone());
+        if self.snapshot.phase == Phase::Recording
+            && !matches!(prev_phase, Phase::Recording | Phase::Paused)
+            && self.capture() == Some(SystemAudio::AllApps)
+            && let Some(notifier) = &mut self.notifier
+        {
+            let meeting = self.snapshot.meeting.unwrap_or_default();
+            notifier.notify_call_notice(meeting);
+        }
         if self.snapshot.phase.is_active() {
             // A new or continued recording is under way: open it once it stops.
             self.opened_after_stop = None;

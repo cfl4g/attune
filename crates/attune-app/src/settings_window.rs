@@ -133,6 +133,10 @@ pub mod keys {
     pub const ALERT_NOTIFICATIONS: &str = "settings-alert-notifications";
     /// Offer to record when joining a call.
     pub const DETECT_CALLS: &str = "settings-detect-calls";
+    /// Copy a disclosure notice to the clipboard when recording a call.
+    pub const CALL_NOTICE: &str = "settings-call-notice";
+    /// Editable call recording disclosure notice text.
+    pub const CALL_NOTICE_TEXT: &str = "settings-call-notice-text";
     /// Enable Live Map by default for new meetings.
     pub const LIVE_MAP_DEFAULT: &str = "settings-live-map-default";
     /// Launch Attune at login.
@@ -346,6 +350,11 @@ pub struct SettingsUi {
     alert_notifications: crate::notify::Setting,
     /// Whether background call detection is on, shared with the watcher.
     detect_calls: crate::call_watch::Setting,
+    /// Opt-in call recording disclosure notice (macOS only in the live app).
+    call_notice: Option<crate::settings::CallNoticePrefs>,
+    /// Call recording notice message as edited in General › Recording.
+    call_notice_text: TextEdit,
+    call_notice_typed_since: Option<f64>,
     /// Default Live Map setting, shared with the new-meeting card.
     next: crate::next::NextMeeting,
     /// Transcript display preferences, shared with the main window.
@@ -429,6 +438,21 @@ impl SettingsUi {
     /// Whether background call detection is on.
     pub fn detect_calls(&self) -> bool {
         self.detect_calls.on()
+    }
+
+    /// Shows and sets the opt-in call recording disclosure notice.
+    pub fn with_call_notice(mut self, prefs: crate::settings::CallNoticePrefs) -> Self {
+        self.call_notice_text = TextEdit::new(prefs.resolved_text());
+        self.call_notice_typed_since = None;
+        self.call_notice = Some(prefs);
+        self
+    }
+
+    /// Whether copying the call recording notice is enabled.
+    pub fn call_notice_enabled(&self) -> bool {
+        self.call_notice
+            .as_ref()
+            .is_some_and(crate::settings::CallNoticePrefs::enabled)
     }
 
     /// Shows and sets whether live alert notifications are on.
@@ -648,6 +672,14 @@ impl SettingsUi {
         self.labs.set_user_name(&self.user_name.text);
     }
 
+    /// Saves the call recording notice as typed now, when it differs.
+    fn save_call_notice_text(&mut self) {
+        self.call_notice_typed_since = None;
+        if let Some(prefs) = &self.call_notice {
+            prefs.set_text(&self.call_notice_text.text);
+        }
+    }
+
     /// Saves typed text once typing paused for [`DRAFT_DELAY`]. From
     /// `poll`.
     fn save_typing(&mut self, clock: f64, tx: &mut Tx) {
@@ -679,6 +711,20 @@ impl SettingsUi {
                 self.save_user_name();
             } else {
                 tx.wake_after(Duration::from_secs_f64(DRAFT_DELAY - (clock - since)));
+            }
+        }
+        if let Some(prefs) = &self.call_notice {
+            let resolved = crate::settings::normalize_call_notice(&self.call_notice_text.text)
+                .unwrap_or_else(|| crate::settings::DEFAULT_CALL_NOTICE.to_string());
+            if resolved == prefs.resolved_text() {
+                self.call_notice_typed_since = None;
+            } else {
+                let since = *self.call_notice_typed_since.get_or_insert(clock);
+                if clock - since >= DRAFT_DELAY {
+                    self.save_call_notice_text();
+                } else {
+                    tx.wake_after(Duration::from_secs_f64(DRAFT_DELAY - (clock - since)));
+                }
             }
         }
     }
@@ -762,6 +808,9 @@ impl SettingsUi {
             notifications: crate::notify::Setting::default(),
             alert_notifications: crate::notify::Setting::default(),
             detect_calls: crate::call_watch::Setting::default(),
+            call_notice: None,
+            call_notice_text: TextEdit::default(),
+            call_notice_typed_since: None,
             next: crate::next::NextMeeting::default(),
             display: crate::settings::DisplayPrefs::default(),
             labs: crate::settings::LabsPrefs::default(),
@@ -1922,6 +1971,41 @@ fn general(ui: &SettingsUi, p: Paint) -> El {
             },
         ),
     ];
+    if let Some(call_notice) = &ui.call_notice {
+        let on = call_notice.enabled();
+        let mut row_el = col().w_full().child(switch_row(
+            p,
+            &icons::OUTLINE_COPY,
+            "Copy meeting notice when recording a call",
+            on,
+            keys::CALL_NOTICE,
+            Some((
+                "When a Call recording starts, Attune copies this notice to the \
+                 clipboard and posts a notification reminding you to paste it in \
+                 the meeting chat.",
+                "settings-call-notice-help",
+            )),
+            |ui: &mut SettingsUi| {
+                if let Some(call_notice) = &ui.call_notice {
+                    call_notice.set_enabled(!call_notice.enabled());
+                }
+            },
+        ));
+        if on {
+            row_el = row_el.child(
+                row().w_full().pl(48.0).pr(16.0).pb(12.0).child(
+                    TextInput::new(&ui.call_notice_text)
+                        .label("Meeting notice")
+                        .placeholder(crate::settings::DEFAULT_CALL_NOTICE)
+                        .width(None)
+                        .on_edit(|ui: &mut SettingsUi| &mut ui.call_notice_text)
+                        .build(p.k)
+                        .key(keys::CALL_NOTICE_TEXT),
+                ),
+            );
+        }
+        recording_rows.push(row_el);
+    }
     if let Some(login) = &ui.launch_at_login {
         let on = login.is_enabled();
         recording_rows.push(switch_row(

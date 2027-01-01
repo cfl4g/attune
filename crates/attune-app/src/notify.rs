@@ -54,7 +54,7 @@ use rune::Waker;
 use uuid::Uuid;
 
 use crate::screen::Tab;
-use crate::settings::Settings;
+use crate::settings::{CallNoticePrefs, Settings};
 
 /// Which of a meeting's passes ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,6 +65,8 @@ pub enum Pass {
     Outcomes,
     /// A live alert rule that fired while Attune was in the background.
     Alert,
+    /// A call recording disclosure notice copied to the clipboard on Call start.
+    CallNotice,
 }
 
 impl Pass {
@@ -73,6 +75,7 @@ impl Pass {
             Pass::Transcript => "transcript",
             Pass::Outcomes => "outcomes",
             Pass::Alert => "alert",
+            Pass::CallNotice => "call-notice",
         }
     }
 }
@@ -89,7 +92,7 @@ impl Opens {
     /// a live alert, none for the transcript, which is the page itself.
     pub fn tab(self) -> Option<Tab> {
         match self.pass {
-            Pass::Transcript => None,
+            Pass::Transcript | Pass::CallNotice => None,
             Pass::Outcomes => Some(Tab::Summary),
             Pass::Alert => Some(Tab::Alerts),
         }
@@ -111,6 +114,7 @@ impl Opens {
             "transcript" => Pass::Transcript,
             "outcomes" => Pass::Outcomes,
             "alert" => Pass::Alert,
+            "call-notice" => Pass::CallNotice,
             _ => return None,
         };
         Some(Opens { meeting, pass })
@@ -140,7 +144,7 @@ impl Notice {
             (Pass::Outcomes, Ended::Failed(reason)) => {
                 format!("The outcomes could not be written: {reason}.")
             }
-            (Pass::Alert, _) => String::new(),
+            (Pass::Alert | Pass::CallNotice, _) => String::new(),
         };
         Notice {
             id: format!("{}-{}", meeting.id.0, pass.id()),
@@ -177,6 +181,8 @@ pub trait Desktop {
     fn on_click(&mut self, click: Box<dyn Fn(Opens) + Send + Sync>);
     /// Shows `dock` on the Dock icon.
     fn show(&mut self, dock: Dock);
+    /// Copies `text` to the system clipboard without stealing focus.
+    fn copy(&mut self, text: &str);
 }
 
 /// Whether notifications are on: the Settings window's switch, which the
@@ -330,6 +336,7 @@ pub struct Notifier {
     desktop: Box<dyn Desktop>,
     setting: Setting,
     alert_setting: Setting,
+    call_notice: Option<CallNoticePrefs>,
     /// Each listed meeting's passes as last read.
     stages: HashMap<MeetingId, (Stage, Stage)>,
     /// What the last `poll` read: the library's and the final pass's
@@ -364,6 +371,7 @@ impl Notifier {
             desktop,
             setting,
             alert_setting: Setting::default(),
+            call_notice: None,
             stages: HashMap::new(),
             read: None,
             unseen: HashSet::new(),
@@ -379,6 +387,12 @@ impl Notifier {
     /// Uses `setting` to gate live alert notifications while unfocused.
     pub fn with_alert_setting(mut self, setting: Setting) -> Self {
         self.alert_setting = setting;
+        self
+    }
+
+    /// Uses `prefs` to copy and notify on Call recording start.
+    pub fn with_call_notice(mut self, prefs: CallNoticePrefs) -> Self {
+        self.call_notice = Some(prefs);
         self
     }
 
@@ -405,6 +419,10 @@ impl Notifier {
                     for notice in waiting {
                         let allowed_here = match notice.opens.pass {
                             Pass::Alert => self.alert_setting.on(),
+                            Pass::CallNotice => self
+                                .call_notice
+                                .as_ref()
+                                .is_some_and(CallNoticePrefs::enabled),
                             Pass::Transcript | Pass::Outcomes => {
                                 self.setting.on() && looking_at != Some(notice.opens.meeting)
                             }
@@ -504,6 +522,29 @@ impl Notifier {
             opens: Opens {
                 meeting,
                 pass: Pass::Alert,
+            },
+        });
+    }
+
+    /// Copies the call recording disclosure notice to the clipboard without
+    /// stealing focus and posts a silent reminder notification, even when the
+    /// main window is focused. Does nothing when the feature toggle is off.
+    pub fn notify_call_notice(&mut self, meeting: MeetingId) {
+        let Some(prefs) = &self.call_notice else {
+            return;
+        };
+        if !prefs.enabled() {
+            return;
+        }
+        let text = prefs.resolved_text();
+        self.desktop.copy(&text);
+        self.queue(Notice {
+            id: format!("{}-{}", meeting.0, Pass::CallNotice.id()),
+            title: "Meeting notice copied".to_string(),
+            body: "Press ⌘V to paste it in the meeting chat.".to_string(),
+            opens: Opens {
+                meeting,
+                pass: Pass::CallNotice,
             },
         });
     }

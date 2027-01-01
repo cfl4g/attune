@@ -341,11 +341,24 @@ fn main() -> ExitCode {
             .map_or_else(call_watch::Setting::default, call_watch::Setting::saved_in),
         _ => call_watch::Setting::new(false),
     };
+    let call_notice = if cfg!(target_os = "macos") {
+        Some(match &mode {
+            Mode::Live => settings::path().map_or_else(
+                settings::CallNoticePrefs::default,
+                settings::CallNoticePrefs::saved_in,
+            ),
+            _ => settings::CallNoticePrefs::default(),
+        })
+    } else {
+        None
+    };
     if let (Mode::Live, Some(_), Some(desktop)) = (&mode, &library, shell::desktop()) {
-        ui = ui.with_notifier(
-            Notifier::new(desktop, notifications.clone())
-                .with_alert_setting(alert_notifications.clone()),
-        );
+        let mut notifier = Notifier::new(desktop, notifications.clone())
+            .with_alert_setting(alert_notifications.clone());
+        if let Some(call_notice) = call_notice.clone() {
+            notifier = notifier.with_call_notice(call_notice);
+        }
+        ui = ui.with_notifier(notifier);
     }
     if let Some(downloads) = downloads.clone() {
         ui = ui.with_downloads(downloads);
@@ -605,6 +618,9 @@ fn main() -> ExitCode {
                     .with_rules(own_rules)
                     .with_terms(terms)
                     .with_engines(choices, downloads.clone());
+                if let Some(call_notice) = call_notice {
+                    ui = ui.with_call_notice(call_notice);
+                }
                 if let Some(dir) = meetings_dir {
                     ui = ui.with_meetings_dir(dir);
                 }

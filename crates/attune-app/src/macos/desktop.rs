@@ -24,8 +24,8 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2_app_kit::{
-    NSApplication, NSBox, NSBoxType, NSColor, NSImageScaling, NSImageView, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSTitlePosition,
+    NSApplication, NSBox, NSBoxType, NSColor, NSImageScaling, NSImageView, NSPasteboard,
+    NSPasteboardTypeString, NSProgressIndicator, NSProgressIndicatorStyle, NSTitlePosition,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -162,5 +162,14 @@ impl Desktop for MacDesktop {
             None => tile.setContentView(None),
         }
         tile.display();
+    }
+
+    fn copy(&mut self, text: &str) {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        pasteboard.clearContents();
+        let value = NSString::from_str(text);
+        // SAFETY: `NSPasteboardTypeString` is an immutable AppKit string constant.
+        let string_type = unsafe { NSPasteboardTypeString };
+        pasteboard.setString_forType(&value, string_type);
     }
 }
