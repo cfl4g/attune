@@ -183,9 +183,9 @@ nextest the script falls back to `cargo test` and says so. Install the tools wit
 
 ## Before a change is merged
 
-A merge requires a passing `signoff/macos` status on Forgejo plus the Linux and Windows
-jobs on GitHub (`Quick checks (Linux)`, `Linux GPU and goldens`, `Linux speech and
-speaker models`, and `Windows`).
+A merge requires a passing `signoff/macos` status on Forgejo (`scripts/signoff` on
+that exact commit). Branch pushes run `Quick checks (Linux)` on GitHub as early
+information, and a merge does not wait for GitHub.
 
 - Finish your edits, commit them, push the branch once, and run `scripts/signoff` on
   that pushed commit as the last step. `scripts/signoff` runs `scripts/check` itself,
@@ -202,14 +202,18 @@ speaker models`, and `Windows`).
   scripts/signoff --check            # check HEAD
   scripts/signoff --check <commit>   # check a specific commit
   ```
+- After merging, the full Linux and Windows jobs (`Quick checks (Linux)`,
+  `Linux GPU and goldens`, `Linux speech and speaker models`, and `Windows`) run on
+  `main`. A newer push cancels an in-progress push run on `main` so back-to-back
+  merges test together. Whoever merges checks the `main` run afterwards and fixes or
+  reverts any failure before merging anything else.
 - Do not wait for the hosted macOS job on GitHub, and do not dispatch extra CI runs
-  for a commit that is already running or has passed. After a fast-forward merge,
-  `main` skips rerunning Linux and Windows when that exact commit already passed them.
-- Docs-only changes (touching only `README.md`, `AGENTS.md`, or documentation and image
-  files under `docs/`, compared against `main`) run `Quick checks (Linux)` only and do
-  not need a macOS signoff. Any file that is compiled in, packaged, or read by a test
-  (including `LICENSE`, `THIRD_PARTY_NOTICES.md`, `notices/`, `crates/`, and `vendor/`)
-  is not docs-only.
+  by default. For a change likely to break Linux or Windows (platform code, build
+  scripts, native dependencies, or packaging), you may dispatch `ci.yml` on the branch
+  once before merging.
+- Docs-only changes (touching only documentation such as `README.md`, `AGENTS.md`, or
+  files under `docs/`, and no file compiled in, packaged, or read by a test) do not
+  need a macOS signoff.
 - On a machine that is not a Mac, or without Forgejo credentials (`tea` login or
   `FORGEJO_TOKEN`), leave `scripts/signoff` to someone with a Mac and say so in the
   handoff.
@@ -293,30 +297,32 @@ checks (`crates/attune-app/tests/updates.rs` runs the check against a fake feed)
 ### Cutting a release
 
 Forgejo (`https://git.g0nz.com/cfl4g/attune`) is the source of truth for PRs and merges
-and push-mirrors to GitHub (`cfl4g/attune`). `.github/workflows/ci.yml` (driven by
-`scripts/ci-decide.py`) runs the Linux and Windows jobs on mirrored branches (or
-`Quick checks (Linux)` only for docs-only changes compared against `main`), skips
-rerunning on `main` when that exact commit already passed those jobs (running them if
-the commit has not passed or the lookup fails), and runs the hosted `macOS` job
-nightly when `main` changed since the last passing hosted macOS run as well as on
-manual `workflow_dispatch` (full matrix by default, or `macos_only=true`). Pushing a
-tag `v<version>` mirrors to GitHub and runs `.github/workflows/release.yml` to verify
-hosted `macOS tests` (skipped if that exact commit already passed hosted macOS CI),
-build and package the macOS DMG (`scripts/package-app.sh`), Linux x86_64 tarball
-(`scripts/package-linux.sh`), and Windows x86_64 MSI (`scripts/package-windows.ps1`),
-and publish the release once the builds and hosted macOS tests succeed. Dispatching
-`release.yml` manually (`workflow_dispatch`) builds downloadable artifacts without
-running the pre-release macOS test job or publishing a release.
+and push-mirrors to GitHub (`cfl4g/attune`). `.github/workflows/ci.yml` runs
+`Quick checks (Linux)` on mirrored branch pushes, runs all four Linux and Windows jobs
+on `main` pushes (a newer push replaces an in-progress push run), runs the hosted
+`macOS` job nightly when `main` changed since the last passing hosted macOS run
+(`scripts/ci-decide.py --mode nightly-macos`), and runs the full matrix on manual
+`workflow_dispatch` (or `macos_only=true`). Pushing a tag `v<version>` mirrors to
+GitHub and runs `.github/workflows/release.yml`, which verifies that the exact release
+commit passed all four Linux and Windows jobs in `ci.yml` (`scripts/ci-decide.py
+--mode release-gate`), runs hosted `macOS tests` unless that exact commit already
+passed hosted macOS CI, builds and packages the macOS DMG (`scripts/package-app.sh`),
+Linux x86_64 tarball (`scripts/package-linux.sh`), and Windows x86_64 MSI
+(`scripts/package-windows.ps1`), and publishes the release only once all checks and
+builds succeed. Dispatching `release.yml` manually (`workflow_dispatch`) builds
+downloadable artifacts without running the release CI check or pre-release macOS
+tests, and without publishing a release.
 
 1. Set `version` in `[workspace.package]` in `Cargo.toml`, run `cargo update --workspace`
    so `Cargo.lock` follows, push the PR branch, run `scripts/signoff` on a Mac
    (GitHub's `macos-15` runner skips hardware Metal tests via
-   `ATTUNE_SKIP_METAL_TESTS=1`), and merge it to `main` once Linux, Windows, and
-   `signoff/macos` pass.
-2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. A tag
-   with a `-` (`v0.2.0-rc.1`) is published as a prerelease, which the update check skips.
-   If you want the hosted macOS test pass finished before tagging, run `ci.yml` via
-   `workflow_dispatch` with `macos_only=true` on that commit first.
+   `ATTUNE_SKIP_METAL_TESTS=1`), and merge it to `main`.
+2. Wait for `main`'s Linux and Windows CI to pass on that exact commit (`main` must be
+   green before a release), and then tag that commit and push the tag:
+   `git tag v0.2.0 && git push origin v0.2.0`. A tag with a `-` (`v0.2.0-rc.1`) is
+   published as a prerelease, which the update check skips. If you want the hosted
+   macOS test pass finished before tagging, run `ci.yml` via `workflow_dispatch` with
+   `macos_only=true` on that commit first.
 
 The run stops before it builds when the tag does not name the version in `Cargo.toml`:
 the app reports that version, and the update check refuses a DMG whose app has another.

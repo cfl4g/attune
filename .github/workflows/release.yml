@@ -37,27 +37,27 @@ permissions:
   actions: read
 
 jobs:
-  macos-test-plan:
-    name: Select pre-release macOS tests
+  release-preflight:
+    name: Verify release CI
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      run_macos: ${{ steps.decide.outputs.run_macos }}
-      reason: ${{ steps.decide.outputs.reason }}
+      run_macos: ${{ steps.gate.outputs.run_macos }}
+      reason: ${{ steps.gate.outputs.reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Check whether hosted macOS tests already passed for this commit
-        id: decide
+      - name: Verify Linux and Windows CI passed and check hosted macOS status
+        id: gate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/ci-decide.py --mode release-macos
+        run: python3 scripts/ci-decide.py --mode release-gate
 
   macos-tests:
     name: macOS tests
-    needs: macos-test-plan
-    if: needs.macos-test-plan.outputs.run_macos == 'true'
+    needs: release-preflight
+    if: needs.release-preflight.outputs.run_macos == 'true'
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -411,20 +411,21 @@ jobs:
             ${{ env.MSI }}.sha256
 
   publish:
-    needs: [macos-test-plan, macos-tests, macos, linux, windows]
+    needs: [release-preflight, macos-tests, macos, linux, windows]
     # `!cancelled()` overrides GitHub Actions' implicit `success()` so `publish`
     # can run when `macos` is intentionally skipped in local mode or when
     # `macos-tests` is intentionally skipped because this exact commit already
-    # passed hosted macOS CI, while still refusing to run if any required build
-    # or test job failed, was cancelled, or was skipped unexpectedly.
+    # passed hosted macOS CI, while still refusing to run if Linux/Windows CI
+    # did not pass (`release-preflight`), or if any required build or test job
+    # failed, was cancelled, or was skipped unexpectedly.
     if: >-
       !cancelled() &&
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&
-      needs.macos-test-plan.result == 'success' &&
+      needs.release-preflight.result == 'success' &&
       (
-        (needs.macos-test-plan.outputs.run_macos == 'true' && needs.macos-tests.result == 'success') ||
-        (needs.macos-test-plan.outputs.run_macos == 'false' && needs.macos-tests.result == 'skipped')
+        (needs.release-preflight.outputs.run_macos == 'true' && needs.macos-tests.result == 'success') ||
+        (needs.release-preflight.outputs.run_macos == 'false' && needs.macos-tests.result == 'skipped')
       ) &&
       needs.linux.result == 'success' &&
       needs.windows.result == 'success' &&

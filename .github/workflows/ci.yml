@@ -1,16 +1,15 @@
 name: CI
 
 # Runs on the public GitHub repository mirrored from Forgejo.
-# Policy (decided by scripts/ci-decide.py):
-# - Non-main branch pushes run Linux and Windows jobs (or Quick checks only for
-#   strictly docs-only changes compared against main). Local macOS checks run
-#   via scripts/signoff on a real Mac before merging.
-# - Pushes to main skip jobs when that exact commit already passed them in
-#   ci.yml; otherwise (including on any API lookup error) they run.
-# - Nightly schedule runs the hosted macOS job if main changed since the last
-#   passing hosted macOS run.
-# - Manual workflow_dispatch runs the full matrix (or macOS only with
-#   macos_only=true).
+# Policy:
+# - Mirrored non-main branch pushes run Quick checks (Linux) as early signal.
+#   Local macOS checks run via scripts/signoff on a real Mac before merging.
+# - Pushes to main run all Linux and Windows jobs (a newer push replaces a run
+#   in progress so back-to-back merges test together).
+# - Nightly schedule runs the hosted macOS job only if main changed since the
+#   last passing hosted macOS run (decided by scripts/ci-decide.py).
+# - Manual workflow_dispatch runs Linux, Windows, and hosted macOS (or macOS
+#   only with macos_only=true).
 # Actions are pinned by commit SHA.
 
 on:
@@ -32,7 +31,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -40,40 +39,27 @@ env:
   NEXTEST_PROFILE: ci
 
 jobs:
-  plan:
-    name: Select CI jobs
+  nightly-macos-plan:
+    name: Select nightly macOS job
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      run_checks: ${{ steps.decide.outputs.run_checks }}
-      run_linux_gpu: ${{ steps.decide.outputs.run_linux_gpu }}
-      run_linux_model: ${{ steps.decide.outputs.run_linux_model }}
-      run_windows: ${{ steps.decide.outputs.run_windows }}
       run_macos: ${{ steps.decide.outputs.run_macos }}
-      docs_only: ${{ steps.decide.outputs.docs_only }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Decide which jobs to run
+      - name: Check whether main changed since the last passing hosted macOS run
         id: decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_EVENT_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-          MACOS_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_only == true }}
-        run: |
-          args=()
-          if [[ "$MACOS_ONLY" == true ]]; then
-            args+=(--macos-only)
-          fi
-          python3 scripts/ci-decide.py "${args[@]}"
+        run: python3 scripts/ci-decide.py --mode nightly-macos
 
   checks:
     name: Quick checks (Linux)
-    needs: plan
-    if: needs.plan.outputs.run_checks == 'true'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.macos_only != true)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -138,8 +124,7 @@ jobs:
 
   linux-gpu:
     name: Linux GPU and goldens
-    needs: plan
-    if: needs.plan.outputs.run_linux_gpu == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.macos_only != true)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -186,8 +171,7 @@ jobs:
 
   linux-model:
     name: Linux speech and speaker models
-    needs: plan
-    if: needs.plan.outputs.run_linux_model == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.macos_only != true)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -235,8 +219,16 @@ jobs:
 
   macos:
     name: macOS
-    needs: plan
-    if: needs.plan.outputs.run_macos == 'true'
+    needs: nightly-macos-plan
+    if: >-
+      always() && !cancelled() && (
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'schedule' &&
+          needs.nightly-macos-plan.result == 'success' &&
+          needs.nightly-macos-plan.outputs.run_macos == 'true'
+        )
+      )
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -289,8 +281,7 @@ jobs:
 
   windows:
     name: Windows
-    needs: plan
-    if: needs.plan.outputs.run_windows == 'true'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.macos_only != true)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
