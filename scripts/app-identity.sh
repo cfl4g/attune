@@ -55,6 +55,12 @@ attune_build_environment() {
     for attune_variable in $(compgen -e); do
         case "$attune_variable" in
             HOME | USER | LOGNAME | TMPDIR | TERM | LANG | LC_* | CARGO_HOME | RUSTUP_HOME | ATTUNE_*) ;;
+            # A dev bundle reuses the tests' debug build; keeping CI's dev
+            # profile and incremental settings avoids invalidating every
+            # crate's fingerprint while leaving release builds untouched.
+            CARGO_PROFILE_DEV_DEBUG | CARGO_INCREMENTAL)
+                [[ "${ATTUNE_BUILD_PROFILE:-release}" == dev ]] || unset "$attune_variable" 2>/dev/null || true
+                ;;
             *) unset "$attune_variable" 2>/dev/null || true ;;
         esac
     done
