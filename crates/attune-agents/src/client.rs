@@ -21,6 +21,7 @@ use attune_core::clock::Clock;
 use serde_json::{Map, Value, json};
 
 use crate::cancel::Cancel;
+use crate::catalog::BuiltInModel;
 use crate::error::ModelError;
 use crate::http::{self, Deadline};
 
@@ -48,6 +49,7 @@ pub struct Endpoint {
     address: SocketAddr,
     root: String,
     model: String,
+    built_in: bool,
 }
 
 impl Endpoint {
@@ -57,6 +59,7 @@ impl Endpoint {
             address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
             root: "/v1".into(),
             model: model.into(),
+            built_in: true,
         }
     }
 
@@ -108,6 +111,7 @@ impl Endpoint {
             address: SocketAddr::new(ip, port),
             root: path.trim_end_matches('/').into(),
             model: model.into(),
+            built_in: false,
         })
     }
 
@@ -166,14 +170,14 @@ impl ChatRequest {
     }
 
     /// The request body, as `LocalModelServer.complete` builds it.
-    fn body(&self, model: &str) -> Value {
+    fn body(&self, endpoint: &Endpoint) -> Value {
         let mut messages = Vec::new();
         if !self.instructions.is_empty() {
             messages.push(json!({"role": "system", "content": self.instructions}));
         }
         messages.push(json!({"role": "user", "content": self.input}));
         let mut body = json!({
-            "model": model,
+            "model": endpoint.model,
             "messages": messages,
             "temperature": 0,
             // Mild repetition penalty keeps greedy decoding from locking into
@@ -190,6 +194,13 @@ impl ChatRequest {
             // long prompt on a busy GPU is not taken for a silent server.
             "return_progress": true,
         });
+        if !self.thinking && endpoint.built_in && BuiltInModel::named(&endpoint.model).is_some() {
+            // llama-server's Gemma 4 grammar still allows a thought block when
+            // `enable_thinking` is false; zeroing the reasoning token budget
+            // prevents short json_schema replies from spending all tokens on
+            // reasoning and returning empty content with finish_reason=length.
+            body["reasoning_budget_tokens"] = json!(0);
+        }
         if let Some(schema) = &self.schema {
             body["response_format"] = json!({
                 "type": "json_schema",
@@ -327,7 +338,7 @@ impl Client {
         cancel: &Cancel,
         partial: &mut dyn FnMut(&str),
     ) -> Result<ChatReply, ModelError> {
-        let body = request.body(&self.endpoint.model).to_string();
+        let body = request.body(&self.endpoint).to_string();
         let deadline = self.deadline(self.timeout, cancel);
         let response = http::send(
             self.endpoint.address,
@@ -662,7 +673,7 @@ mod tests {
         let schema = json!({"type": "object"});
         let mut request = ChatRequest::new("Be brief.", "Hello").with_schema(schema.clone());
         request.top_logprobs = Some(20);
-        let body = request.body("gemma4-E4B");
+        let body = request.body(&Endpoint::loopback(8080, "gemma4-E4B"));
         assert_eq!(
             body["messages"],
             json!([
@@ -675,16 +686,48 @@ mod tests {
         assert_eq!(body["stream"], true);
         assert_eq!(body["reasoning_effort"], "none");
         assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+        assert_eq!(body["reasoning_budget_tokens"], 0);
         assert_eq!(body["return_progress"], true);
         assert_eq!(body["response_format"]["json_schema"]["schema"], schema);
         assert_eq!(body["response_format"]["json_schema"]["strict"], true);
         assert_eq!(body["logprobs"], true);
         assert_eq!(body["top_logprobs"], 20);
         // No instructions, no system message; no schema, no response_format.
-        let plain = ChatRequest::new("", "Hello").body("m");
+        let plain = ChatRequest::new("", "Hello").body(&Endpoint::loopback(8080, "m"));
         assert_eq!(plain["messages"].as_array().unwrap().len(), 1);
         assert!(plain.get("response_format").is_none());
         assert!(plain.get("logprobs").is_none());
+        assert!(plain.get("reasoning_budget_tokens").is_none());
+    }
+
+    #[test]
+    fn body_sets_reasoning_budget_tokens_only_for_non_thinking_built_in_gemma() {
+        let request = ChatRequest::new("Be brief.", "Hello");
+        for model in ["gemma4-E4B", "gemma4-26B"] {
+            let off = request.body(&Endpoint::loopback(8080, model));
+            assert_eq!(off["reasoning_effort"], "none");
+            assert_eq!(off["chat_template_kwargs"]["enable_thinking"], false);
+            assert_eq!(off["reasoning_budget_tokens"], 0);
+
+            let on = request
+                .clone()
+                .with_thinking()
+                .body(&Endpoint::loopback(8080, model));
+            assert_eq!(on["reasoning_effort"], "low");
+            assert_eq!(on["chat_template_kwargs"]["enable_thinking"], true);
+            assert!(on.get("reasoning_budget_tokens").is_none());
+        }
+
+        // Lightning and other non-Gemma models stay untouched.
+        for model in ["h2o-lightning-4b", "other-model"] {
+            let body = request.body(&Endpoint::loopback(8080, model));
+            assert!(body.get("reasoning_budget_tokens").is_none(), "{model}");
+        }
+
+        // External OpenAI-compatible servers stay untouched.
+        let external = Endpoint::parse("http://127.0.0.1:1234/v1", "gemma4-E4B").unwrap();
+        let body = request.body(&external);
+        assert!(body.get("reasoning_budget_tokens").is_none());
     }
 
     /// A server on a loopback port that reads one request and answers with

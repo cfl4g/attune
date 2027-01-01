@@ -127,6 +127,7 @@ def call_chat(
     rec: dict[str, Any],
     *,
     force_no_think: bool = False,
+    zero_reasoning_budget: bool = False,
 ) -> tuple[str, float]:
     url = base_url.rstrip("/") + "/chat/completions"
     thinking = False if force_no_think else bool(rec.get("thinking", False))
@@ -143,6 +144,8 @@ def call_chat(
         "reasoning_effort": "low" if thinking else "none",
         "chat_template_kwargs": {"enable_thinking": thinking},
     }
+    if not thinking and zero_reasoning_budget:
+        body["reasoning_budget_tokens"] = 0
     if rec.get("schema") is not None:
         body["response_format"] = {
             "type": "json_schema",
@@ -772,7 +775,7 @@ def eval_gemma(
                     rec["schema"]["properties"]["speakers"]["items"]["properties"]["label"]["enum"] = [
                         x for x in lbl_enum if x not in manual_names
                     ]
-        raw, dt_ms = call_chat(base_url, rec, force_no_think=no_think)
+        raw, dt_ms = call_chat(base_url, rec, force_no_think=no_think, zero_reasoning_budget=True)
         latencies[task].append(dt_ms)
 
         if task == "synthesis_speaker_names":
