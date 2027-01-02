@@ -493,19 +493,27 @@ pub fn resolve_meeting_outcomes<'a>(
         }
     }
 
+    let present_ids: Vec<OutcomeId> = extracted.iter().filter_map(|o| o.id).collect();
+    let t_has_present_id: Vec<bool> = meeting_actions
+        .iter()
+        .map(|(_, s)| s.outcome_ids.iter().any(|id| present_ids.contains(id)))
+        .collect();
+
     // Stage 2a: exact (title, evidence, compatible owner) strictly 1-to-1 among unmatched.
+    // A recorded OutcomeId only blocks field fallback when that ID still belongs to an
+    // outcome currently in the meeting; a stale ID (e.g. an item omitted in one summary
+    // version and rediscovered with a fresh ID in a later version) may match by fields.
     let mut exact_pairs = Vec::new();
     for ei in 0..extracted.len() {
         if resolved[ei].is_some() {
             continue;
         }
         for ti in 0..meeting_actions.len() {
-            if t_matched[ti] {
+            if t_matched[ti] || t_has_present_id[ti] {
                 continue;
             }
             let (_, source) = meeting_actions[ti];
-            if !source_ids_conflict(extracted[ei].id, &source.outcome_ids)
-                && source.matches_titles(&e_titles[ei])
+            if source.matches_titles(&e_titles[ei])
                 && e_ev[ei] == t_ev[ti]
                 && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
             {
@@ -541,11 +549,10 @@ pub fn resolve_meeting_outcomes<'a>(
             continue;
         }
         let ti = tracked_touching[0];
-        if t_matched[ti] {
+        if t_matched[ti] || t_has_present_id[ti] {
             continue;
         }
-        if !source_ids_conflict(extracted[ei].id, &meeting_actions[ti].1.outcome_ids)
-            && e_ev[ei] == t_ev[ti]
+        if e_ev[ei] == t_ev[ti]
             && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
         {
             // Never match on evidence alone if either side's title matches a
@@ -697,18 +704,25 @@ pub fn resolve_meeting_dismissals<'a>(
         }
     }
 
+    let present_ids: Vec<OutcomeId> = extracted.iter().filter_map(|o| o.id).collect();
+    let d_has_present_id: Vec<bool> = meeting_dismissed
+        .iter()
+        .map(|d| d.outcome_id.is_some_and(|id| present_ids.contains(&id)))
+        .collect();
+
     // Stage 2a: strict 1-to-1 exact (title, evidence, compatible owner) match.
+    // A recorded OutcomeId only blocks field fallback when that ID still belongs to
+    // an outcome currently in the meeting; stale IDs may match strictly by fields.
     let mut exact_pairs = Vec::new();
     for ei in 0..extracted.len() {
         if matched[ei].is_some() {
             continue;
         }
         for di in 0..meeting_dismissed.len() {
-            if d_used[di] {
+            if d_used[di] || d_has_present_id[di] {
                 continue;
             }
-            if !outcome_id_conflicts(extracted[ei].id, meeting_dismissed[di].outcome_id)
-                && meeting_dismissed[di].matches_titles(&e_titles[ei])
+            if meeting_dismissed[di].matches_titles(&e_titles[ei])
                 && e_ev[ei] == d_ev[di]
                 && !owners_conflict(e_owners[ei].as_deref(), d_owners[di].as_deref())
             {
@@ -749,11 +763,10 @@ pub fn resolve_meeting_dismissals<'a>(
             continue;
         }
         let di = dismissed_touching[0];
-        if d_used[di] {
+        if d_used[di] || d_has_present_id[di] {
             continue;
         }
-        if !outcome_id_conflicts(extracted[ei].id, meeting_dismissed[di].outcome_id)
-            && e_ev[ei] == d_ev[di]
+        if e_ev[ei] == d_ev[di]
             && !owners_conflict(e_owners[ei].as_deref(), d_owners[di].as_deref())
         {
             let extracted_title_matches_other = (0..meeting_dismissed.len())
@@ -2463,19 +2476,6 @@ mod tests {
         assert_eq!(res_after_undo[0].map(|d| d.id), Some(dismiss_a_id));
         assert_eq!(res_after_undo[1], None);
 
-        // Even if A is absent from extracted, A's dismissal must never suppress B (conflicting IDs).
-        let res_only_b = resolve_meeting_dismissals(
-            &after_undo.actions,
-            &after_undo.dismissed,
-            m1,
-            std::slice::from_ref(&outcome_b),
-            |s| s.to_string(),
-        );
-        assert_eq!(
-            res_only_b[0], None,
-            "dismissal with OutcomeId A must not suppress outcome with OutcomeId B"
-        );
-
         // 4. Linking B to another tracked action must NOT prune A's dismissal.
         let (other_action, _) = reloaded
             .accept(sample_accept(m2, "Unrelated action", 50.0), now)
@@ -2504,24 +2504,155 @@ mod tests {
         );
         assert_eq!(after_link.dismissed[0].outcome_id, Some(id_a));
 
-        // 5. Accepting A (even without force_new) must not collapse onto the action linked to B,
-        //    and resolve_meeting_outcomes must not auto-match A(id_a) onto B(id_b).
-        let only_a_res = resolve_meeting_outcomes(
+        // 5. With both A and B present in the meeting, B resolves to Tracked(other_action)
+        //    while A stays Untracked, and accepting A (with the UI's resolved as_new())
+        //    creates a separate tracked action and prunes A's dismissal cleanly.
+        let both_res = resolve_meeting_outcomes(
             &after_link.actions,
             m1,
-            std::slice::from_ref(&outcome_a),
+            &[outcome_a.clone(), outcome_b.clone()],
             |s| s.to_string(),
         );
-        assert!(
-            !matches!(only_a_res.outcomes[0], OutcomeResolution::Tracked(_)),
-            "outcome A(id_a) must not auto-match tracked source with conflicting id_b"
-        );
+        assert_eq!(both_res.outcomes[0], OutcomeResolution::Untracked);
+        assert!(matches!(
+            both_res.outcomes[1],
+            OutcomeResolution::Tracked(a) if a.id == other_action.id
+        ));
         let mut accept_a = sample_accept(m1, "Send the report", 10.0);
         accept_a.outcome_id = Some(id_a);
-        let (tracked_a, created_tracked_a) = reloaded.accept(accept_a, now).unwrap();
+        let (tracked_a, created_tracked_a) = reloaded.accept(accept_a.as_new(), now).unwrap();
         assert!(created_tracked_a);
         assert_ne!(tracked_a.id, other_action.id);
         // Accepting A prunes A's dismissal cleanly.
         assert!(reloaded.read_all().unwrap().dismissed.is_empty());
+    }
+
+    #[test]
+    fn stale_outcome_id_reappearing_after_omission_matches_accepted_and_dismissed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActionStore::new(dir.path().join(FOLDER));
+        let m_accepted = MeetingId::new();
+        let m_dismissed = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        // --- Accepted item: v1 (id_1) -> v2 (omitted) -> v3 (reappears with fresh id_2) ---
+        let id_1 = OutcomeId::new();
+        let mut accept_v1 = sample_accept(m_accepted, "Send supplier quote", 15.0);
+        accept_v1.outcome_id = Some(id_1);
+        let (tracked_x, created) = store.accept(accept_v1, now).unwrap();
+        assert!(created);
+
+        // Version 2 leaves X out, so prior_identities only carries an unrelated item.
+        let prior_v2 = vec![crate::outcomes::OutcomeIdentity {
+            id: OutcomeId::new(),
+            kind: crate::outcomes::OutcomeKind::ActionItem,
+            title: "Book catering".into(),
+            owner: Some("Ada".into()),
+            evidence: vec![StreamTime::from_secs_f64(60.0)],
+        }];
+
+        // Version 3 finds X again; carry_over_ids assigns a fresh ID != id_1.
+        let mut v3_accepted = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Send supplier quote".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(15.0)],
+        )];
+        crate::outcomes::carry_over_ids(&prior_v2, &mut v3_accepted);
+        let id_2 = v3_accepted[0].id.expect("carry_over_ids stamps fresh ID");
+        assert_ne!(id_2, id_1);
+
+        let all = store.read().unwrap();
+        let res = resolve_meeting_outcomes(&all, m_accepted, &v3_accepted, |s| s.to_string());
+        assert!(
+            matches!(res.outcomes[0], OutcomeResolution::Tracked(a) if a.id == tracked_x.id),
+            "stale recorded ID must still match the returned accepted item: {:?}",
+            res.outcomes[0]
+        );
+        assert!(res.unmatched_tracked.is_empty());
+
+        // Accepting the returned X (either single accept or accept_all) must NOT create a duplicate.
+        let mut accept_v3 = sample_accept(m_accepted, "Send supplier quote", 15.0);
+        accept_v3.outcome_id = Some(id_2);
+        let (existing, created_dup) = store.accept(accept_v3.clone(), now).unwrap();
+        assert!(!created_dup);
+        assert_eq!(existing.id, tracked_x.id);
+        assert_eq!(store.read().unwrap().len(), 1);
+
+        let added_batch = store.accept_all(vec![accept_v3], now).unwrap();
+        assert!(added_batch.is_empty());
+        assert_eq!(store.read().unwrap().len(), 1);
+
+        // Reworded version 3 on the same sole passage also matches (Stage 2b).
+        let mut v3_reworded = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Email the supplier quote".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(15.0)],
+        )];
+        crate::outcomes::carry_over_ids(&prior_v2, &mut v3_reworded);
+        let res_reworded =
+            resolve_meeting_outcomes(&all, m_accepted, &v3_reworded, |s| s.to_string());
+        assert!(
+            matches!(res_reworded.outcomes[0], OutcomeResolution::Tracked(a) if a.id == tracked_x.id),
+            "reworded returned item with stale recorded ID must still resolve as Tracked: {:?}",
+            res_reworded.outcomes[0]
+        );
+
+        // --- Dismissed item: v1 (id_z1) -> v2 (omitted) -> v3 (reappears with fresh id_z2) ---
+        let id_z1 = OutcomeId::new();
+        let mut dismiss_v1 = sample_dismiss(m_dismissed, "Order cafe napkins", 25.0);
+        dismiss_v1.outcome_id = Some(id_z1);
+        let (saved_dismiss, created_d) = store.dismiss(dismiss_v1, now).unwrap();
+        assert!(created_d);
+
+        let mut v3_dismissed = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Order cafe napkins".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(25.0)],
+        )];
+        crate::outcomes::carry_over_ids(&[], &mut v3_dismissed);
+        let id_z2 = v3_dismissed[0].id.expect("carry_over_ids stamps fresh ID");
+        assert_ne!(id_z2, id_z1);
+
+        let data = store.read_all().unwrap();
+        let d_res = resolve_meeting_dismissals(
+            &data.actions,
+            &data.dismissed,
+            m_dismissed,
+            &v3_dismissed,
+            |s| s.to_string(),
+        );
+        assert_eq!(
+            d_res[0].map(|d| d.id),
+            Some(saved_dismiss.id),
+            "stale recorded ID must keep the returned dismissed item hidden from To review"
+        );
+
+        // Reworded version 3 on the same sole passage also stays dismissed (Stage 2b).
+        let mut v3_dismissed_reworded = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Order extra cafe napkins".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(25.0)],
+        )];
+        crate::outcomes::carry_over_ids(&[], &mut v3_dismissed_reworded);
+        let d_res_reworded = resolve_meeting_dismissals(
+            &data.actions,
+            &data.dismissed,
+            m_dismissed,
+            &v3_dismissed_reworded,
+            |s| s.to_string(),
+        );
+        assert_eq!(
+            d_res_reworded[0].map(|d| d.id),
+            Some(saved_dismiss.id),
+            "reworded returned dismissed item on same sole passage must stay hidden"
+        );
     }
 }
