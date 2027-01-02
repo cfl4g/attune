@@ -499,10 +499,14 @@ jobs:
             local existing=""
             if existing=$(GH_TOKEN=$token gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null); then
               if [[ "$tag" == *-* ]]; then
-                local flags
-                flags=$(GH_TOKEN=$token gh release view "$tag" --repo "$repo" --json isPrerelease,isLatest --jq '[.isPrerelease, .isLatest] | @tsv')
-                if [[ "$flags" != $'true\tfalse' ]]; then
-                  echo "::error::Existing release $tag on $repo has isPrerelease/isLatest '$flags'; expected 'true	false' for a prerelease tag."
+                local is_prerelease latest_tag
+                is_prerelease=$(GH_TOKEN=$token gh release view "$tag" --repo "$repo" --json isPrerelease --jq '.isPrerelease')
+                if [[ "$is_prerelease" != true ]]; then
+                  echo "::error::Existing release $tag on $repo has isPrerelease='$is_prerelease'; expected 'true' for a prerelease tag."
+                  exit 1
+                fi
+                if latest_tag=$(GH_TOKEN=$token gh api "repos/$repo/releases/latest" --jq '.tag_name' 2>/dev/null) && [[ "$latest_tag" == "$tag" ]]; then
+                  echo "::error::Existing release $tag on $repo is marked as the latest release; refusing to reuse for a prerelease tag."
                   exit 1
                 fi
               fi

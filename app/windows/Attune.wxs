@@ -9,7 +9,11 @@
     <!-- AllowSameVersionUpgrades lets an MSI built from a prerelease (such as
          0.0.13-rc.1) upgrade cleanly to another candidate or the matching final
          release (0.0.13), since Windows Installer only compares the numeric
-         MAJOR.MINOR.PATCH prefix and each build gets a fresh ProductCode. -->
+         MAJOR.MINOR.PATCH prefix and each build gets a fresh ProductCode.
+         Running an older candidate's installer by hand can therefore replace a
+         newer candidate or final release with the same number; this is accepted
+         because the app never offers it and MSI cannot order prerelease
+         suffixes. -->
     <MajorUpgrade
         AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of Attune is already installed." />
