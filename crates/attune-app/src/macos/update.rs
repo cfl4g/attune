@@ -15,8 +15,22 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::updates::Version;
+
+/// Pauses between retries when `hdiutil attach` reports
+/// `Resource temporarily unavailable` (starting point: 0.5 + 1 + 2 + 4 + 8 + 14 = 29.5 s).
+const ATTACH_RETRY_DELAYS: &[Duration] = &[
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(14),
+];
+
+const HDIUTIL_BUSY: &str = "Resource temporarily unavailable";
 
 /// Unpacked updates, and after a swap the replaced bundle, live in
 /// `.<name>-update-<version>` beside the installed bundle.
@@ -99,17 +113,7 @@ impl Installer {
         meeting_active: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let mount = staging.join("image");
-        run(Command::new("/usr/bin/hdiutil")
-            .args([
-                "attach",
-                "-nobrowse",
-                "-readonly",
-                "-noautoopen",
-                "-mountpoint",
-            ])
-            .arg(&mount)
-            .arg(disk_image))
-        .map_err(|e| format!("The disk image could not be opened: {e}"))?;
+        attach_disk_image(disk_image, &mount, meeting_active)?;
         let copied = app_in(&mount).and_then(|app| {
             verify(&app, &self.identifier, version, &self.requirement)?;
             let staged = staging.join(app.file_name().unwrap_or_default());
@@ -117,10 +121,7 @@ impl Installer {
             Ok(staged)
         });
         // Detached whether or not the copy worked.
-        run(Command::new("/usr/bin/hdiutil")
-            .args(["detach", "-force"])
-            .arg(&mount))
-        .ok();
+        detach_mount(&mount);
         let staged = copied?;
         verify(&staged, &self.identifier, version, &self.requirement)?;
         if meeting_active() {
@@ -296,6 +297,82 @@ fn run(command: &mut Command) -> Result<(), String> {
     }
 }
 
+/// Mounts `disk_image` at `mount`, retrying transient
+/// `Resource temporarily unavailable` failures from `hdiutil`.
+fn attach_disk_image(
+    disk_image: &Path,
+    mount: &Path,
+    meeting_active: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    attach_with_retry(
+        ATTACH_RETRY_DELAYS,
+        meeting_active,
+        &mut std::thread::sleep,
+        &mut || {
+            run(Command::new("/usr/bin/hdiutil")
+                .args([
+                    "attach",
+                    "-nobrowse",
+                    "-readonly",
+                    "-noautoopen",
+                    "-mountpoint",
+                ])
+                .arg(mount)
+                .arg(disk_image))
+        },
+        &mut || {
+            detach_mount(mount);
+            if mount.exists() {
+                fs::remove_dir_all(mount).ok();
+            }
+        },
+    )
+}
+
+fn detach_mount(mount: &Path) {
+    run(Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-force"])
+        .arg(mount))
+    .ok();
+}
+
+fn attach_with_retry(
+    delays: &[Duration],
+    cancelled: &dyn Fn() -> bool,
+    sleep: &mut dyn FnMut(Duration),
+    attach: &mut dyn FnMut() -> Result<(), String>,
+    cleanup: &mut dyn FnMut(),
+) -> Result<(), String> {
+    let mut delays = delays.iter().copied();
+    let mut attempt = 0usize;
+    loop {
+        attempt += 1;
+        match attach() {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                cleanup();
+                if !error.contains(HDIUTIL_BUSY) {
+                    return Err(format!("The disk image could not be opened: {error}"));
+                }
+                let Some(delay) = delays.next() else {
+                    return Err(format!("The disk image could not be opened: {error}"));
+                };
+                if cancelled() {
+                    return Err(crate::updates::MEETING_ACTIVE.to_owned());
+                }
+                eprintln!(
+                    "attune-app: hdiutil attach busy (attempt {attempt}), retrying in {}ms: {error}",
+                    delay.as_millis()
+                );
+                sleep(delay);
+                if cancelled() {
+                    return Err(crate::updates::MEETING_ACTIVE.to_owned());
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 impl Installer {
     fn new(bundle: PathBuf, identifier: &str, requirement: &str) -> Installer {
@@ -461,5 +538,132 @@ mod tests {
         fs::create_dir_all(&mount).unwrap();
         std::os::unix::fs::symlink(&target, mount.join("Attune.app")).unwrap();
         assert!(app_in(&mount).is_err(), "app_in must reject symlinks");
+    }
+
+    #[test]
+    fn attach_retries_on_busy_then_succeeds() {
+        let mut attempts = 0usize;
+        let mut cleanups = 0usize;
+        let mut slept = Vec::new();
+        let result = attach_with_retry(
+            ATTACH_RETRY_DELAYS,
+            &|| false,
+            &mut |d| slept.push(d),
+            &mut || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err("hdiutil: attach failed - Resource temporarily unavailable".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+            &mut || cleanups += 1,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempts, 3);
+        assert_eq!(cleanups, 2);
+        assert_eq!(slept, &ATTACH_RETRY_DELAYS[..2]);
+    }
+
+    #[test]
+    fn attach_gives_up_after_retry_limit() {
+        let mut attempts = 0usize;
+        let mut cleanups = 0usize;
+        let mut slept = Vec::new();
+        let busy = "hdiutil: attach failed - Resource temporarily unavailable";
+        let result = attach_with_retry(
+            ATTACH_RETRY_DELAYS,
+            &|| false,
+            &mut |d| slept.push(d),
+            &mut || {
+                attempts += 1;
+                Err(busy.to_owned())
+            },
+            &mut || cleanups += 1,
+        );
+        assert_eq!(
+            result,
+            Err(format!("The disk image could not be opened: {busy}"))
+        );
+        assert_eq!(attempts, ATTACH_RETRY_DELAYS.len() + 1);
+        assert_eq!(cleanups, ATTACH_RETRY_DELAYS.len() + 1);
+        assert_eq!(slept, ATTACH_RETRY_DELAYS);
+        let total: Duration = slept.iter().copied().sum();
+        assert!(
+            total >= Duration::from_secs(25) && total <= Duration::from_secs(30),
+            "expected ~30s total retry budget, got {total:?}"
+        );
+    }
+
+    #[test]
+    fn attach_fails_immediately_on_non_busy_error() {
+        let mut attempts = 0usize;
+        let mut cleanups = 0usize;
+        let mut slept = Vec::new();
+        let other = "hdiutil: attach failed - no mountable file systems";
+        let result = attach_with_retry(
+            ATTACH_RETRY_DELAYS,
+            &|| false,
+            &mut |d| slept.push(d),
+            &mut || {
+                attempts += 1;
+                Err(other.to_owned())
+            },
+            &mut || cleanups += 1,
+        );
+        assert_eq!(
+            result,
+            Err(format!("The disk image could not be opened: {other}"))
+        );
+        assert_eq!(attempts, 1);
+        assert_eq!(cleanups, 1);
+        assert!(slept.is_empty());
+    }
+
+    #[test]
+    fn attach_stops_retrying_when_cancelled() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Cancelled before sleeping between attempts.
+        let mut attempts = 0usize;
+        let mut cleanups = 0usize;
+        let mut slept = Vec::new();
+        let result = attach_with_retry(
+            ATTACH_RETRY_DELAYS,
+            &|| true,
+            &mut |d| slept.push(d),
+            &mut || {
+                attempts += 1;
+                Err("hdiutil: attach failed - Resource temporarily unavailable".to_owned())
+            },
+            &mut || cleanups += 1,
+        );
+        assert_eq!(result, Err(crate::updates::MEETING_ACTIVE.to_owned()));
+        assert_eq!(attempts, 1);
+        assert_eq!(cleanups, 1);
+        assert!(slept.is_empty());
+
+        // Cancelled during the pause before the next attempt.
+        let cancelled = AtomicBool::new(false);
+        let mut attempts = 0usize;
+        let mut cleanups = 0usize;
+        let mut slept = Vec::new();
+        let result = attach_with_retry(
+            ATTACH_RETRY_DELAYS,
+            &|| cancelled.load(Ordering::Relaxed),
+            &mut |d| {
+                slept.push(d);
+                cancelled.store(true, Ordering::Relaxed);
+            },
+            &mut || {
+                attempts += 1;
+                Err("hdiutil: attach failed - Resource temporarily unavailable".to_owned())
+            },
+            &mut || cleanups += 1,
+        );
+        assert_eq!(result, Err(crate::updates::MEETING_ACTIVE.to_owned()));
+        assert_eq!(attempts, 1);
+        assert_eq!(cleanups, 1);
+        assert_eq!(slept, &ATTACH_RETRY_DELAYS[..1]);
     }
 }
