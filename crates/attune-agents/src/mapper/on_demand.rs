@@ -19,7 +19,7 @@
 //! [`MeetingMapper::publisher`] says how far it has come, for the window.
 
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use attune_core::meeting::{Origin, SavedMeeting};
 use attune_core::outcomes::LeftOpen;
@@ -71,10 +71,19 @@ impl Snapshot for Mapping {
 }
 
 /// Map Meeting's thread, started for each meeting asked. Cloning shares it;
-/// dropping the last handle cancels a mapping under way.
+/// dropping the last handle cancels a mapping under way and waits for its
+/// worker thread to finish.
 #[derive(Clone)]
 pub struct MeetingMapper {
+    handle: Arc<Handle>,
+}
+
+/// Owned only by external [`MeetingMapper`] handles (never by the worker
+/// thread), so dropping the last handle cancels any in-flight mapping and joins
+/// spawned worker threads before returning.
+struct Handle {
     shared: Arc<Shared>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 struct Shared {
@@ -116,10 +125,19 @@ impl Shared {
     }
 }
 
-impl Drop for Shared {
+impl Drop for Handle {
     fn drop(&mut self) {
-        if let Some(cancel) = &self.job().cancel {
+        if let Some(cancel) = self.shared.job().cancel.take() {
             cancel.cancel();
+        }
+        let threads: Vec<JoinHandle<()>> = self
+            .threads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for thread in threads {
+            thread.join().ok();
         }
     }
 }
@@ -133,18 +151,21 @@ impl MeetingMapper {
         store: MeetingStore,
     ) -> Self {
         MeetingMapper {
-            shared: Arc::new(Shared {
-                server,
-                model: model.into(),
-                store,
-                publisher: Publisher::new(),
-                job: Mutex::new(Job::default()),
+            handle: Arc::new(Handle {
+                shared: Arc::new(Shared {
+                    server,
+                    model: model.into(),
+                    store,
+                    publisher: Publisher::new(),
+                    job: Mutex::new(Job::default()),
+                }),
+                threads: Mutex::new(Vec::new()),
             }),
         }
     }
 
     pub fn publisher(&self) -> &Publisher<Mapping> {
-        &self.shared.publisher
+        &self.handle.shared.publisher
     }
 
     /// Maps `meeting` in the background, publishing how far it has come.
@@ -155,7 +176,7 @@ impl MeetingMapper {
         if meeting.origin != Origin::Attune || meeting.passages().is_empty() {
             return false;
         }
-        let mut job = self.shared.job();
+        let mut job = self.handle.shared.job();
         if job.cancel.is_some() {
             return false;
         }
@@ -164,7 +185,7 @@ impl MeetingMapper {
         job.cancel = Some(cancel.clone());
         let number = job.number;
         let id = meeting.id;
-        self.shared.publisher.publish(Mapping {
+        self.handle.shared.publisher.publish(Mapping {
             revision: 0,
             state: MapState::Working {
                 meeting: id,
@@ -172,32 +193,58 @@ impl MeetingMapper {
             },
         });
         drop(job);
-        let shared = Arc::clone(&self.shared);
+        // Reap any finished prior worker threads before spawning a new one.
+        {
+            let mut threads = self
+                .handle
+                .threads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut still_running = Vec::with_capacity(threads.len());
+            for thread in threads.drain(..) {
+                if thread.is_finished() {
+                    thread.join().ok();
+                } else {
+                    still_running.push(thread);
+                }
+            }
+            *threads = still_running;
+        }
+        let shared = Arc::clone(&self.handle.shared);
         let started = thread::Builder::new()
             .name("attune-map-meeting".into())
             .spawn(move || run(&shared, number, &cancel, &meeting));
-        if let Err(error) = started {
-            let reason = format!("the mapping could not start: {error}");
-            self.shared.publish(
-                number,
-                MapState::Failed {
-                    meeting: id,
-                    reason,
-                },
-                true,
-            );
-            return false;
+        match started {
+            Ok(thread) => {
+                self.handle
+                    .threads
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(thread);
+                true
+            }
+            Err(error) => {
+                let reason = format!("the mapping could not start: {error}");
+                self.handle.shared.publish(
+                    number,
+                    MapState::Failed {
+                        meeting: id,
+                        reason,
+                    },
+                    true,
+                );
+                false
+            }
         }
-        true
     }
 
     /// Stops the mapping under way, saving nothing: the meeting stays as
     /// it was, and the state is [`MapState::Idle`] at once.
     pub fn cancel(&self) {
-        let mut job = self.shared.job();
+        let mut job = self.handle.shared.job();
         if let Some(cancel) = job.cancel.take() {
             cancel.cancel();
-            self.shared.publisher.publish(Mapping {
+            self.handle.shared.publisher.publish(Mapping {
                 revision: 0,
                 state: MapState::Idle,
             });

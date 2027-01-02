@@ -35,6 +35,7 @@ use crate::catalog::{self, DecisionModel, ModelFiles, ServedModel};
 use crate::client::{ChatReply, ChatRequest, Client, DecisionReply, DecisionRequest, Endpoint};
 use crate::error::ModelError;
 use crate::http::WAIT_SLICE;
+use crate::process;
 
 /// How long the server stays loaded after its last request. Loading the 26B
 /// takes tens of seconds, and passes come in bursts after a meeting.
@@ -253,10 +254,33 @@ pub struct ModelServer {
 
 struct Shared {
     settings: ServerSettings,
+    /// Set by [`ModelServer::shutdown`] so any in-progress `start()` or
+    /// `prewarm()` aborts its `/health` checks immediately.
+    shutdown: Cancel,
+    /// Exclusive lock beside `settings.log` for verified orphan cleanup on
+    /// Unix; acquired at [`ModelServer::new`] if the log folder already exists,
+    /// else lazily when the first server starts.
+    owner_lock: Mutex<Option<process::OwnerLock>>,
     inner: Mutex<Inner>,
     /// Signalled on every change: a turn freed, a start finished, a request
     /// done, shutdown.
     changed: Condvar,
+}
+
+#[cfg(target_os = "linux")]
+struct SpawnRequest {
+    command: Command,
+    reply: std::sync::mpsc::Sender<std::io::Result<Child>>,
+}
+
+/// Lifecycle of the Linux child-spawning slot hosted on `attune-model-server`
+/// so `PR_SET_PDEATHSIG` binds to this long-lived thread instead of a
+/// short-lived `prewarm` thread.
+#[cfg(target_os = "linux")]
+enum Spawner {
+    Stopped,
+    Idle,
+    Pending(SpawnRequest),
 }
 
 struct Inner {
@@ -272,21 +296,82 @@ struct Inner {
     /// Crashes and failed starts since the last good request.
     failures: u32,
     last_failure: Option<Instant>,
-    closed: bool,
+    #[cfg(target_os = "linux")]
+    spawner: Spawner,
 }
 
 enum Process {
     Stopped,
-    Starting(ServedModel),
+    Starting(Starting),
     Running(Running),
+}
+
+struct Starting {
+    model: ServedModel,
+    /// Populated as soon as `spawn()` succeeds so `shutdown()` can kill the
+    /// child immediately without waiting for model loading to finish.
+    child: Option<ManagedChild>,
 }
 
 struct Running {
     model: ServedModel,
     port: u16,
     api_key: String,
-    child: Child,
+    child: ManagedChild,
     log: Arc<Log>,
+}
+
+/// A spawned `llama-server` child that is always killed and reaped when
+/// stopped or dropped (including during a panic unwind).
+struct ManagedChild {
+    child: Child,
+    #[cfg(windows)]
+    _job: Option<process::ChildJob>,
+    record: Option<process::RunRecordGuard>,
+}
+
+impl ManagedChild {
+    fn new(
+        child: Child,
+        owner_lock: &Mutex<Option<process::OwnerLock>>,
+        executable: &Path,
+        port: u16,
+        model: &Path,
+    ) -> ManagedChild {
+        #[cfg(windows)]
+        let job = process::ChildJob::attach(&child);
+        let record = owner_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .and_then(|owner| owner.record_child(&child, executable, port, model));
+        ManagedChild {
+            child,
+            #[cfg(windows)]
+            _job: job,
+            record,
+        }
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.record.take();
+        }
+        Ok(status)
+    }
+}
+
+impl Drop for ManagedChild {
+    /// Kills the child and waits for it to exit, then removes its run record.
+    /// The standard library kills at once (`SIGKILL` on Unix), with no
+    /// `SIGTERM` first, which loses nothing: the server keeps no state between
+    /// requests.
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+        self.record.take();
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -307,8 +392,14 @@ enum Starter {
 impl ModelServer {
     pub fn new(settings: ServerSettings) -> ModelServer {
         let now = settings.clock.now();
+        // If the log folder already exists (e.g. Application Support on launch,
+        // or a second run after a SIGKILL), acquire the lock and reap any
+        // verified orphan before anything else runs.
+        let owner_lock = process::OwnerLock::acquire_and_reap(&settings.log, false);
         let shared = Arc::new(Shared {
             settings,
+            shutdown: Cancel::new(),
+            owner_lock: Mutex::new(owner_lock),
             inner: Mutex::new(Inner {
                 process: Process::Stopped,
                 in_flight: 0,
@@ -318,7 +409,8 @@ impl ModelServer {
                 idle_since: now,
                 failures: 0,
                 last_failure: None,
-                closed: false,
+                #[cfg(target_os = "linux")]
+                spawner: Spawner::Idle,
             }),
             changed: Condvar::new(),
         });
@@ -329,13 +421,17 @@ impl ModelServer {
             .name("attune-model-server".into())
             .spawn(move || watcher.stop_when_idle())
             .ok();
+        #[cfg(target_os = "linux")]
+        if idle.is_none() {
+            shared.lock().spawner = Spawner::Stopped;
+        }
         ModelServer { shared, idle }
     }
 
     pub fn status(&self) -> Status {
         match &self.shared.lock().process {
             Process::Stopped => Status::Stopped,
-            Process::Starting(model) => Status::Starting(*model),
+            Process::Starting(starting) => Status::Starting(starting.model),
             Process::Running(running) => Status::Running {
                 model: running.model,
                 port: running.port,
@@ -422,23 +518,36 @@ impl ModelServer {
                 let _use = shared.enter();
                 if shared.settings.store.download(model).is_ok() {
                     shared
-                        .ensure_running(model, &Cancel::new(), Starter::Prewarm)
+                        .ensure_running(model, &shared.shutdown, Starter::Prewarm)
                         .ok();
                 }
             })
             .ok();
     }
 
-    /// Stops the server and fails every waiting and later request with
-    /// [`ModelError::Closed`]. Called when the app quits; dropping the
-    /// server does the same.
+    /// Stops the server (whether running or still starting) and fails every
+    /// waiting and later request with [`ModelError::Closed`]. Does not return
+    /// until any in-progress start has finished cleaning up, so no child can
+    /// survive or be spawned after this call returns. Called when the app
+    /// quits; dropping the server does the same.
     pub fn shutdown(&self) {
-        {
-            let mut inner = self.shared.lock();
-            inner.closed = true;
-            stop(&mut inner.process);
+        let mut inner = self.shared.lock();
+        self.shared.shutdown.cancel();
+        match &mut inner.process {
+            Process::Running(_) => {
+                inner.process = Process::Stopped;
+            }
+            Process::Starting(starting) => {
+                starting.child = None;
+            }
+            Process::Stopped => {}
         }
         self.shared.changed.notify_all();
+        // Wait for any thread currently inside `start()` (e.g. mid-`spawn()` or
+        // exiting its health loop) to transition `process` back to `Stopped`.
+        while matches!(inner.process, Process::Starting(_)) {
+            inner = self.shared.wait(inner, WAIT_SLICE);
+        }
     }
 }
 
@@ -476,6 +585,28 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// Guarantees that `Process::Starting` transitions back to `Stopped` and any
+/// spawned child is killed and reaped on early return, error, or panic unwind,
+/// so [`ModelServer::shutdown`] never hangs or leaks a child.
+struct StartGuard<'a> {
+    shared: &'a Shared,
+    active: bool,
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut inner = self.shared.lock();
+        if matches!(inner.process, Process::Starting(_)) {
+            inner.process = Process::Stopped;
+        }
+        drop(inner);
+        self.shared.changed.notify_all();
+    }
+}
+
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner
@@ -502,7 +633,7 @@ impl Shared {
         inner.next_ticket += 1;
         inner.waiting.push(Waiter { ticket, priority });
         loop {
-            let refusal = if inner.closed {
+            let refusal = if self.shutdown.is_cancelled() {
                 Some(ModelError::Closed)
             } else if cancel.is_cancelled() {
                 Some(ModelError::Cancelled)
@@ -539,7 +670,7 @@ impl Shared {
     ) -> Result<Client, ModelError> {
         let mut inner = self.lock();
         loop {
-            if inner.closed {
+            if self.shutdown.is_cancelled() {
                 return Err(ModelError::Closed);
             }
             if cancel.is_cancelled() {
@@ -585,23 +716,24 @@ impl Shared {
                     continue;
                 }
             }
-            inner.process = Process::Starting(model);
+            inner.process = Process::Starting(Starting { model, child: None });
+            let mut start_guard = StartGuard {
+                shared: self,
+                active: true,
+            };
             drop(inner);
             let started = self.start(model, &files, cancel);
             inner = self.lock();
             let result = match started {
-                Ok(mut running) if inner.closed => {
-                    end(&mut running);
-                    inner.process = Process::Stopped;
-                    Err(ModelError::Closed)
-                }
-                Ok(running) => {
-                    let client = self.client(running.port, model, &running.api_key);
-                    inner.process = Process::Running(running);
+                Ok(client) => {
+                    start_guard.active = false;
                     Ok(client)
                 }
                 Err(error) => {
-                    inner.process = Process::Stopped;
+                    if matches!(inner.process, Process::Starting(_)) {
+                        inner.process = Process::Stopped;
+                    }
+                    start_guard.active = false;
                     if error != ModelError::Cancelled && error != ModelError::Closed {
                         inner.failures += 1;
                         inner.last_failure = Some(self.settings.clock.now());
@@ -633,6 +765,40 @@ impl Shared {
         .with_api_key(api_key)
     }
 
+    fn ensure_owner_lock(&self) {
+        let mut lock = self
+            .owner_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if lock.is_none() {
+            *lock = process::OwnerLock::acquire_and_reap(&self.settings.log, true);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn spawn_child(&self, mut command: Command) -> std::io::Result<Child> {
+        let mut inner = self.lock();
+        if self.shutdown.is_cancelled() {
+            return Err(std::io::Error::other("model server closed"));
+        }
+        if matches!(inner.spawner, Spawner::Stopped) {
+            drop(inner);
+            return command.spawn();
+        }
+        let (reply, receiver) = std::sync::mpsc::channel();
+        inner.spawner = Spawner::Pending(SpawnRequest { command, reply });
+        self.changed.notify_all();
+        drop(inner);
+        receiver
+            .recv()
+            .map_err(|_| std::io::Error::other("model server supervisor stopped"))?
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn spawn_child(&self, mut command: Command) -> std::io::Result<Child> {
+        command.spawn()
+    }
+
     /// Starts llama-server and waits until it serves:
     /// - Chat models (Gemma 4): one slot, 32,768-token context, Jinja chat
     ///   template so thinking can be disabled, draft head for speculative
@@ -645,9 +811,15 @@ impl Shared {
         model: ServedModel,
         files: &ModelFiles,
         cancel: &Cancel,
-    ) -> Result<Running, ModelError> {
+    ) -> Result<Client, ModelError> {
         let settings = &self.settings;
         let failed = |reason: String, log: String| ModelError::ServerFailed { reason, log };
+        if self.shutdown.is_cancelled() {
+            return Err(ModelError::Closed);
+        }
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
         let port = free_port().map_err(|error| {
             failed(
                 format!("Cannot find a free port for llama-server: {error}"),
@@ -656,6 +828,7 @@ impl Shared {
         })?;
         let api_key = generate_api_key();
         let log = Arc::new(Log::open(&settings.log));
+        self.ensure_owner_lock();
         let mut command = Command::new(&settings.executable);
         // Pass the per-launch bearer secret via the environment rather than
         // `--api-key` so other local users cannot read it from `ps`.
@@ -720,7 +893,10 @@ impl Shared {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| {
+        let mut child = self.spawn_child(command).map_err(|error| {
+            if self.shutdown.is_cancelled() {
+                return ModelError::Closed;
+            }
             failed(
                 format!(
                     "Cannot start llama-server at {}: {error}",
@@ -735,18 +911,44 @@ impl Shared {
         if let Some(stderr) = child.stderr.take() {
             log.capture(stderr);
         }
+        let managed = ManagedChild::new(
+            child,
+            &self.owner_lock,
+            &settings.executable,
+            port,
+            &files.weights,
+        );
+        {
+            let mut inner = self.lock();
+            if self.shutdown.is_cancelled() {
+                drop(managed);
+                return Err(ModelError::Closed);
+            }
+            if let Process::Starting(starting) = &mut inner.process {
+                starting.child = Some(managed);
+            } else {
+                drop(managed);
+                return Err(ModelError::Closed);
+            }
+        }
         let client = self.client(port, model, &api_key);
         let deadline = settings.clock.now() + settings.start_timeout;
-        let mut running = Running {
-            model,
-            port,
-            api_key,
-            child,
-            log,
-        };
         loop {
-            if let Ok(Some(status)) = running.child.try_wait() {
-                let tail = running.log.tail();
+            let exited = {
+                let mut inner = self.lock();
+                if self.shutdown.is_cancelled() {
+                    return Err(ModelError::Closed);
+                }
+                let Process::Starting(starting) = &mut inner.process else {
+                    return Err(ModelError::Closed);
+                };
+                let Some(child) = starting.child.as_mut() else {
+                    return Err(ModelError::Closed);
+                };
+                child.try_wait().ok().flatten()
+            };
+            if let Some(status) = exited {
+                let tail = log.tail();
                 return Err(failed(
                     format!(
                         "llama-server exited ({status}) while loading {}; see {}",
@@ -756,26 +958,41 @@ impl Shared {
                     tail,
                 ));
             }
-            if cancel.is_cancelled() || self.lock().closed {
-                let closed = self.lock().closed;
-                end(&mut running);
-                return Err(if closed {
-                    ModelError::Closed
-                } else {
-                    ModelError::Cancelled
-                });
+            if self.shutdown.is_cancelled() {
+                return Err(ModelError::Closed);
             }
-            if client.healthy(cancel, HEALTH_TIMEOUT) {
+            if cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            if client.healthy(cancel, &self.shutdown, HEALTH_TIMEOUT) {
                 // Re-check that our child is still running so a rogue process
-                // answering `/health` on the port cannot mask an `EADDRINUSE` exit.
-                if matches!(running.child.try_wait(), Ok(None)) {
-                    return Ok(running);
+                // answering `/health` on the port cannot mask an `EADDRINUSE` exit,
+                // and promote `Starting` -> `Running` atomically under the lock.
+                let mut inner = self.lock();
+                if self.shutdown.is_cancelled() {
+                    return Err(ModelError::Closed);
+                }
+                let Process::Starting(starting) = &mut inner.process else {
+                    return Err(ModelError::Closed);
+                };
+                let alive = starting
+                    .child
+                    .as_mut()
+                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+                if alive && let Some(child) = starting.child.take() {
+                    inner.process = Process::Running(Running {
+                        model,
+                        port,
+                        api_key,
+                        child,
+                        log,
+                    });
+                    return Ok(client);
                 }
                 continue;
             }
             if settings.clock.now() >= deadline {
-                let tail = running.log.tail();
-                end(&mut running);
+                let tail = log.tail();
                 return Err(failed(
                     format!(
                         "llama-server did not finish loading {} within {} s; see {}",
@@ -786,7 +1003,21 @@ impl Shared {
                     tail,
                 ));
             }
-            settings.clock.sleep(HEALTH_INTERVAL);
+            // Wait up to `HEALTH_INTERVAL`, waking immediately on `shutdown()`
+            // and checking caller cancellation every `WAIT_SLICE`.
+            let mut remaining = HEALTH_INTERVAL;
+            while !remaining.is_zero() {
+                if cancel.is_cancelled() || self.shutdown.is_cancelled() {
+                    break;
+                }
+                let step = remaining.min(WAIT_SLICE);
+                let inner = self.lock();
+                if self.shutdown.is_cancelled() {
+                    break;
+                }
+                let _inner = self.wait(inner, step);
+                remaining = remaining.saturating_sub(step);
+            }
         }
     }
 
@@ -832,10 +1063,41 @@ impl Shared {
     }
 
     /// The idle thread: stops the server once nothing has been in flight for
-    /// the idle timeout.
+    /// the idle timeout. On Linux it also performs `command.spawn()` so
+    /// `PR_SET_PDEATHSIG` binds to this long-lived thread.
     fn stop_when_idle(&self) {
+        #[cfg(target_os = "linux")]
+        struct SpawnerGuard<'a>(&'a Shared);
+        #[cfg(target_os = "linux")]
+        impl Drop for SpawnerGuard<'_> {
+            fn drop(&mut self) {
+                let mut inner = self.0.lock();
+                if let Spawner::Pending(req) =
+                    std::mem::replace(&mut inner.spawner, Spawner::Stopped)
+                {
+                    req.reply
+                        .send(Err(std::io::Error::other("model server closed")))
+                        .ok();
+                }
+                drop(inner);
+                self.0.changed.notify_all();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let _spawner_guard = SpawnerGuard(self);
+
         let mut inner = self.lock();
-        while !inner.closed {
+        while !self.shutdown.is_cancelled() {
+            #[cfg(target_os = "linux")]
+            if let Spawner::Pending(mut req) = std::mem::replace(&mut inner.spawner, Spawner::Idle)
+            {
+                drop(inner);
+                process::configure_parent_death(&mut req.command);
+                let result = req.command.spawn();
+                req.reply.send(result).ok();
+                inner = self.lock();
+                continue;
+            }
             let mut wait = self.settings.idle_timeout;
             if matches!(inner.process, Process::Running(_)) && inner.in_flight == 0 {
                 let idle_for = self
@@ -865,18 +1127,11 @@ fn stop(process: &mut Process) -> Option<Arc<Log>> {
     let Process::Running(running) = process else {
         return None;
     };
-    end(running);
     let log = Arc::clone(&running.log);
+    // Dropping `Running` runs `ManagedChild::drop`, which kills and reaps the
+    // child and clears its run record while the caller still holds `inner`.
     *process = Process::Stopped;
     Some(log)
-}
-
-/// Kills `running` and waits for it to exit. The standard library kills at
-/// once (SIGKILL on Unix), with no SIGTERM first, which loses nothing: the
-/// server keeps no state between requests.
-fn end(running: &mut Running) {
-    running.child.kill().ok();
-    running.child.wait().ok();
 }
 
 /// A port nothing listens on right now; the server binds it moments later.

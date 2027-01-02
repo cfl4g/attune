@@ -15,6 +15,11 @@ serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Process-lifecycle syscalls (`PR_SET_PDEATHSIG` on Linux, verified orphan
+# inspection and termination on macOS/Linux) live in `src/process.rs`.
+libc.workspace = true
+
 # A scripted stand-in for llama-server that the tests start as the real child
 # (tests/support/fake_llama_server.rs). Never part of the app.
 [[bin]]

@@ -503,7 +503,7 @@ fn a_slow_model_never_holds_up_the_transcript() {
     );
     let (passages, _) = sales_call();
     let mut meeting = Meeting::new(&fixture);
-    let (_server, mapper) = mapper(&fixture, &meeting);
+    let (server, mapper) = mapper(&fixture, &meeting);
     meeting.publish(Phase::Recording, &passages[..3]);
     wait(&fixture, "the request", || latest(&mapper).updating);
 
@@ -519,6 +519,22 @@ fn a_slow_model_never_holds_up_the_transcript() {
     );
     assert!(latest(&mapper).updating, "the request was still running");
     assert_eq!(meeting.session.latest().passages.len(), 30);
+
+    // Ensure the fake server actually launched, then verify dropping the
+    // mapper and server stops every child before the test returns.
+    wait(&fixture, "the fake server to start", || {
+        !fixture.start_ports(MODEL).is_empty()
+    });
+    drop(mapper);
+    drop(server);
+    let ports = fixture.start_ports(MODEL);
+    assert!(!ports.is_empty(), "expected at least one server start");
+    for port in ports {
+        assert!(
+            !support::listening(port),
+            "fake-llama-server is still listening on port {port} after drop"
+        );
+    }
 }
 
 #[test]

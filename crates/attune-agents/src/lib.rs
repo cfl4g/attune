@@ -23,8 +23,10 @@
 //!   (refresh with `cargo run --locked -p attune-agents --example export-prompts -- --write-manifest`).
 //!
 //! See `docs/architecture.md`, "Local models".
-
-#![forbid(unsafe_code)]
+//!
+//! Platform process-supervision syscalls live in `process.rs`, each `unsafe`
+//! block carrying a `// SAFETY:` comment; the rest of the crate stays safe
+//! under the workspace `unsafe_code = "deny"` lint.
 
 pub mod alerts;
 pub mod ask;
@@ -41,6 +43,7 @@ pub mod invite;
 pub mod live_map;
 mod mapper;
 pub mod meeting;
+mod process;
 pub mod prompt_export;
 pub mod recall;
 pub mod sentiment;

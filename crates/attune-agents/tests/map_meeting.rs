@@ -295,6 +295,30 @@ fn map_meeting_cancelled_saves_nothing_and_can_start_again() {
 }
 
 #[test]
+fn dropping_meeting_mapper_mid_request_cancels_and_stops_the_child() {
+    let fixture = Fixture::new("map-meeting-drop");
+    let slow = json!({"text": ["{", "}"], "delay_ms": 10_000});
+    fixture.script(MODEL, json!({"replies": [slow]}));
+    let store = MeetingStore::new(fixture.dir.join("Meetings"));
+    let id = save(&store);
+    let mapper = mapper(&fixture, &store);
+
+    assert!(mapper.map(open(&store, id)));
+    wait(&fixture, "the request", || {
+        !fixture.requests(MODEL).is_empty()
+    });
+    let port = fixture.start_ports(MODEL)[0];
+    assert!(support::listening(port));
+
+    drop(mapper);
+
+    assert!(
+        !support::listening(port),
+        "child is still listening on port {port} after MeetingMapper was dropped"
+    );
+}
+
+#[test]
 fn map_again_replaces_a_live_maps_topics_and_loops_and_keeps_the_outcomes_and_notes() {
     use attune_core::notes::Note;
     use attune_core::topics::{ClosedLoop, MapDetails, Theme, Topic, Visit};

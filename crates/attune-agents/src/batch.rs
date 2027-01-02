@@ -221,7 +221,16 @@ impl LiveBatcher {
             self.lead(slot, earliest, cancel);
         }
 
-        reply_rx.recv().unwrap_or(Err(ModelError::Closed))
+        loop {
+            if cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            match reply_rx.recv_timeout(CANCEL_POLL) {
+                Ok(reply) => return reply,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ModelError::Closed),
+            }
+        }
     }
 
     fn lead(&self, slot: Arc<Slot>, earliest: Option<Instant>, cancel: &Cancel) {

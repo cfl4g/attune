@@ -51,6 +51,7 @@ version = "0.0.12"
 dependencies = [
  "attune-asr",
  "attune-core",
+ "libc",
  "serde_json",
  "sha2",
  "uuid",

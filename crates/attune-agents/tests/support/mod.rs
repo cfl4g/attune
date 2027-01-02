@@ -83,6 +83,22 @@ impl Fixture {
         self.recorded(model.into(), "starts")
     }
 
+    /// The loopback port passed on the command line of each start of the fake.
+    pub fn start_ports(&self, model: impl Into<ServedModel>) -> Vec<u16> {
+        self.starts(model)
+            .into_iter()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                while let Some(word) = words.next() {
+                    if word == "--port" {
+                        return words.next()?.parse().ok();
+                    }
+                }
+                None
+            })
+            .collect()
+    }
+
     /// `done n` or `disconnected n` for each reply the fake finished.
     pub fn events(&self, model: impl Into<ServedModel>) -> Vec<String> {
         self.recorded(model.into(), "events")

@@ -37,6 +37,7 @@ pub(crate) struct Deadline<'a> {
     until: Cell<Instant>,
     limit: Duration,
     cancel: &'a Cancel,
+    extra_cancel: Option<&'a Cancel>,
 }
 
 impl<'a> Deadline<'a> {
@@ -46,11 +47,17 @@ impl<'a> Deadline<'a> {
             until: Cell::new(clock.now() + limit),
             limit,
             cancel,
+            extra_cancel: None,
         }
     }
 
+    pub(crate) fn with_extra_cancel(mut self, cancel: &'a Cancel) -> Self {
+        self.extra_cancel = Some(cancel);
+        self
+    }
+
     fn check(&self) -> Result<(), ModelError> {
-        if self.cancel.is_cancelled() {
+        if self.cancel.is_cancelled() || self.extra_cancel.is_some_and(Cancel::is_cancelled) {
             return Err(ModelError::Cancelled);
         }
         if self.clock.now() >= self.until.get() {

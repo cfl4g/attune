@@ -821,3 +821,131 @@ fn decision_server_runs_v2_fallback_without_interrupting_live_meeting_then_switc
     drop(server);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn dropping_server_while_prewarm_is_loading_stops_the_child_before_drop_returns() {
+    let fixture = Fixture::new("drop-while-prewarm-loading");
+    fixture.script(
+        H2O,
+        json!({"load_ms": 60_000, "replies": [{"answers": {"q": {"noul": 0.5}}}]}),
+    );
+    let server = ModelServer::new(fixture.settings());
+    server.prewarm(H2O);
+
+    assert!(
+        fixture.eventually(Duration::from_secs(5), || {
+            fixture
+                .start_ports(H2O)
+                .first()
+                .is_some_and(|&port| listening(port))
+        }),
+        "prewarm never started the child"
+    );
+    let port = fixture.start_ports(H2O)[0];
+    assert_eq!(
+        server.status(),
+        Status::Starting(ServedModel::Decision(H2O))
+    );
+
+    drop(server);
+
+    assert!(
+        !listening(port),
+        "child is still listening on port {port} after ModelServer was dropped"
+    );
+}
+
+#[test]
+fn shutdown_while_request_is_loading_stops_the_child_immediately() {
+    let fixture = Fixture::new("shutdown-while-loading");
+    fixture.script(
+        E4B,
+        json!({"load_ms": 60_000, "replies": [{"text": ["never"]}]}),
+    );
+    let server = Arc::new(ModelServer::new(fixture.settings()));
+    let caller = {
+        let server = Arc::clone(&server);
+        thread::spawn(move || ask(&server, Priority::Live, "hello"))
+    };
+
+    assert!(
+        fixture.eventually(Duration::from_secs(5), || {
+            fixture
+                .start_ports(E4B)
+                .first()
+                .is_some_and(|&port| listening(port))
+        }),
+        "request never started the child"
+    );
+    let port = fixture.start_ports(E4B)[0];
+
+    let clock = SystemClock;
+    let started = clock.now();
+    server.shutdown();
+    let elapsed = clock.now() - started;
+
+    assert!(
+        !listening(port),
+        "child is still listening on port {port} after shutdown()"
+    );
+    assert_eq!(server.status(), Status::Stopped);
+    assert_eq!(caller.join().unwrap(), Err(ModelError::Closed));
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "shutdown took {elapsed:?} while loading"
+    );
+}
+
+#[test]
+fn panic_while_server_is_running_stops_the_child() {
+    let fixture = Fixture::new("panic-unwind");
+    fixture.script(E4B, json!({"replies": [{"text": ["ok"]}]}));
+    let port_box = Arc::new(std::sync::Mutex::new(None));
+    let port_writer = Arc::clone(&port_box);
+    let settings = fixture.settings();
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let server = ModelServer::new(settings);
+        assert_eq!(ask(&server, Priority::Live, "ping").unwrap(), "ok");
+        *port_writer.lock().unwrap() = Some(running_port(&server));
+        panic!("simulated caller panic");
+    }));
+    assert!(panicked.is_err());
+
+    let port = port_box.lock().unwrap().unwrap();
+    assert!(
+        !listening(port),
+        "child is still listening on port {port} after panic unwind"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn second_server_on_same_log_does_not_kill_first_live_server_and_clean_stop_removes_record() {
+    let fixture = Fixture::new("owner-lock");
+    fixture.script(E4B, json!({"replies": [{"text": ["ok"]}]}));
+    let first = ModelServer::new(fixture.settings());
+    assert_eq!(ask(&first, Priority::Live, "hello").unwrap(), "ok");
+    let port = running_port(&first);
+    let record_path = fixture.dir.join("logs").join("llama-server.pid.json");
+    assert!(
+        record_path.exists(),
+        "running server should write its verified run record"
+    );
+
+    // A second ModelServer pointing at the same log folder sees the held lock
+    // and leaves the live first server alone.
+    let second = ModelServer::new(fixture.settings());
+    assert!(
+        listening(port),
+        "second ModelServer must not disturb a live owner's child"
+    );
+    drop(second);
+
+    first.shutdown();
+    assert!(!listening(port));
+    assert!(
+        !record_path.exists(),
+        "clean shutdown must remove the run record"
+    );
+}

@@ -435,8 +435,8 @@ impl Client {
 
     /// Whether the server is loaded and serving: llama-server answers
     /// `/health` with 503 while it loads and 200 once it serves.
-    pub(crate) fn healthy(&self, cancel: &Cancel, within: Duration) -> bool {
-        let deadline = self.deadline(within, cancel);
+    pub(crate) fn healthy(&self, cancel: &Cancel, shutdown: &Cancel, within: Duration) -> bool {
+        let deadline = self.deadline(within, cancel).with_extra_cancel(shutdown);
         http::send(
             self.endpoint.address,
             "GET",

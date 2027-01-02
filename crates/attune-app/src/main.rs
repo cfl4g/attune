@@ -130,6 +130,9 @@ fn main() -> ExitCode {
         },
         Mode::FrameProbe(_) | Mode::MeetingProbe { .. } => None,
     };
+    // Ensure early returns and main-thread panics still drain `QUIT` (which
+    // holds an `Arc<ModelServer>` in a `static` that would otherwise never drop).
+    let _drain_on_exit = DrainOnExit;
     let config = Config::from_env();
     let meters = Meters::new();
     // The meeting probe's history, and how far it moves live audio past it.
@@ -1346,6 +1349,16 @@ struct Drain {
 const QUIT_DEADLINE: Duration = Duration::from_secs(5);
 
 static QUIT: Quit = Quit(Mutex::new(None));
+
+/// Runs `QUIT.run()` on any exit from `main()`, including early returns and
+/// panic unwinds, so `llama-server` and the engines do not outlive the app.
+struct DrainOnExit;
+
+impl Drop for DrainOnExit {
+    fn drop(&mut self) {
+        QUIT.run();
+    }
+}
 
 impl Quit {
     fn with(&self, change: impl FnOnce(&mut Drain)) {
