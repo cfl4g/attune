@@ -186,6 +186,8 @@ impl Ui {
     }
 
     /// Takes the latest synthesis waiting set; true when it changed.
+    /// When a meeting leaves the waiting set, asks the library to rescan so
+    /// the updated outcomes show without waiting for the next poll interval.
     pub(super) fn refresh_synthesis(&mut self) -> bool {
         let Some(synthesis) = &self.intelligence.synthesis else {
             return false;
@@ -193,6 +195,21 @@ impl Ui {
         let latest = synthesis.waiting().latest();
         if latest.revision == self.intelligence.synthesis_waiting.revision {
             return false;
+        }
+        let finished = self
+            .intelligence
+            .synthesis_waiting
+            .meetings
+            .iter()
+            .any(|id| !latest.meetings.contains(id))
+            || latest.revision
+                > self
+                    .intelligence
+                    .synthesis_waiting
+                    .revision
+                    .saturating_add(1);
+        if finished && let Some(library) = &self.library {
+            library.refresh();
         }
         self.intelligence.synthesis_waiting = latest;
         true

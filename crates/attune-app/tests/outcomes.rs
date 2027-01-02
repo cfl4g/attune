@@ -1594,7 +1594,8 @@ fn saved_meeting_type_picker_switches_type_asks_over_edited_summary_and_hides_wh
     // Failed meeting still shows type picker and switches directly without
     // dialog (since progress is Failed, not Written).
     until(&mut rt, "failed view settled", |rt| {
-        rt.find("meeting-type-button").is_some()
+        text_of(rt, "map-notice-title").as_deref() == Some("The outcomes could not be written")
+            && rt.find("meeting-type-button").is_some()
     });
     click(&mut rt, "meeting-type-button");
     click(&mut rt, "meeting-type-item8"); // custom Board review
@@ -1830,6 +1831,8 @@ fn saved_meeting_type_picker_clears_waiting_mark_after_queued_job_runs_and_fails
         store::read_outcomes(&store.folder(id(PLANNING))).is_some_and(|o| {
             o.brief.meeting_type.id == "interview" && matches!(o.progress, Progress::Failed { .. })
         }) && !synthesis.is_waiting(id(PLANNING))
+            && text_of(rt, "map-notice-title").as_deref()
+                == Some("The outcomes could not be written")
             && rt.find("meeting-type-button").is_some()
     });
 }
