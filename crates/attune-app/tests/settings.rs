@@ -511,6 +511,112 @@ fn settings_labs_coach_user_name_is_typed_saved_and_cleared() {
 }
 
 #[test]
+fn settings_window_saves_pending_drafts_on_close_and_drop_before_draft_delay() {
+    use attune_app::settings::{CallNoticePrefs, DEFAULT_CALL_NOTICE, FILE, LabsPrefs, Settings};
+    use attune_app::terms::MeetingTerms;
+    use attune_core::terms::Terms;
+
+    let press_immediately = |rt: &mut Runtime<SettingsUi>, key: &str| {
+        let (x, y) = rt
+            .find(key)
+            .unwrap_or_else(|| panic!("nothing keyed {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 120.0);
+    };
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(FILE);
+    let call_notice = CallNoticePrefs::saved_in(path.clone());
+    let labs = LabsPrefs::saved_in(path.clone());
+    let terms_path = path.clone();
+    let terms = MeetingTerms::new(Terms::default()).saving(move |t| {
+        let t = t.clone();
+        Settings::update(&terms_path, |s| s.global_terms = t).unwrap();
+    });
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session)
+            .with_call_notice(call_notice.clone())
+            .with_labs(labs.clone())
+            .with_terms(terms.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+
+    // Enable call notice, edit text, then immediately switch to Terms and add
+    // an unsaved term — all well under DRAFT_DELAY (0.25s).
+    press(&mut rt, keys::CALL_NOTICE);
+    press_immediately(&mut rt, keys::CALL_NOTICE_TEXT);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::End,
+        mods: Default::default(),
+    });
+    type_text(&mut rt, " Fast");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        Settings::load(&path).call_notice_text,
+        None,
+        "call notice draft should still be unsaved before DRAFT_DELAY elapses"
+    );
+
+    let terms_tab = Tab::ALL.iter().position(|t| *t == Tab::Terms).unwrap();
+    press_immediately(&mut rt, &format!("{}/segment{terms_tab}", keys::TABS));
+    press_immediately(&mut rt, keys::TERM_ADD);
+    type_text(&mut rt, "FastTerm");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        Settings::load(&path).call_notice_text,
+        None,
+        "call notice draft should still be unsaved before drop"
+    );
+    assert!(
+        Settings::load(&path).global_terms.as_slice().is_empty(),
+        "term draft should still be unsaved before close"
+    );
+
+    // Window close / quit hook (`App::on_close` / `App::on_quit`) flushes immediately.
+    rt.update_if(|ui, tx| {
+        settings_window::on_close(ui, tx);
+        true
+    });
+    let expected_notice = format!("{DEFAULT_CALL_NOTICE} Fast");
+    assert_eq!(
+        Settings::load(&path).call_notice_text.as_deref(),
+        Some(expected_notice.as_str()),
+        "App::on_close must flush pending call notice draft"
+    );
+    assert_eq!(
+        Settings::load(&path).global_terms.as_slice(),
+        ["FastTerm"],
+        "App::on_close must flush pending terms draft"
+    );
+
+    // Typing a coach user name and dropping before DRAFT_DELAY also flushes.
+    show(&mut rt, Tab::Labs);
+    press(&mut rt, keys::LABS_COACH);
+    press(&mut rt, keys::TAB_LABS_COACH);
+    press_immediately(&mut rt, keys::LABS_COACH_USER_NAME);
+    type_text(&mut rt, "DroppedName");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        Settings::load(&path).user_name,
+        None,
+        "user name draft should still be unsaved before drop"
+    );
+
+    drop(rt);
+    assert_eq!(
+        Settings::load(&path).user_name.as_deref(),
+        Some("DroppedName"),
+        "dropping SettingsUi must flush pending user name draft"
+    );
+}
+
+#[test]
 fn settings_labs_coach_name_hint_appears_opens_setting_and_dismisses() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join(attune_app::settings::FILE);

@@ -347,3 +347,118 @@ fn input_setup_card_lists_custom_formats_and_follows_edits_and_deletion() {
         SummaryFormat::Standard
     );
 }
+
+/// Clicks `key` advancing only a single short frame (well under `DRAFT_DELAY`).
+fn press_immediately(rt: &mut Runtime<FormatsUi>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("nothing keyed {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 120.0);
+}
+
+#[test]
+fn formats_window_saves_pending_draft_on_close_and_drop_before_draft_delay() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let formats = formats_saving(&path, Vec::new());
+    let mut rt = window(formats.clone());
+
+    press(&mut rt, keys::NEW);
+    select_all(&mut rt);
+    type_text(&mut rt, "Closing fast");
+    // Advance only one short frame (well under DRAFT_DELAY = 0.25s).
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        saved(&path)[0].name,
+        "New format",
+        "draft should still be unsaved before DRAFT_DELAY elapses"
+    );
+
+    // Window close / quit hook (`App::on_close` / `App::on_quit`) flushes immediately.
+    rt.update_if(|ui, tx| {
+        formats_window::on_close(ui, tx);
+        true
+    });
+    assert_eq!(
+        saved(&path)[0].name,
+        "Closing fast",
+        "App::on_close must save pending draft before DRAFT_DELAY ends"
+    );
+
+    // Typing again and dropping the window straight away also flushes the draft.
+    select_all(&mut rt);
+    type_text(&mut rt, "Dropped fast");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].name, "Closing fast");
+
+    drop(rt);
+    assert_eq!(
+        saved(&path)[0].name,
+        "Dropped fast",
+        "dropping FormatsUi must flush pending draft before DRAFT_DELAY ends"
+    );
+}
+
+#[test]
+fn formats_window_typing_then_immediate_switch_reorder_or_remove_keeps_edit() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(attune_app::settings::FILE);
+    let formats = formats_saving(&path, Vec::new());
+    let mut rt = window(formats.clone());
+
+    press(&mut rt, keys::NEW);
+    select_all(&mut rt);
+    type_text(&mut rt, "Switched fast");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].name, "New format");
+
+    // Switching to another format before DRAFT_DELAY must save the pending edit.
+    press_immediately(&mut rt, &format!("{}-button", keys::PICKER));
+    press_immediately(&mut rt, &format!("{}-item0", keys::PICKER));
+    assert_eq!(
+        saved(&path)[0].name,
+        "Switched fast",
+        "switching formats must flush pending draft before DRAFT_DELAY ends"
+    );
+
+    // Switch back to the custom format (item 5 after 4 built-ins + separator).
+    press(&mut rt, &format!("{}-button", keys::PICKER));
+    press(&mut rt, &format!("{}-item5", keys::PICKER));
+
+    // Add two sections and let them save.
+    press(&mut rt, keys::SECTION_ADD);
+    type_text(&mut rt, "Alpha");
+    press(&mut rt, keys::SECTION_ADD);
+    type_text(&mut rt, "Beta");
+    pause(&mut rt);
+
+    // Type into section 1 and immediately move it up before DRAFT_DELAY.
+    press_immediately(&mut rt, &format!("{}-title-1", keys::SECTION));
+    type_text(&mut rt, " draft");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].sections[1].title, "Beta");
+    press_immediately(&mut rt, &format!("{}-up-1", keys::SECTION));
+    let current = saved(&path);
+    let titles: Vec<&str> = current[0]
+        .sections
+        .iter()
+        .map(|s| s.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Beta draft", "Alpha"]);
+
+    // Type into section 1 ("Alpha") and immediately remove section 0 before DRAFT_DELAY.
+    press_immediately(&mut rt, &format!("{}-title-1", keys::SECTION));
+    type_text(&mut rt, " kept");
+    rt.frame(1.0 / 120.0);
+    assert_eq!(saved(&path)[0].sections[1].title, "Alpha");
+    press_immediately(&mut rt, &format!("{}-remove-0", keys::SECTION));
+    let current = saved(&path);
+    let titles: Vec<&str> = current[0]
+        .sections
+        .iter()
+        .map(|s| s.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Alpha kept"]);
+}

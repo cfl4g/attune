@@ -662,6 +662,8 @@ fn main() -> ExitCode {
                     None => ui,
                 }
             })
+            .on_close(settings_window::on_close)
+            .on_quit(settings_window::on_close)
             .window_options(
                 rune::WindowOptions::default()
                     .visible(false)
@@ -678,6 +680,8 @@ fn main() -> ExitCode {
         });
         let formats = rune::App::new(formats_window::spec())
             .init(move || FormatsUi::new(summary_formats))
+            .on_close(formats_window::on_close)
+            .on_quit(formats_window::on_close)
             .window_options(
                 rune::WindowOptions::default()
                     .visible(false)

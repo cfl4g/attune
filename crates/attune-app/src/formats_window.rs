@@ -284,6 +284,9 @@ impl FormatsUi {
         let edited = editor.project();
         let (_, mut own) = self.formats.own();
         if let Some(slot) = own.iter_mut().find(|f| f.id == edited.id) {
+            if *slot == edited {
+                return;
+            }
             *slot = edited;
             self.formats.set(own);
             self.seen = self.formats.own().0;
@@ -380,6 +383,19 @@ impl FormatsUi {
         }
         self.save_now();
     }
+}
+
+impl Drop for FormatsUi {
+    fn drop(&mut self) {
+        self.save_now();
+    }
+}
+
+/// `App::on_close` / `App::on_quit`: flushes any typed draft before the window
+/// hides or the app exits, so closing right after typing never loses the last
+/// edit.
+pub fn on_close(ui: &mut FormatsUi, _tx: &mut Tx) {
+    ui.save_now();
 }
 
 /// The window's spec.

@@ -416,10 +416,9 @@ pub struct SettingsUi {
 impl SettingsUi {
     /// Settings for `session`: it shows when a meeting records.
     pub fn new(session: SessionHandle) -> Self {
-        SettingsUi {
-            session: Some(session),
-            ..Self::showing(None)
-        }
+        let mut ui = Self::showing(None);
+        ui.session = Some(session);
+        ui
     }
 
     /// Shows and sets whether `updates` checks, and checks when asked.
@@ -725,6 +724,14 @@ impl SettingsUi {
         }
     }
 
+    /// Saves every text field as it is now, when it differs from what is saved.
+    fn save_now(&mut self) {
+        self.save_rules();
+        self.save_terms();
+        self.save_user_name();
+        self.save_call_notice_text();
+    }
+
     /// Saves typed text once typing paused for [`DRAFT_DELAY`]. From
     /// `poll`.
     fn save_typing(&mut self, clock: f64, tx: &mut Tx) {
@@ -933,6 +940,19 @@ impl SettingsUi {
             updates.set_enabled(on);
         }
     }
+}
+
+impl Drop for SettingsUi {
+    fn drop(&mut self) {
+        self.save_now();
+    }
+}
+
+/// `App::on_close` / `App::on_quit`: flushes any typed draft before the window
+/// hides or the app exits, so closing right after typing never loses the last
+/// edit.
+pub fn on_close(ui: &mut SettingsUi, _tx: &mut Tx) {
+    ui.save_now();
 }
 
 /// The window's spec.
