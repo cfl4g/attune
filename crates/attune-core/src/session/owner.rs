@@ -1237,13 +1237,12 @@ mod tests {
             None,
         )
         .unwrap();
-        let phases = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (publisher, seen) = (handle.publisher().clone(), phases.clone());
+        let (recorded, recorded_phases) = mpsc::channel();
+        let publisher = handle.publisher().clone();
         handle.publisher().subscribe(move || {
             let latest = publisher.latest();
-            seen.lock()
-                .unwrap()
-                .push((latest.meeting, latest.phase.clone()));
+            // The test stops reading once Stopping is recorded.
+            recorded.send((latest.meeting, latest.phase.clone())).ok();
         });
 
         handle.send(Command::Start).unwrap();
@@ -1265,16 +1264,19 @@ mod tests {
 
         // Every report above is in the inbox before this command.
         handle.send(Command::Stop).unwrap();
-        wait_for(&handle, |s| {
-            s.meeting == second && s.phase == Phase::Stopping
-        });
-        let second_phases: Vec<Phase> = phases
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(meeting, _)| *meeting == second)
-            .map(|(_, phase)| phase.clone())
-            .collect();
+        let mut second_phases = Vec::new();
+        while second_phases.last() != Some(&Phase::Stopping) {
+            let (meeting, phase) = recorded_phases
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "timed out waiting for meeting 2 to record Stopping; saw {second_phases:?}"
+                    )
+                });
+            if meeting == second {
+                second_phases.push(phase);
+            }
+        }
         assert_eq!(
             second_phases,
             [Phase::Preparing, Phase::Stopping],
