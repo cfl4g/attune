@@ -25,7 +25,10 @@ if (-not $version) {
 }
 # Windows Installer Package/@Version accepts numeric dot-separated components
 # only, so strip any prerelease or build suffix (such as -rc.1) for WiX while
-# keeping the full version in the output filename.
+# keeping the full version in the output filename. app/windows/Attune.wxs sets
+# AllowSameVersionUpgrades="yes" so upgrading from a prerelease (0.0.13-rc.1)
+# to a newer candidate or the final release (0.0.13) replaces the existing
+# installation instead of installing side-by-side.
 $msiVersion = ($version -split '[-+]')[0]
 if ($msiVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
     throw "Could not derive numeric MSI version from Cargo version: $version"

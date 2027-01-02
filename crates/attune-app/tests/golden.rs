@@ -583,6 +583,9 @@ fn golden_formats_picker() {
 /// model, the terms and the update check.
 fn settings(tab: Tab) -> SettingsUi {
     let mut ui = SettingsUi::showing(Some(true))
+        // Pin a fixed version so Settings goldens stay independent of
+        // CARGO_PKG_VERSION (whether final or a release candidate).
+        .with_version(Version::parse("0.0.10").unwrap())
         .with_terms(scenes::every_meeting_terms())
         .with_call_notice(attune_app::settings::CallNoticePrefs::default())
         .with_launch_at_login(attune_app::shell::LaunchAtLogin::fake(false))

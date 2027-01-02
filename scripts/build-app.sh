@@ -42,6 +42,7 @@ case "$profile" in
 esac
 identity=$(attune_identity)
 version=$(attune_version "$root")
+short_version=$(attune_short_version "$version")
 build_number=$(attune_build_number "$root")
 
 build_only=${ATTUNE_BUILD_ONLY:-0}
@@ -91,8 +92,9 @@ if [[ "$sign_only" != 1 ]]; then
     buddy "Add :CFBundleName string $ATTUNE_APP_NAME"
     buddy "Add :CFBundleDisplayName string $ATTUNE_APP_NAME"
     buddy "Add :CFBundleExecutable string $ATTUNE_EXECUTABLE"
-    buddy "Set :CFBundleShortVersionString $version"
+    buddy "Set :CFBundleShortVersionString $short_version"
     buddy "Set :CFBundleVersion $build_number"
+    buddy "Set :AttuneVersion $version"
     plutil -lint -s "$plist"
 else
     if [[ ! -x "$contents/MacOS/$ATTUNE_EXECUTABLE" || ! -f "$plist" ]]; then

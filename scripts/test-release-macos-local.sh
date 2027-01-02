@@ -29,6 +29,11 @@ ATTUNE_EXECUTABLE="attune-app"
 ATTUNE_RELEASES_REPO="${ATTUNE_RELEASES_REPO:-}"
 attune_build_environment() { :; }
 attune_version() { cat "$1/VERSION"; }
+attune_short_version() {
+    local short=${1%%[-+]*}
+    [[ "$short" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    printf '%s\n' "$short"
+}
 EOF
 
 cat >"$repo_dir/scripts/package-app.sh" <<'EOF'
@@ -163,7 +168,10 @@ if [[ "$sub" == attach ]]; then
         esac
     done
     mkdir -p "$mount_point/Attune.app/Contents/MacOS"
-    cat >"$mount_point/Attune.app/Contents/Info.plist" <<'PLIST'
+    dmg_short=${FAKE_DMG_SHORT_VERSION:-0.0.9}
+    dmg_build=${FAKE_DMG_BUILD_NUMBER:-42}
+    dmg_full=${FAKE_DMG_FULL_VERSION:-$dmg_short}
+    cat >"$mount_point/Attune.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -171,7 +179,11 @@ if [[ "$sub" == attach ]]; then
   <key>CFBundleIdentifier</key>
   <string>com.g0nz.attune</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.0.9</string>
+  <string>${dmg_short}</string>
+  <key>CFBundleVersion</key>
+  <string>${dmg_build}</string>
+  <key>AttuneVersion</key>
+  <string>${dmg_full}</string>
 </dict>
 </plist>
 PLIST
@@ -458,5 +470,67 @@ output=$(
 grep -Fq "Published release v0.0.9" <<<"$output"
 [[ "$(cat "$state_dir/is_draft")" == false ]] || { echo "FAIL: --publish-draft without rustup/cargo did not publish" >&2; exit 1; }
 echo "PASS: --publish-draft parsed Cargo.toml without rustup or cargo on PATH and published"
+
+# 19. Final tag refuses a draft marked as prerelease.
+reset_gh_state
+printf 'true\n' >"$state_dir/is_prerelease"
+expect_fail "has isPrerelease=true, expected false" --dry-run v0.0.9
+
+# 20. Prerelease tag (v0.0.10-rc.1): refuses non-prerelease draft, checks numeric
+# CFBundleShortVersionString + full AttuneVersion, and publishes with
+# --prerelease=true --latest=false.
+cat >"$repo_dir/Cargo.toml" <<'EOF'
+[workspace.package]
+version = "0.0.10-rc.1"
+EOF
+printf '0.0.10-rc.1\n' >"$repo_dir/VERSION"
+git -C "$repo_dir" add Cargo.toml VERSION
+git -C "$repo_dir" commit -q -m "bump to 0.0.10-rc.1"
+git -C "$repo_dir" tag --no-sign v0.0.10-rc.1
+head_sha=$(git -C "$repo_dir" rev-parse HEAD)
+
+reset_rc_state() {
+    reset_gh_state
+    rm -rf "$state_dir/assets"
+    mkdir -p "$state_dir/assets"
+    printf 'true\n' >"$state_dir/is_prerelease"
+    printf 'linux-tar\n' >"$state_dir/assets/attune-0.0.10-rc.1-linux-x86_64.tar.gz"
+    printf 'linux-sha\n' >"$state_dir/assets/attune-0.0.10-rc.1-linux-x86_64.tar.gz.sha256"
+    printf 'win-msi\n' >"$state_dir/assets/attune-0.0.10-rc.1-windows-x86_64.msi"
+    printf 'win-sha\n' >"$state_dir/assets/attune-0.0.10-rc.1-windows-x86_64.msi.sha256"
+}
+
+reset_rc_state
+printf 'false\n' >"$state_dir/is_prerelease"
+expect_fail "has isPrerelease=false, expected true" --dry-run v0.0.10-rc.1
+
+reset_rc_state
+if output=$(
+    FAKE_DMG_SHORT_VERSION="0.0.10" \
+    FAKE_DMG_FULL_VERSION="0.0.10" \
+    run_script --draft-only v0.0.10-rc.1 2>&1
+); then
+    echo "FAIL: should have refused DMG with final AttuneVersion for rc tag" >&2
+    exit 1
+fi
+grep -Fq "AttuneVersion is '0.0.10', expected '0.0.10-rc.1'" <<<"$output" || {
+    echo "FAIL: wrong AttuneVersion mismatch error: $output" >&2
+    exit 1
+}
+echo "PASS (refused as expected): rc tag refused DMG with final AttuneVersion"
+
+reset_rc_state
+output=$(
+    printf 'publish v0.0.10-rc.1\n' | \
+    FAKE_DMG_SHORT_VERSION="0.0.10" \
+    FAKE_DMG_FULL_VERSION="0.0.10-rc.1" \
+    run_script v0.0.10-rc.1
+)
+grep -Fq "Published release v0.0.10-rc.1" <<<"$output"
+grep -Fq "release edit v0.0.10-rc.1 --repo example/attune --draft=false --prerelease=true --latest=false" "$gh_log" || {
+    echo "FAIL: rc publish did not pass --prerelease=true --latest=false: $(cat "$gh_log")" >&2
+    exit 1
+}
+echo "PASS: rc tag verified numeric short version + full AttuneVersion and published as prerelease, never latest"
 
 echo "All release-macos-local self-tests passed."

@@ -72,7 +72,7 @@ impl Installer {
     pub fn install(
         &self,
         disk_image: &Path,
-        version: Version,
+        version: &Version,
         meeting_active: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let parent = self
@@ -109,7 +109,7 @@ impl Installer {
         &self,
         disk_image: &Path,
         staging: &Path,
-        version: Version,
+        version: &Version,
         meeting_active: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let mount = staging.join("image");
@@ -229,17 +229,29 @@ fn designated_requirement(bundle: &Path) -> Result<String, String> {
 fn verify(
     bundle: &Path,
     identifier: &str,
-    version: Version,
+    version: &Version,
     requirement: &str,
 ) -> Result<(), String> {
     let found = plist_value(bundle, "CFBundleIdentifier")?;
     if found != identifier {
         return Err(format!("The update is {found}, not {identifier}."));
     }
-    let found = plist_value(bundle, "CFBundleShortVersionString")?;
-    if Version::parse(&found) != Some(version) {
+    let short = plist_value(bundle, "CFBundleShortVersionString")?;
+    let (actual_text, actual_version) = match plist_value(bundle, "AttuneVersion") {
+        Ok(full) => {
+            let parsed = Version::parse(&full);
+            if parsed.as_ref().is_none_or(|v| v.short_string() != short) {
+                return Err(format!(
+                    "The disk image holds mismatched versions ({short} / {full}), not {version}."
+                ));
+            }
+            (full, parsed)
+        }
+        Err(_) => (short.clone(), Version::parse(&short)),
+    };
+    if actual_version.as_ref() != Some(version) {
         return Err(format!(
-            "The disk image holds version {found}, not {version}."
+            "The disk image holds version {actual_text}, not {version}."
         ));
     }
     run(Command::new("/usr/bin/codesign")
@@ -395,18 +407,35 @@ mod tests {
     }
 
     /// A minimal ad-hoc signed `Attune.app` of `identifier` and
-    /// `version` in `root`.
+    /// `version` in `root`, with strictly numeric `CFBundleShortVersionString`
+    /// and full `AttuneVersion`, as `scripts/build-app.sh` writes them.
     fn bundle(root: &Path, identifier: &str, version: &str) -> PathBuf {
+        let short = Version::parse(version)
+            .map(|parsed| parsed.short_string())
+            .unwrap_or_else(|| version.to_owned());
+        bundle_with_versions(root, identifier, &short, Some(version))
+    }
+
+    fn bundle_with_versions(
+        root: &Path,
+        identifier: &str,
+        short_version: &str,
+        full_version: Option<&str>,
+    ) -> PathBuf {
         let bundle = root.join("Attune.app");
         fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
         fs::copy("/usr/bin/true", bundle.join("Contents/MacOS/attune-app")).unwrap();
+        let full_entry = full_version
+            .map(|v| format!("<key>AttuneVersion</key><string>{v}</string>"))
+            .unwrap_or_default();
         fs::write(
             bundle.join("Contents/Info.plist"),
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
                  <key>CFBundleIdentifier</key><string>{identifier}</string>\
                  <key>CFBundleExecutable</key><string>attune-app</string>\
-                 <key>CFBundleShortVersionString</key><string>{version}</string>\
+                 <key>CFBundleShortVersionString</key><string>{short_version}</string>\
+                 {full_entry}\
                  </dict></plist>"
             ),
         )
@@ -438,7 +467,8 @@ mod tests {
     }
 
     fn version_of(bundle: &Path) -> String {
-        plist_value(bundle, "CFBundleShortVersionString").unwrap()
+        plist_value(bundle, "AttuneVersion")
+            .unwrap_or_else(|_| plist_value(bundle, "CFBundleShortVersionString").unwrap())
     }
 
     fn requirement() -> String {
@@ -449,19 +479,45 @@ mod tests {
     fn only_the_expected_identity_version_and_signature_pass() {
         let root = tempfile::tempdir().unwrap();
         let app = bundle(root.path(), ID, "0.2.0");
-        verify(&app, ID, v("0.2.0"), &requirement()).unwrap();
-        assert!(verify(&app, ID, v("0.2.1"), &requirement()).is_err());
-        assert!(verify(&app, "com.example.other", v("0.2.0"), &requirement()).is_err());
+        verify(&app, ID, &v("0.2.0"), &requirement()).unwrap();
+        assert!(verify(&app, ID, &v("0.2.1"), &requirement()).is_err());
+        assert!(verify(&app, "com.example.other", &v("0.2.0"), &requirement()).is_err());
         // A requirement the signature does not meet.
         let other = "identifier \"com.example.other\"";
-        assert!(verify(&app, ID, v("0.2.0"), other).is_err());
+        assert!(verify(&app, ID, &v("0.2.0"), other).is_err());
         // A changed bundle no longer satisfies its own signature.
         fs::write(app.join("Contents/MacOS/attune-app"), b"tampered").unwrap();
-        let error = verify(&app, ID, v("0.2.0"), &requirement()).unwrap_err();
+        let error = verify(&app, ID, &v("0.2.0"), &requirement()).unwrap_err();
         assert!(
             error.contains("not signed by the same certificate"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn verify_distinguishes_prerelease_from_final_with_same_short_version() {
+        let root = tempfile::tempdir().unwrap();
+        let rc = bundle(&root.path().join("rc"), ID, "0.0.13-rc.1");
+        assert_eq!(
+            plist_value(&rc, "CFBundleShortVersionString").unwrap(),
+            "0.0.13"
+        );
+        verify(&rc, ID, &v("0.0.13-rc.1"), &requirement()).unwrap();
+        let err = verify(&rc, ID, &v("0.0.13"), &requirement()).unwrap_err();
+        assert!(err.contains("0.0.13-rc.1"), "{err}");
+        assert!(err.contains("not 0.0.13"), "{err}");
+        assert!(verify(&rc, ID, &v("0.0.13-rc.2"), &requirement()).is_err());
+
+        // A bundle with inconsistent short and full versions is refused.
+        let mismatched =
+            bundle_with_versions(&root.path().join("bad"), ID, "0.0.12", Some("0.0.13"));
+        let err = verify(&mismatched, ID, &v("0.0.13"), &requirement()).unwrap_err();
+        assert!(err.contains("mismatched versions"), "{err}");
+
+        // Legacy final bundles without AttuneVersion still verify against a final release.
+        let legacy = bundle_with_versions(&root.path().join("legacy"), ID, "0.0.13", None);
+        verify(&legacy, ID, &v("0.0.13"), &requirement()).unwrap();
+        assert!(verify(&legacy, ID, &v("0.0.13-rc.1"), &requirement()).is_err());
     }
 
     #[test]
@@ -483,7 +539,7 @@ mod tests {
         let image = disk_image(&bundle(&root.path().join("new"), ID, "0.2.0"), root.path());
 
         let installer = Installer::new(installed.clone(), ID, &requirement());
-        installer.install(&image, v("0.2.0"), &|| false).unwrap();
+        installer.install(&image, &v("0.2.0"), &|| false).unwrap();
         assert_eq!(version_of(&installed), "0.2.0");
         let staging = applications.join(".Attune-update-0.2.0");
         assert_eq!(
@@ -510,10 +566,12 @@ mod tests {
         let installer = Installer::new(installed.clone(), ID, &requirement());
 
         let error = installer
-            .install(&image, v("0.3.0"), &|| false)
+            .install(&image, &v("0.3.0"), &|| false)
             .unwrap_err();
         assert!(error.contains("not 0.3.0"), "{error}");
-        let error = installer.install(&image, v("0.2.0"), &|| true).unwrap_err();
+        let error = installer
+            .install(&image, &v("0.2.0"), &|| true)
+            .unwrap_err();
         assert_eq!(error, crate::updates::MEETING_ACTIVE);
 
         assert_eq!(version_of(&installed), "0.1.0");

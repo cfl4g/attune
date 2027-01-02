@@ -272,7 +272,7 @@ fn updates_offer_nothing_when_the_app_is_newest_or_github_refuses() {
     updates.check_now();
     assert!(until(|| updates.status().asked == Some(Asked::Answered)));
     assert_eq!(
-        updates.status().report(current()).as_deref(),
+        updates.status().report(&current()).as_deref(),
         Some("Attune 0.3.0 is available.")
     );
     updates.stop();
@@ -385,7 +385,7 @@ fn check_for_updates_reports_up_to_date_or_why_not_whatever_the_setting() {
     let woken = Arc::new(Mutex::new(0));
     let count = woken.clone();
     updates.subscribe(move || *count.lock().unwrap() += 1);
-    assert_eq!(updates.status().report(current()), None, "nobody asked");
+    assert_eq!(updates.status().report(&current()), None, "nobody asked");
 
     updates.check_now();
     assert_eq!(updates.status().asked, Some(Asked::Checking));
@@ -396,7 +396,7 @@ fn check_for_updates_reports_up_to_date_or_why_not_whatever_the_setting() {
         "checked though the setting is off"
     );
     assert_eq!(
-        updates.status().report(current()).as_deref(),
+        updates.status().report(&current()).as_deref(),
         Some("Attune 0.0.1 is up to date.")
     );
     assert!(
@@ -411,7 +411,7 @@ fn check_for_updates_reports_up_to_date_or_why_not_whatever_the_setting() {
     updates.check_now();
     assert!(until(|| updates.status().asked == Some(Asked::Answered)));
     assert_eq!(
-        updates.status().report(current()).as_deref(),
+        updates.status().report(&current()).as_deref(),
         Some("Attune 0.3.0 is available.")
     );
     updates.stop();
@@ -425,7 +425,7 @@ fn check_for_updates_reports_up_to_date_or_why_not_whatever_the_setting() {
         Some(Asked::Failed(_))
     )));
     assert_eq!(
-        updates.status().report(current()).as_deref(),
+        updates.status().report(&current()).as_deref(),
         Some("Couldn't check for updates: GitHub's request limit was reached.")
     );
     updates.stop();
@@ -532,5 +532,100 @@ fn the_last_check_and_its_release_are_remembered_across_launches() {
         "not newer than this build"
     );
     assert!(until(|| feed.requests().len() == 2), "a day later: checked");
+    updates.stop();
+}
+
+#[test]
+fn final_release_is_never_offered_a_release_candidate() {
+    let installed = Version::parse("0.0.12").unwrap();
+    let feed = Feed::serve(
+        200,
+        &feed_of(vec![
+            release("v0.0.13-rc.1", false, true, &[]),
+            // Even a candidate mistakenly published without GitHub's prerelease flag is ignored.
+            release("v0.0.13-rc.2", false, false, &[]),
+            release("v0.0.12", false, false, &[]),
+        ]),
+    );
+    let updates = Updates::spawn(
+        feed.url.clone(),
+        installed.clone(),
+        None,
+        LATER,
+        clock::system(),
+    )
+    .unwrap();
+    updates.check_now();
+    assert!(until(|| updates.status().asked == Some(Asked::Answered)));
+    assert_eq!(updates.status().available, None);
+    assert_eq!(
+        updates.status().report(&installed).as_deref(),
+        Some("Attune 0.0.12 is up to date.")
+    );
+    updates.stop();
+}
+
+#[test]
+fn release_candidate_is_offered_matching_or_newer_final_release_only() {
+    let rc1 = Version::parse("0.0.13-rc.1").unwrap();
+
+    // Only older finals and newer candidates in the feed: stay up to date.
+    let rc_feed = Feed::serve(
+        200,
+        &feed_of(vec![
+            release("v0.0.13-rc.2", false, true, &[]),
+            release("v0.0.13-rc.3", false, false, &[]),
+            release("v0.0.12", false, false, &[]),
+        ]),
+    );
+    let updates = Updates::spawn(
+        rc_feed.url.clone(),
+        rc1.clone(),
+        None,
+        LATER,
+        clock::system(),
+    )
+    .unwrap();
+    updates.check_now();
+    assert!(until(|| updates.status().asked == Some(Asked::Answered)));
+    assert_eq!(updates.status().available, None);
+    assert_eq!(
+        updates.status().report(&rc1).as_deref(),
+        Some("Attune 0.0.13-rc.1 is up to date.")
+    );
+    updates.stop();
+
+    // Matching final release (0.0.13) is offered to 0.0.13-rc.1.
+    let image = format!("attune-0.0.13-macos-{ARCH}.dmg");
+    let matching_final = Feed::serve(
+        200,
+        &feed_of(vec![
+            release("v0.0.13-rc.2", false, true, &[]),
+            release("v0.0.13", false, false, &[&image]),
+            release("v0.0.12", false, false, &[]),
+        ]),
+    );
+    let updates = Updates::spawn(
+        matching_final.url.clone(),
+        rc1.clone(),
+        None,
+        NOW,
+        clock::system(),
+    )
+    .unwrap();
+    assert!(until(|| updates.status().available.is_some()));
+    let found = updates.status().available.unwrap();
+    assert_eq!(found.version, Version::parse("0.0.13").unwrap());
+    assert!(found.disk_image.is_some());
+    updates.stop();
+
+    // A newer final release (0.0.14) is also offered to 0.0.13-rc.1.
+    let newer_final = Feed::serve(200, &feed_of(vec![release("v0.0.14", false, false, &[])]));
+    let updates = Updates::spawn(newer_final.url.clone(), rc1, None, NOW, clock::system()).unwrap();
+    assert!(until(|| updates.status().available.is_some()));
+    assert_eq!(
+        updates.status().available.unwrap().version,
+        Version::parse("0.0.14").unwrap()
+    );
     updates.stop();
 }

@@ -430,6 +430,12 @@ impl SettingsUi {
         self
     }
 
+    /// Sets the displayed app version, for deterministic goldens and tests.
+    pub fn with_version(mut self, version: Version) -> Self {
+        self.version = version;
+        self
+    }
+
     /// Quits the app once an installed update has launched the new copy.
     pub fn with_restart(mut self, restart: impl Fn() + Send + Sync + 'static) -> Self {
         self.restart = Some(Arc::new(restart));
@@ -904,11 +910,7 @@ impl SettingsUi {
             user_name_typed_since: None,
             launch_at_login: None,
             meetings_dir: None,
-            version: Version::parse(crate::updates::CURRENT).unwrap_or(Version {
-                major: 0,
-                minor: 0,
-                patch: 0,
-            }),
+            version: Version::parse(crate::updates::CURRENT).unwrap_or(Version::ZERO),
             restart: None,
             status_item_visible: None,
             status_item_hidden: false,
@@ -3133,7 +3135,7 @@ fn updates(ui: &SettingsUi, p: Paint) -> El {
             vec![line(p, &format!("Attune {}", ui.version), Vec::new())],
         );
     };
-    let report = ui.update.report(ui.version);
+    let report = ui.update.report(&ui.version);
     let checking = matches!(ui.update.asked, Some(crate::updates::Asked::Checking));
     let working = matches!(ui.update.install, crate::updates::Install::Working(_));
     let title = "Check for updates automatically";

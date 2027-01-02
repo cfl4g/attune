@@ -466,7 +466,7 @@ jobs:
             local_macos=true
           fi
           prerelease=()
-          if [[ "$tag" == *-* ]]; then prerelease=(--prerelease); fi
+          if [[ "$tag" == *-* ]]; then prerelease=(--prerelease --latest=false); fi
           draft=()
           if [[ "$local_macos" == true ]]; then draft=(--draft); fi
 
@@ -498,6 +498,14 @@ jobs:
             shift 2
             local existing=""
             if existing=$(GH_TOKEN=$token gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null); then
+              if [[ "$tag" == *-* ]]; then
+                local flags
+                flags=$(GH_TOKEN=$token gh release view "$tag" --repo "$repo" --json isPrerelease,isLatest --jq '[.isPrerelease, .isLatest] | @tsv')
+                if [[ "$flags" != $'true\tfalse' ]]; then
+                  echo "::error::Existing release $tag on $repo has isPrerelease/isLatest '$flags'; expected 'true	false' for a prerelease tag."
+                  exit 1
+                fi
+              fi
               for f in "${files[@]}"; do
                 name="${f##*/}"
                 if grep -qxF -- "$name" <<<"$existing"; then

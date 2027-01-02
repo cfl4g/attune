@@ -37,9 +37,19 @@ bundle_id=$(value CFBundleIdentifier "$plist") || fail "no bundle identifier"
 [[ "$(value CFBundleExecutable "$plist")" == "$ATTUNE_EXECUTABLE" ]] || fail "wrong executable name"
 [[ "$(value CFBundlePackageType "$plist")" == APPL ]] || fail "not an application"
 [[ "$(value LSMinimumSystemVersion "$plist")" == 15.0 ]] || fail "wrong minimum macOS"
-[[ "$(value CFBundleShortVersionString "$plist")" == "$(attune_version "$root")" ]] \
-    || fail "version differs from Cargo.toml"
-[[ -n "$(value CFBundleVersion "$plist")" ]] || fail "no build number"
+version=$(attune_version "$root")
+short_version=$(attune_short_version "$version") || fail "invalid version in Cargo.toml: $version"
+plist_short=$(value CFBundleShortVersionString "$plist") || fail "no CFBundleShortVersionString"
+[[ "$plist_short" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail "CFBundleShortVersionString is not strictly numeric: $plist_short"
+[[ "$plist_short" == "$short_version" ]] \
+    || fail "CFBundleShortVersionString ($plist_short) differs from Cargo.toml ($short_version)"
+plist_build=$(value CFBundleVersion "$plist") || fail "no build number"
+[[ "$plist_build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \
+    || fail "CFBundleVersion is not strictly numeric: $plist_build"
+plist_full=$(value AttuneVersion "$plist") || fail "no AttuneVersion"
+[[ "$plist_full" == "$version" ]] \
+    || fail "AttuneVersion ($plist_full) differs from Cargo.toml ($version)"
 
 # Notifications ask with the bundle's name and are allowed per bundle
 # identifier, both checked above, and show the icon checked below. The Dock's
@@ -180,7 +190,7 @@ fi
 
 # The signed, hardened executable runs and reports the bundle's version.
 ver=$("$executable" --version) || fail "the executable does not run"
-[[ "$ver" == "attune-app $(attune_version "$root")" ]] \
+[[ "$ver" == "attune-app $version" ]] \
     || fail "the executable reports unexpected version: $ver"
 
 echo "$bundle"

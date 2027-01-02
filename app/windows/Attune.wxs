@@ -6,7 +6,12 @@
       UpgradeCode="7E94D5C1-4B2A-4D8E-9C3A-1F6B8E2D4A01"
       Scope="perUser">
 
+    <!-- AllowSameVersionUpgrades lets an MSI built from a prerelease (such as
+         0.0.13-rc.1) upgrade cleanly to another candidate or the matching final
+         release (0.0.13), since Windows Installer only compares the numeric
+         MAJOR.MINOR.PATCH prefix and each build gets a fresh ProductCode. -->
     <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of Attune is already installed." />
 
     <MediaTemplate EmbedCab="yes" />

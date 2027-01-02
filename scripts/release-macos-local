@@ -236,6 +236,11 @@ version=$(read_workspace_version)
 if [[ "${tag#v}" != "$version" ]]; then
     fail "tag $tag does not match Cargo.toml workspace version $version"
 fi
+short_version=$(attune_short_version "$version") || fail "could not derive numeric short version from $version"
+expected_prerelease=false
+if [[ "$tag" == *-* ]]; then
+    expected_prerelease=true
+fi
 
 arch=$(uname -m)
 expected_dmg_name="attune-${version}-macos-${arch}.dmg"
@@ -284,6 +289,9 @@ fetch_and_verify_draft() {
     if [[ "$is_draft" != true ]]; then
         fail "release $tag on $repo is already published ($release_url); refusing to modify a published release."
     fi
+    if [[ "$is_prerelease" != "$expected_prerelease" ]]; then
+        fail "draft release $tag on $repo has isPrerelease=$is_prerelease, expected $expected_prerelease"
+    fi
 
     existing_assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null || true)
     for asset in "${expected_assets[@]}"; do
@@ -298,7 +306,7 @@ fetch_and_verify_draft() {
 
 verify_dmg_signature_and_bundle() {
     local dmg_path=$1
-    local dmg_sig mount_dir mounted_app app_sig plist bundle_id bundle_version exe_archs
+    local dmg_sig mount_dir mounted_app app_sig plist bundle_id bundle_version bundle_build bundle_full_version exe_archs
 
     codesign --verify --strict --verbose=2 "$dmg_path" >&2 \
         || fail "DMG signature verification failed for $dmg_path"
@@ -334,8 +342,14 @@ verify_dmg_signature_and_bundle() {
     [[ "$bundle_id" == "$ATTUNE_BUNDLE_ID" ]] \
         || fail "DMG app bundle CFBundleIdentifier is '$bundle_id', expected '$ATTUNE_BUNDLE_ID'"
     bundle_version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist" 2>/dev/null || true)
-    [[ "$bundle_version" == "$version" ]] \
-        || fail "DMG app bundle CFBundleShortVersionString is '$bundle_version', expected '$version'"
+    [[ "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$bundle_version" == "$short_version" ]] \
+        || fail "DMG app bundle CFBundleShortVersionString is '$bundle_version', expected '$short_version'"
+    bundle_build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist" 2>/dev/null || true)
+    [[ "$bundle_build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \
+        || fail "DMG app bundle CFBundleVersion is not strictly numeric: '$bundle_build'"
+    bundle_full_version=$(/usr/libexec/PlistBuddy -c "Print :AttuneVersion" "$plist" 2>/dev/null || true)
+    [[ "$bundle_full_version" == "$version" ]] \
+        || fail "DMG app bundle AttuneVersion is '$bundle_full_version', expected '$version'"
 
     exe_archs=$(lipo -archs "$mounted_app/Contents/MacOS/$ATTUNE_EXECUTABLE" 2>/dev/null || true)
     if [[ " $exe_archs " != *" $arch "* ]]; then
@@ -390,7 +404,11 @@ confirm_and_publish() {
     # digest immediately before publishing.
     recheck_before_publish "$verified_sha256"
 
-    gh release edit "$tag" --repo "$repo" --draft=false
+    if [[ "$expected_prerelease" == true ]]; then
+        gh release edit "$tag" --repo "$repo" --draft=false --prerelease=true --latest=false
+    else
+        gh release edit "$tag" --repo "$repo" --draft=false
+    fi
     echo "Published release $tag: $release_url"
 }
 

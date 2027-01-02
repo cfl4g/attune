@@ -852,6 +852,80 @@ fn settings_check_now_says_up_to_date_after_github_answers() {
 }
 
 #[test]
+fn settings_displays_prerelease_version_and_reports_up_to_date_until_final() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let body = r#"[
+        {"tag_name": "v0.0.13-rc.2", "prerelease": true, "html_url": "https://example.invalid/v0.0.13-rc.2"},
+        {"tag_name": "v0.0.12", "prerelease": false, "html_url": "https://example.invalid/v0.0.12"}
+    ]"#;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/releases", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .ok();
+        }
+    });
+    let rc = attune_app::updates::Version::parse("0.0.13-rc.1").unwrap();
+    let updates = attune_app::updates::Updates::spawn(
+        url,
+        rc,
+        None,
+        attune_app::updates::Schedule::DAILY,
+        attune_core::clock::system(),
+    )
+    .unwrap();
+    let (session, _commands) = SessionHandle::detached(Publisher::new());
+    let mut rt = offscreen::runtime_of(
+        SettingsUi::new(session).with_updates(updates.clone()),
+        settings_window::view,
+        settings_window::SIZE,
+        true,
+    );
+    rt.poll = settings_window::spec().poll;
+    frames(&mut rt);
+    show(&mut rt, Tab::General);
+    let status = |rt: &Runtime<SettingsUi>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(keys::UPDATE_STATUS))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    assert_eq!(status(&rt), "Attune 0.0.13-rc.1");
+    assert!(
+        texts(&rt).iter().any(|t| t == "Attune 0.0.13-rc.1"),
+        "sidebar shows full prerelease version"
+    );
+
+    let (x, y) = rt.find(keys::CHECK_NOW).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    for _ in 0..500 {
+        if status(&rt).ends_with("up to date.") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        frames(&mut rt);
+    }
+    assert_eq!(status(&rt), "Attune 0.0.13-rc.1 is up to date.");
+    updates.stop();
+}
+
+#[test]
 fn settings_general_offers_install_and_whats_new_and_blocks_during_meeting() {
     use attune_app::updates::{ARCH, Asked, Install, Release, Status, Version};
     use std::io::{BufRead, BufReader, Write};

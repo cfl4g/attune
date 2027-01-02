@@ -39,8 +39,9 @@ use crate::settings::Settings;
 /// never checks.
 pub const RELEASES_REPO: Option<&str> = option_env!("ATTUNE_RELEASES_REPO");
 
-/// This build's version: the workspace's, as the bundle's
-/// `CFBundleShortVersionString` carries it.
+/// This build's version: the workspace's, as the bundle's `AttuneVersion`
+/// carries it (`CFBundleShortVersionString` carries the numeric
+/// `MAJOR.MINOR.PATCH` core).
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 /// The releases feed of `repo` (`owner/name`): GitHub's list of its latest
@@ -49,40 +50,165 @@ pub fn feed_url(repo: &str) -> String {
     format!("https://api.github.com/repos/{repo}/releases?per_page=20")
 }
 
-/// A version `MAJOR.MINOR.PATCH`. Releases are tagged `vMAJOR.MINOR.PATCH`;
-/// anything else (a suffix, a name) is not a release the app takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// One dot-separated prerelease identifier, ordered per Semantic Versioning
+/// 2.0.0: numeric identifiers compare as integers, non-numeric ones compare
+/// lexically, and numeric identifiers sort before non-numeric ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PrereleaseId {
+    Numeric(u64),
+    Ident(String),
+}
+
+impl Ord for PrereleaseId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (PrereleaseId::Numeric(a), PrereleaseId::Numeric(b)) => a.cmp(b),
+            (PrereleaseId::Ident(a), PrereleaseId::Ident(b)) => a.cmp(b),
+            (PrereleaseId::Numeric(_), PrereleaseId::Ident(_)) => Ordering::Less,
+            (PrereleaseId::Ident(_), PrereleaseId::Numeric(_)) => Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for PrereleaseId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Display for PrereleaseId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PrereleaseId::Numeric(n) => write!(f, "{n}"),
+            PrereleaseId::Ident(s) => f.write_str(s),
+        }
+    }
+}
+
+/// A semantic version `MAJOR.MINOR.PATCH` with an optional `-<prerelease>`
+/// suffix (such as `0.0.13-rc.1`). Ordered per SemVer 2.0.0: prereleases sort
+/// before their matching final release (`0.0.13-rc.1 < 0.0.13-rc.2 <
+/// 0.0.13-rc.10 < 0.0.13`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub major: u64,
     pub minor: u64,
     pub patch: u64,
+    prerelease: Vec<PrereleaseId>,
 }
 
 impl Version {
-    /// `"1.2.3"`, or `None`.
+    /// `0.0.0`, used only when a test or fallback needs a placeholder.
+    pub const ZERO: Version = Version {
+        major: 0,
+        minor: 0,
+        patch: 0,
+        prerelease: Vec::new(),
+    };
+
+    /// `"1.2.3"` or `"1.2.3-rc.1"`, or `None`.
     pub fn parse(text: &str) -> Option<Version> {
-        let mut parts = text.split('.').map(|part| {
-            (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| part.parse::<u64>().ok())
-                .flatten()
-        });
-        let version = Version {
-            major: parts.next()??,
-            minor: parts.next()??,
-            patch: parts.next()??,
+        let (core, pre) = match text.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (text, None),
         };
-        parts.next().is_none().then_some(version)
+        let mut parts = core.split('.').map(parse_numeric_id);
+        let major = parts.next()??;
+        let minor = parts.next()??;
+        let patch = parts.next()??;
+        if parts.next().is_some() {
+            return None;
+        }
+        let prerelease = match pre {
+            None => Vec::new(),
+            Some("") => return None,
+            Some(pre) => pre
+                .split('.')
+                .map(parse_prerelease_id)
+                .collect::<Option<Vec<_>>>()?,
+        };
+        Some(Version {
+            major,
+            minor,
+            patch,
+            prerelease,
+        })
     }
 
-    /// A release tag, `"v1.2.3"`, or `None`.
+    /// A release tag, `"v1.2.3"` or `"v1.2.3-rc.1"`, or `None`.
     pub fn from_tag(tag: &str) -> Option<Version> {
         Version::parse(tag.strip_prefix('v')?)
+    }
+
+    /// Whether this version carries a prerelease suffix (such as `-rc.1`).
+    pub fn is_prerelease(&self) -> bool {
+        !self.prerelease.is_empty()
+    }
+
+    /// The strictly numeric `MAJOR.MINOR.PATCH` core, as macOS
+    /// `CFBundleShortVersionString` and Windows MSI require.
+    pub fn short_string(&self) -> String {
+        format!("{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+fn parse_numeric_id(part: &str) -> Option<u64> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
+fn parse_prerelease_id(part: &str) -> Option<PrereleaseId> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return None;
+    }
+    if part.bytes().all(|b| b.is_ascii_digit()) {
+        Some(PrereleaseId::Numeric(parse_numeric_id(part)?))
+    } else {
+        Some(PrereleaseId::Ident(part.to_owned()))
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(
+                || match (self.prerelease.is_empty(), other.prerelease.is_empty()) {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    (false, false) => self.prerelease.cmp(&other.prerelease),
+                },
+            )
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if !self.prerelease.is_empty() {
+            f.write_str("-")?;
+            for (i, id) in self.prerelease.iter().enumerate() {
+                if i > 0 {
+                    f.write_str(".")?;
+                }
+                write!(f, "{id}")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -135,8 +261,9 @@ struct FeedAsset {
     browser_download_url: String,
 }
 
-/// The newest release in a GitHub releases list, with its disk image for
-/// `arch` (`arm64`, `x86_64`). Drafts, prereleases and tags other than
+/// The newest final release in a GitHub releases list, with its disk image for
+/// `arch` (`arm64`, `x86_64`). Drafts, prereleases (whether marked on GitHub
+/// or carrying a `-<prerelease>` version suffix), and tags other than
 /// `vMAJOR.MINOR.PATCH` are left out.
 pub fn newest(feed: &[u8], arch: &str) -> Result<Option<Release>, String> {
     let releases: Vec<FeedRelease> =
@@ -144,8 +271,11 @@ pub fn newest(feed: &[u8], arch: &str) -> Result<Option<Release>, String> {
     Ok(releases
         .into_iter()
         .filter(|release| !release.draft && !release.prerelease)
-        .filter_map(|release| Some((Version::from_tag(&release.tag_name)?, release)))
-        .max_by_key(|(version, _)| *version)
+        .filter_map(|release| {
+            let version = Version::from_tag(&release.tag_name)?;
+            (!version.is_prerelease()).then_some((version, release))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(version, release)| {
             let name = format!("attune-{version}-macos-{arch}.dmg");
             Release {
@@ -224,7 +354,7 @@ pub struct Status {
 impl Status {
     /// What Settings says of the check the person asked for, for a build
     /// of version `current`; `None` before they asked.
-    pub fn report(&self, current: Version) -> Option<String> {
+    pub fn report(&self, current: &Version) -> Option<String> {
         Some(match (self.asked.as_ref()?, &self.available) {
             (Asked::Checking, _) => "Checking for updates…".into(),
             (Asked::Answered, Some(release)) => format!("{release} is available."),
@@ -278,7 +408,7 @@ impl Updates {
         let skipped = saved.skipped_version;
         let available = saved
             .update_available
-            .filter(|release| enabled && offered(release, current, skipped));
+            .filter(|release| enabled && offered(release, &current, skipped.as_ref()));
         // A check answered less than a day ago, even before this launch,
         // leaves the rest of the day; a clock set back checks soon.
         let since = saved
@@ -315,7 +445,7 @@ impl Updates {
 
     /// This build's version.
     pub fn current(&self) -> Version {
-        self.0.current
+        self.0.current.clone()
     }
 
     /// Calls `listener` each time the status changes, on the thread that
@@ -377,7 +507,7 @@ impl Updates {
             if matches!(state.status.install, Install::Working(_)) {
                 return;
             }
-            state.skipped = Some(release.version);
+            state.skipped = Some(release.version.clone());
             state.status.available = None;
             state.status.install = Install::Idle;
             release.version
@@ -506,8 +636,9 @@ impl Updates {
                             state.skipped = None;
                             state.status.asked = Some(Asked::Answered);
                         }
-                        let newer = newest
-                            .filter(|release| offered(release, self.0.current, state.skipped));
+                        let newer = newest.filter(|release| {
+                            offered(release, &self.0.current, state.skipped.as_ref())
+                        });
                         // An installation under way keeps its release.
                         if (state.enabled || asked)
                             && !matches!(state.status.install, Install::Working(_))
@@ -548,9 +679,11 @@ impl Updates {
 }
 
 /// Whether `release` is worth offering to a build of version `current`:
-/// newer than it, and than the version the person skipped.
-fn offered(release: &Release, current: Version, skipped: Option<Version>) -> bool {
-    release.version > current && skipped.is_none_or(|skipped| release.version > skipped)
+/// a final release, newer than `current`, and newer than any skipped version.
+fn offered(release: &Release, current: &Version, skipped: Option<&Version>) -> bool {
+    !release.version.is_prerelease()
+        && release.version > *current
+        && skipped.is_none_or(|skipped| release.version > *skipped)
 }
 
 impl std::fmt::Display for Release {
@@ -662,7 +795,7 @@ fn install(
     let image = folder.join("update.dmg");
     let result = download(url, &image).and_then(|()| {
         step(format!("Checking and installing {release}…"));
-        installer.install(&image, release.version, meeting_active)
+        installer.install(&image, &release.version, meeting_active)
     });
     std::fs::remove_dir_all(&folder).ok();
     result?;
@@ -706,16 +839,114 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_parse_and_order_by_number() {
+    fn versions_parse_and_order_by_semver() {
         let v = |text| Version::parse(text).unwrap();
         assert!(v("0.10.0") > v("0.9.9"));
         assert!(v("1.0.0") > v("0.99.99"));
+        assert!(v("0.0.12") < v("0.0.13-rc.1"));
+        assert!(v("0.0.13-rc.1") < v("0.0.13-rc.2"));
+        assert!(v("0.0.13-rc.2") < v("0.0.13-rc.10"));
+        assert!(v("0.0.13-rc.10") < v("0.0.13"));
+        assert!(v("0.0.13-alpha.1") < v("0.0.13-beta.1"));
+        assert!(v("0.0.13-beta.1") < v("0.0.13-rc.1"));
+        assert!(v("0.0.13-1") < v("0.0.13-rc.1"));
+        assert!(v("0.0.13-rc") < v("0.0.13-rc.1"));
+        assert!(v("0.0.13-rc.1") < v("0.0.13-rc.1.0"));
         assert_eq!(v("0.0.1").to_string(), "0.0.1");
-        for bad in ["1.2", "1.2.3.4", "1.2.x", "", "1..3", "1.2.3-beta"] {
+        assert_eq!(v("0.0.13-rc.1").to_string(), "0.0.13-rc.1");
+        assert_eq!(v("0.0.13-rc.1").short_string(), "0.0.13");
+        assert!(!v("0.0.13").is_prerelease());
+        assert!(v("0.0.13-rc.1").is_prerelease());
+        for bad in [
+            "1.2",
+            "1.2.3.4",
+            "1.2.x",
+            "",
+            "1..3",
+            "01.2.3",
+            "1.02.3",
+            "1.2.03",
+            "1.2.3-",
+            "1.2.3-rc.",
+            "1.2.3-.1",
+            "1.2.3-rc..1",
+            "1.2.3-rc.01",
+            "1.2.3-rc_1",
+            "1.2.3-rc 1",
+            "1.2.3+build",
+            "1.2.3-rc.1+build",
+            "v1.2.3",
+        ] {
             assert_eq!(Version::parse(bad), None, "{bad:?}");
         }
         assert_eq!(Version::from_tag("v1.2.3"), Some(v("1.2.3")));
+        assert_eq!(Version::from_tag("v0.0.13-rc.1"), Some(v("0.0.13-rc.1")));
         assert_eq!(Version::from_tag("1.2.3"), None, "tags start with v");
+        assert_eq!(
+            serde_json::to_string(&v("0.0.13-rc.1")).unwrap(),
+            "\"0.0.13-rc.1\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Version>("\"0.0.13-rc.1\"").unwrap(),
+            v("0.0.13-rc.1")
+        );
+    }
+
+    #[test]
+    fn newest_ignores_prerelease_flags_and_prerelease_tags() {
+        let feed = serde_json::json!([
+            {
+                "tag_name": "v0.0.13-rc.1",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://example.invalid/v0.0.13-rc.1",
+                "assets": []
+            },
+            {
+                "tag_name": "v0.0.13-rc.2",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://example.invalid/v0.0.13-rc.2",
+                "assets": []
+            },
+            {
+                "tag_name": "v0.0.12",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://example.invalid/v0.0.12",
+                "assets": []
+            }
+        ])
+        .to_string();
+        let found = newest(feed.as_bytes(), ARCH).unwrap().unwrap();
+        assert_eq!(found.version, Version::parse("0.0.12").unwrap());
+    }
+
+    #[test]
+    fn offered_enforces_semver_and_never_offers_prereleases() {
+        let v = |text| Version::parse(text).unwrap();
+        let rel = |text| Release {
+            version: v(text),
+            page: format!("https://example.invalid/v{text}"),
+            disk_image: None,
+            notes: String::new(),
+        };
+        assert!(!offered(&rel("0.0.13-rc.1"), &v("0.0.12"), None));
+        assert!(!offered(&rel("0.0.13-rc.2"), &v("0.0.13-rc.1"), None));
+        assert!(!offered(&rel("0.0.12"), &v("0.0.13-rc.1"), None));
+        assert!(offered(&rel("0.0.13"), &v("0.0.13-rc.1"), None));
+        assert!(offered(&rel("0.0.14"), &v("0.0.13-rc.1"), None));
+        assert!(!offered(&rel("0.0.13"), &v("0.0.13"), None));
+        assert!(!offered(
+            &rel("0.0.13"),
+            &v("0.0.13-rc.1"),
+            Some(&v("0.0.13"))
+        ));
+        assert!(offered(
+            &rel("0.0.14"),
+            &v("0.0.13-rc.1"),
+            Some(&v("0.0.13"))
+        ));
     }
 
     #[test]

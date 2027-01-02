@@ -56,6 +56,22 @@ copy=$(fresh_copy old-display-name)
 plist "$copy" "Set :CFBundleDisplayName Attune RS"
 expect_refused "$copy" "wrong display name"
 
+copy=$(fresh_copy non-numeric-short-version)
+plist "$copy" "Set :CFBundleShortVersionString 0.0.1-rc.1"
+expect_refused "$copy" "CFBundleShortVersionString is not strictly numeric"
+
+copy=$(fresh_copy non-numeric-build-number)
+plist "$copy" "Set :CFBundleVersion 42-rc.1"
+expect_refused "$copy" "CFBundleVersion is not strictly numeric"
+
+copy=$(fresh_copy wrong-attune-version)
+plist "$copy" "Set :AttuneVersion 9.9.9"
+expect_refused "$copy" "AttuneVersion (9.9.9) differs from Cargo.toml"
+
+copy=$(fresh_copy missing-attune-version)
+plist "$copy" "Delete :AttuneVersion"
+expect_refused "$copy" "no AttuneVersion"
+
 copy=$(fresh_copy no-microphone-string)
 plist "$copy" "Delete :NSMicrophoneUsageDescription"
 expect_refused "$copy" "no NSMicrophoneUsageDescription"

@@ -20,14 +20,33 @@ attune_version() {
     printf '%s\n' "${pkgid##*[#@]}"
 }
 
-# CFBundleVersion: ATTUNE_BUILD_NUMBER, else the commit count, so a rebuild
-# of the same commit gets the same number.
-attune_build_number() {
-    if [[ -n "${ATTUNE_BUILD_NUMBER:-}" ]]; then
-        printf '%s\n' "$ATTUNE_BUILD_NUMBER"
-    else
-        git -C "$1" rev-list --count HEAD
+# Strictly numeric MAJOR.MINOR.PATCH for macOS CFBundleShortVersionString
+# (strips any prerelease or build suffix such as -rc.1).
+attune_short_version() {
+    local version=$1 short
+    short=${version%%[-+]*}
+    if [[ ! "$short" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Could not derive numeric short version from '$version'" >&2
+        return 1
     fi
+    printf '%s\n' "$short"
+}
+
+# CFBundleVersion: ATTUNE_BUILD_NUMBER, else the commit count, so a rebuild
+# of the same commit gets the same number. Apple requires one to three
+# dot-separated integers.
+attune_build_number() {
+    local num
+    if [[ -n "${ATTUNE_BUILD_NUMBER:-}" ]]; then
+        num=$ATTUNE_BUILD_NUMBER
+    else
+        num=$(git -C "$1" rev-list --count HEAD)
+    fi
+    if [[ ! "$num" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+        echo "CFBundleVersion must be 1 to 3 dot-separated integers, got '$num'" >&2
+        return 1
+    fi
+    printf '%s\n' "$num"
 }
 
 # Builds with rustup's toolchain (the one rust-toolchain.toml pins) and
