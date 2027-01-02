@@ -882,6 +882,7 @@ fn export_live_map_decisions(
         Vec::new(),
         4,
     );
+    mapper.set_speaker_names(parsed.speaker_names.clone());
     let use_hints = parsed.passage_hints.iter().any(Option::is_some);
     let mut loop_alias_to_id: BTreeMap<String, String> = BTreeMap::new();
     let mut loop_id_to_alias: BTreeMap<String, String> = BTreeMap::new();
@@ -1203,13 +1204,20 @@ fn hinted_decision_reply(
                         if criteria.contains_key(o) {
                             Some(o.to_string())
                         } else if o.eq_ignore_ascii_case("you") {
-                            criteria
-                                .iter()
-                                .find(|(_, desc)| {
-                                    desc.as_str()
-                                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("you"))
-                                })
-                                .map(|(k, _)| k.clone())
+                            if criteria.contains_key("S0") {
+                                Some("S0".to_string())
+                            } else {
+                                criteria
+                                    .iter()
+                                    .find(|(_, desc)| {
+                                        desc.as_str().is_some_and(|s| {
+                                            let trimmed = s.trim();
+                                            trimmed.eq_ignore_ascii_case("you")
+                                                || trimmed.ends_with(" (You)")
+                                        })
+                                    })
+                                    .map(|(k, _)| k.clone())
+                            }
                         } else {
                             None
                         }
@@ -1398,13 +1406,60 @@ fn probe_live_map_decisions() -> LiveMapProbes {
         }
     }
 
+    // Named-owner probe: captures the `"<Name> (<default>)"` owner criteria
+    // shape without altering any non-owner live_map_* manifest hashes.
+    let mut named_mapper = Mapper::new(
+        Language::English,
+        MeetingType::default(),
+        Vec::new(),
+        Vec::new(),
+        1,
+    );
+    named_mapper.set_speaker_names(BTreeMap::from([
+        (SpeakerId::YOU, "<YOU_NAME>".into()),
+        (SpeakerId(0), "<SPEAKER_1_NAME>".into()),
+    ]));
+    let mut named_owner_qs = Vec::new();
+    let _stats = named_mapper
+        .add_passage(
+            PassageInput {
+                id: PassageId(TurnId(1)),
+                speaker: Some(SpeakerId::YOU),
+                text: "Opening remark from you about the rollout schedule.".into(),
+            },
+            &mut |req| Ok::<_, ()>(neutral_decision_reply(req)),
+        )
+        .ok();
+    let _stats = named_mapper
+        .add_passage(
+            PassageInput {
+                id: PassageId(TurnId(2)),
+                speaker: Some(SpeakerId(0)),
+                text: "Confirmed speaker delegates a task to you for tomorrow.".into(),
+            },
+            &mut |req| {
+                if let Some(q) = req.questions.get("owner") {
+                    named_owner_qs.push(json!({ "key": "owner", "question": q }));
+                }
+                let mut reply = neutral_decision_reply(req);
+                if reply.answers.contains_key("action") {
+                    reply.answers.insert("action".into(), json!({"noul": 0.95}));
+                }
+                Ok::<_, ()>(reply)
+            },
+        )
+        .ok();
+
     LiveMapProbes {
         topic_payload: json!({ "states": states, "questions": topic_qs }),
         name_payload: json!({ "questions": name_qs }),
         loop_payload: json!({ "questions": loop_qs }),
         closes_payload: json!({ "questions": closes_qs }),
         agenda_payload: json!({ "questions": agenda_qs }),
-        outcomes_payload: json!({ "questions": outcomes_qs }),
+        outcomes_payload: json!({
+            "questions": outcomes_qs,
+            "owner_with_confirmed_names": named_owner_qs,
+        }),
     }
 }
 
@@ -2935,6 +2990,98 @@ mod tests {
         );
         assert_eq!(without[1]["meta"].get("user_name"), None);
         assert_eq!(with[1]["meta"]["user_name"], "Anna");
+    }
+
+    #[test]
+    fn live_map_owner_exports_confirmed_names_only_in_owner_criteria() {
+        let base_passages = json!([
+            {
+                "alias": "p1",
+                "start_s": 2.0,
+                "speaker": "You",
+                "text": "Let us review the Q2 rollout checklist together today.",
+                "topic_action": "new",
+                "loop": "none",
+                "decision": false,
+                "action": false,
+                "wrap_up": false
+            },
+            {
+                "alias": "p2",
+                "start_s": 10.0,
+                "speaker": "Speaker 1",
+                "text": "Liam, can you email the vendor about the renewed SLA terms tomorrow?",
+                "topic_action": "continue",
+                "loop": "none",
+                "decision": false,
+                "action": true,
+                "owner": "You",
+                "wrap_up": false
+            }
+        ]);
+        let unnamed = json!({
+            "id": "owner-names-test",
+            "language": "en",
+            "type": "Team sync",
+            "passages": base_passages,
+        });
+        let named = json!({
+            "id": "owner-names-test",
+            "language": "en",
+            "type": "Team sync",
+            "speakers": {"You": "Liam", "Speaker 1": "Marcus"},
+            "passages": base_passages,
+        });
+        let opts = ExportOptions {
+            tasks: BTreeSet::from([
+                "live_map_topic".into(),
+                "live_map_loop".into(),
+                "live_map_outcomes".into(),
+            ]),
+            model: None,
+        };
+        let recs_unnamed = export_meeting(&unnamed, &opts).unwrap();
+        let recs_named = export_meeting(&named, &opts).unwrap();
+        assert_eq!(recs_unnamed.len(), recs_named.len());
+
+        // Non-owner records and every `state` string stay byte-identical.
+        for (u, n) in recs_unnamed.iter().zip(recs_named.iter()) {
+            assert_eq!(u["state"], n["state"]);
+            if !u["questions"]
+                .as_object()
+                .is_some_and(|q| q.contains_key("owner"))
+            {
+                assert_eq!(u["questions"], n["questions"]);
+            }
+        }
+
+        let u_owner = recs_unnamed
+            .iter()
+            .find(|r| {
+                r["questions"]
+                    .as_object()
+                    .is_some_and(|q| q.contains_key("owner"))
+            })
+            .expect("unnamed owner record");
+        let n_owner = recs_named
+            .iter()
+            .find(|r| {
+                r["questions"]
+                    .as_object()
+                    .is_some_and(|q| q.contains_key("owner"))
+            })
+            .expect("named owner record");
+
+        assert_eq!(u_owner["questions"]["owner"]["criteria"]["S0"], "You");
+        assert_eq!(u_owner["questions"]["owner"]["criteria"]["S1"], "Speaker 1");
+        assert_eq!(
+            n_owner["questions"]["owner"]["criteria"]["S0"],
+            "Liam (You)"
+        );
+        assert_eq!(
+            n_owner["questions"]["owner"]["criteria"]["S1"],
+            "Marcus (Speaker 1)"
+        );
     }
 
     fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

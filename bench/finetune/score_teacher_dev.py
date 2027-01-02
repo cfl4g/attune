@@ -139,7 +139,18 @@ def expected_answer(rec: dict[str, Any], qkey: str, fix: dict[str, Any]) -> tupl
             want = str(p_ann["owner"])
             criteria = qspec.get("criteria") or {}
             if want == "You" and "You" not in criteria:
-                want = next((k for k, d in criteria.items() if str(d).strip().lower() == "you"), want)
+                if "S0" in criteria:
+                    want = "S0"
+                else:
+                    want = next(
+                        (
+                            k
+                            for k, d in criteria.items()
+                            if str(d).strip().lower() == "you"
+                            or str(d).strip().endswith(" (You)")
+                        ),
+                        want,
+                    )
             return ("owner", want) if want in opt_keys else None
 
     if task == "live_alerts" and p_ann is not None and qkey.startswith("q"):

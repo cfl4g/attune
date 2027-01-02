@@ -7,6 +7,7 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -124,12 +125,24 @@ impl Meeting {
     }
 
     fn publish(&mut self, phase: Phase, passages: &[Passage]) {
+        self.publish_with_names(phase, passages, BTreeMap::new(), BTreeMap::new());
+    }
+
+    fn publish_with_names(
+        &mut self,
+        phase: Phase,
+        passages: &[Passage],
+        speaker_names: BTreeMap<SpeakerId, String>,
+        speaker_name_confidence: BTreeMap<SpeakerId, u8>,
+    ) {
         self.revision += 1;
         self.session.publish(SessionSnapshot {
             meeting: Some(self.id),
             phase,
             passages: Arc::from(passages.to_vec()),
             transcript_revision: self.revision,
+            speaker_names: Arc::new(speaker_names),
+            speaker_name_confidence: Arc::new(speaker_name_confidence),
             ..SessionSnapshot::default()
         });
     }
@@ -732,5 +745,137 @@ fn a_meeting_of_an_own_type_is_handed_over_with_the_type_whole() {
     assert_eq!(
         file["brief"]["meeting_type"]["summary_sections"],
         serde_json::json!(["Renewal"])
+    );
+}
+
+#[test]
+fn live_mapper_passes_only_confirmed_speaker_names_to_owner_without_reasking() {
+    let fixture = Fixture::new("live-map-confirmed-speaker-names");
+    let action_reply = |topic: &str| {
+        json!({
+            "answers": {
+                "topic": {"probabilities": {topic: 0.9, "none": 0.1}},
+                "loop": {"probabilities": {"none": 0.9, "question": 0.05, "disagreement": 0.03, "parked": 0.02}},
+                "decision": {"noul": 0.05},
+                "action": {"noul": 0.95},
+                "wrap_up": {"noul": 0.01},
+            }
+        })
+    };
+    let owner_reply = |pick: &str| {
+        json!({
+            "answers": {
+                "owner": {"probabilities": {pick: 0.95, "nobody": 0.05}}
+            }
+        })
+    };
+    fixture.script(
+        MODEL,
+        json!({
+            "replies": [
+                // p1 main + owner follow-up (auto-detected name only -> unnamed criteria)
+                action_reply("new"),
+                owner_reply("S1"),
+                // p2 main + owner follow-up (confirmed names -> named criteria)
+                action_reply("T1"),
+                owner_reply("S2"),
+            ]
+        }),
+    );
+
+    let passages = vec![
+        Passage {
+            id: passage(1),
+            speaker: Some(SpeakerId(0)),
+            start: StreamTime::from_secs_f64(2.0),
+            end: StreamTime::from_secs_f64(8.0),
+            turns: vec![TurnId(1)],
+            final_text: "I will send the draft pricing spreadsheet this afternoon.".into(),
+            draft_text: String::new(),
+        },
+        Passage {
+            id: passage(2),
+            speaker: Some(SpeakerId(1)),
+            start: StreamTime::from_secs_f64(10.0),
+            end: StreamTime::from_secs_f64(16.0),
+            turns: vec![TurnId(2)],
+            final_text: "Marcus, can you email the revised contract by Friday?".into(),
+            draft_text: String::new(),
+        },
+        Passage {
+            id: passage(3),
+            speaker: Some(SpeakerId(0)),
+            start: StreamTime::from_secs_f64(18.0),
+            end: StreamTime::from_secs_f64(20.0),
+            turns: vec![TurnId(3)],
+            final_text: "Still talking about the timeline.".into(),
+            draft_text: String::new(),
+        },
+    ];
+
+    let mut meeting = Meeting::new(&fixture);
+    let (_server, mapper) = mapper(&fixture, &meeting);
+    meeting.publish(Phase::Preparing, &[]);
+
+    // Publish p1 settled (p2 is trailing/unsettled) with an UNCONFIRMED auto-detected
+    // name on Speaker 1 (present in speaker_name_confidence).
+    let auto_names = BTreeMap::from([(SpeakerId(0), "Marcus".into())]);
+    let auto_conf = BTreeMap::from([(SpeakerId(0), 92)]);
+    meeting.publish_with_names(Phase::Recording, &passages[..2], auto_names, auto_conf);
+    wait(&fixture, "p1 mapped", || {
+        latest(&mapper).last_mapped == Some(passage(1))
+    });
+
+    // Confirm Speaker 1 = Marcus and Speaker 2 = Elena (absent from speaker_name_confidence).
+    // p1 is already mapped, so confirming names must NOT re-ask p1.
+    let confirmed_names = BTreeMap::from([
+        (SpeakerId(0), "Marcus".into()),
+        (SpeakerId(1), "Elena".into()),
+    ]);
+    meeting.publish_with_names(
+        Phase::Recording,
+        &passages[..2],
+        confirmed_names.clone(),
+        BTreeMap::new(),
+    );
+
+    // Now settle p2 by publishing p3 as trailing.
+    meeting.publish_with_names(
+        Phase::Recording,
+        &passages,
+        confirmed_names,
+        BTreeMap::new(),
+    );
+    wait(&fixture, "p2 mapped", || {
+        latest(&mapper).last_mapped == Some(passage(2))
+    });
+
+    let reqs = fixture.requests(MODEL);
+    assert_eq!(
+        reqs.len(),
+        4,
+        "expected exactly 2 main + 2 owner follow-up requests (no re-ask of p1): {reqs:#?}"
+    );
+
+    // p1 owner follow-up saw NO auto-detected name (unconfirmed).
+    assert_eq!(reqs[1]["questions"]["owner"]["criteria"]["S1"], "Speaker 1");
+    assert_eq!(reqs[0]["state"], reqs[1]["state"]);
+
+    // p2 state still uses default speaker labels (zero KV prefix churn), while
+    // p2 owner follow-up includes confirmed names.
+    assert!(
+        reqs[2]["state"]
+            .as_str()
+            .unwrap()
+            .contains("[p2] Speaker 2:")
+    );
+    assert_eq!(reqs[2]["state"], reqs[3]["state"]);
+    assert_eq!(
+        reqs[3]["questions"]["owner"]["criteria"]["S1"],
+        "Marcus (Speaker 1)"
+    );
+    assert_eq!(
+        reqs[3]["questions"]["owner"]["criteria"]["S2"],
+        "Elena (Speaker 2)"
     );
 }

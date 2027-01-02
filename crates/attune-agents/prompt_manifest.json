@@ -73,7 +73,7 @@
         "choice",
         "noul"
       ],
-      "prompt_sha256": "2a23f0eabdca239ba81b73c8549d8895b395a51b4d2a4a79edade43270eea831"
+      "prompt_sha256": "166b12ce8f7bba82948a001fb5aea1ae64cadd73c05cc1a7c6bb432ef1bfa6d7"
     },
     "live_map_topic": {
       "kind": "decision",

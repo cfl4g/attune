@@ -529,13 +529,14 @@ impl Meeting {
             .iter()
             .map(|p| (p.id, (p.speaker, readable(&p.text()))))
             .collect();
-        let decision = Mapper::new(
+        let mut decision = Mapper::new(
             session.language,
             setup.meeting_type.clone(),
             setup.agenda.clone(),
             Vec::new(),
             timing.summary_cadence,
         );
+        decision.set_speaker_names(confirmed_speaker_names(session));
         let map = decision.map().clone();
         Meeting {
             snapshot: MapSnapshot {
@@ -714,6 +715,8 @@ impl Meeting {
         self.snapshot.ended = ended;
         self.passages = Arc::clone(&session.passages);
         self.speaker_names = session.speaker_names.clone();
+        self.decision
+            .set_speaker_names(confirmed_speaker_names(session));
         let count = session.passages.len();
         self.known = session
             .passages
@@ -878,4 +881,16 @@ fn known(passage: &Passage) -> Known {
         speaker: passage.speaker,
         text: readable(&passage.text()),
     }
+}
+
+/// Only user-confirmed speaker names (absent from `speaker_name_confidence`).
+/// Unconfirmed auto-detected guesses are omitted so tentative labels never
+/// shift task ownership or churn prompts mid-meeting.
+fn confirmed_speaker_names(session: &SessionSnapshot) -> BTreeMap<SpeakerId, String> {
+    session
+        .speaker_names
+        .iter()
+        .filter(|(id, _)| !session.speaker_name_confidence.contains_key(id))
+        .map(|(id, name)| (*id, name.clone()))
+        .collect()
 }

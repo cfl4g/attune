@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use attune_core::alerts::Rule;
+use attune_core::coach::normalize_user_name;
 use attune_core::language::Language;
 use attune_core::meeting_types::MeetingType;
 use attune_core::transcript::{PassageId, SpeakerId};
@@ -61,6 +62,30 @@ const LONG_WORDS: usize = 250;
 const LONG_MONOLOGUE_WORDS: usize = 150;
 const HIGH_NOVELTY_RATIO: f64 = 0.75;
 const LOW_SIMILARITY_MAX: f64 = 0.25;
+
+/// Sanitizes a user-confirmed speaker name for inclusion in a single-line
+/// `/v1/systemone` choice description: replaces control characters with spaces
+/// and delegates whitespace collapsing and length capping
+/// ([`attune_core::coach::MAX_USER_NAME`]) to [`normalize_user_name`].
+fn sanitize_speaker_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    normalize_user_name(&cleaned)
+}
+
+/// Formats a speaker's choice description for the `owner` question:
+/// `"<Name> (<default>)"` when a confirmed name is present and distinct from
+/// the default (`"You"` / `"Speaker N"`), or the default label verbatim when
+/// unnamed (keeping prompts byte-identical without confirmed names).
+pub fn owner_label_for(speaker: SpeakerId, confirmed_name: Option<&str>) -> String {
+    let default = speaker.to_string();
+    match confirmed_name.and_then(sanitize_speaker_name) {
+        Some(name) if !name.eq_ignore_ascii_case(&default) => format!("{name} ({default})"),
+        _ => default,
+    }
+}
 
 /// One settled passage handed to [`Mapper::add_passage`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +253,11 @@ pub struct Mapper {
     known: Vec<Known>,
     decisions: Vec<DecisionOutcome>,
     actions: Vec<DecisionOutcome>,
+    /// Confirmed speaker names used in `owner` choice labels (`Name (Speaker N)`).
+    /// Unconfirmed auto-detected guesses are omitted; `state` and all non-owner
+    /// prompts keep the stable default labels (`You` / `Speaker N`) so mid-meeting
+    /// renames never invalidate the shared KV prefix cache or perturb other tasks.
+    speaker_names: BTreeMap<SpeakerId, String>,
     /// Each rule's probability at each passage (when `rules` is non-empty).
     alert_p: Vec<(usize, PassageId, f64)>,
 }
@@ -258,7 +288,21 @@ impl Mapper {
             known: Vec::new(),
             decisions: Vec::new(),
             actions: Vec::new(),
+            speaker_names: BTreeMap::new(),
             alert_p: Vec::new(),
+        }
+    }
+
+    /// Updates the user-confirmed speaker names used when building `owner`
+    /// choice options. Passing an empty map leaves every prompt byte-identical
+    /// to unnamed mode; updating mid-meeting never mutates `state` or re-asks
+    /// earlier passages.
+    pub fn set_speaker_names(&mut self, names: BTreeMap<SpeakerId, String>) {
+        self.speaker_names.clear();
+        for (speaker, raw) in names {
+            if let Some(clean) = sanitize_speaker_name(&raw) {
+                self.speaker_names.insert(speaker, clean);
+            }
         }
     }
 
@@ -551,11 +595,14 @@ impl Mapper {
     }
 
     fn speaker_label(&self, speaker: Option<SpeakerId>) -> String {
-        match speaker {
-            Some(SpeakerId::YOU) => "You".into(),
-            Some(SpeakerId(n)) => format!("Speaker {}", n + 1),
-            None => "Someone".into(),
-        }
+        speaker.map_or_else(|| "Someone".into(), |s| s.to_string())
+    }
+
+    fn owner_label(&self, speaker: SpeakerId) -> String {
+        owner_label_for(
+            speaker,
+            self.speaker_names.get(&speaker).map(String::as_str),
+        )
     }
 
     /// The small `map` state shared by every question in one request: meeting
@@ -699,7 +746,7 @@ impl Mapper {
             speakers.sort();
             speakers.dedup();
             for s in &speakers {
-                owners.insert(owner_key(*s), json!(self.speaker_label(Some(*s))));
+                owners.insert(owner_key(*s), json!(self.owner_label(*s)));
             }
             owners.insert("nobody".into(), json!("Nobody takes a task on"));
             followup.insert(
@@ -2289,5 +2336,268 @@ mod tests {
             text: "When?".into(),
         };
         assert!(mapper.needs_request(&question));
+    }
+
+    #[test]
+    fn owner_uses_confirmed_names_while_keeping_state_and_unnamed_byte_identical() {
+        let mut unnamed = Mapper::new(
+            Language::English,
+            MeetingType::from_id("general"),
+            Vec::new(),
+            Vec::new(),
+            3,
+        );
+        let mut named = Mapper::new(
+            Language::English,
+            MeetingType::from_id("general"),
+            Vec::new(),
+            Vec::new(),
+            3,
+        );
+        named.set_speaker_names(BTreeMap::from([
+            (SpeakerId::YOU, "Liam".into()),
+            (SpeakerId(0), "Alex Chen".into()),
+            (SpeakerId(1), "Alex Patel".into()),
+            (SpeakerId(2), "Marcus".into()),
+            (SpeakerId(3), "Marcus".into()),
+        ]));
+
+        let passages = [
+            PassageInput {
+                id: pid(1),
+                speaker: Some(SpeakerId::YOU),
+                text: "Let us review the Q2 rollout checklist and task owners.".into(),
+            },
+            PassageInput {
+                id: pid(2),
+                speaker: Some(SpeakerId(0)),
+                text: "I have the staging numbers ready to share with everyone.".into(),
+            },
+            PassageInput {
+                id: pid(3),
+                speaker: Some(SpeakerId(1)),
+                text: "Finance also needs the updated forecast by Wednesday.".into(),
+            },
+            PassageInput {
+                id: pid(4),
+                speaker: Some(SpeakerId(2)),
+                text: "We should confirm who sends the client security questionnaire.".into(),
+            },
+            PassageInput {
+                id: pid(5),
+                speaker: Some(SpeakerId(3)),
+                text: "Alex Patel, can you send the finalized forecast to finance by Wednesday?"
+                    .into(),
+            },
+        ];
+
+        let mut unnamed_reqs = Vec::new();
+        let mut named_reqs = Vec::new();
+
+        for (i, p) in passages.iter().enumerate() {
+            let is_last = i + 1 == passages.len();
+            let run = |m: &mut Mapper, log: &mut Vec<DecisionRequest>| {
+                let mut call = 0;
+                m.add_passage(p.clone(), &mut |req| {
+                    log.push(req.clone());
+                    call += 1;
+                    if call == 1 {
+                        Ok::<_, ()>(reply(&[
+                            (
+                                "topic",
+                                choice(&[("T1", 0.9), ("new", 0.05), ("none", 0.05)]),
+                            ),
+                            ("loop", choice(&[("none", 0.95), ("question", 0.05)])),
+                            ("decision", noul(0.05)),
+                            ("action", noul(if is_last { 0.95 } else { 0.05 })),
+                            ("wrap_up", noul(0.01)),
+                        ]))
+                    } else {
+                        Ok::<_, ()>(reply(&[(
+                            "owner",
+                            choice(&[("S2", 0.92), ("nobody", 0.08)]),
+                        )]))
+                    }
+                })
+                .unwrap();
+            };
+            run(&mut unnamed, &mut unnamed_reqs);
+            run(&mut named, &mut named_reqs);
+        }
+
+        assert_eq!(unnamed_reqs.len(), named_reqs.len());
+        // Every non-owner request (and the shared state string for every call,
+        // including the follow-up) stays byte-identical so KV prefix caching
+        // and non-owner tasks are completely unaffected.
+        for (u, n) in unnamed_reqs.iter().zip(named_reqs.iter()) {
+            assert_eq!(u.state, n.state, "state must stay byte-identical");
+            for (k, uv) in &u.questions {
+                if k != "owner" {
+                    assert_eq!(
+                        Some(uv),
+                        n.questions.get(k),
+                        "non-owner question {k} must stay byte-identical"
+                    );
+                }
+            }
+        }
+
+        let unnamed_owner = &unnamed_reqs.last().unwrap().questions["owner"]["criteria"];
+        let named_owner = &named_reqs.last().unwrap().questions["owner"]["criteria"];
+        assert_eq!(unnamed_owner["S0"], "You");
+        assert_eq!(unnamed_owner["S1"], "Speaker 1");
+        assert_eq!(unnamed_owner["S2"], "Speaker 2");
+        assert_eq!(unnamed_owner["S3"], "Speaker 3");
+        assert_eq!(unnamed_owner["S4"], "Speaker 4");
+        assert_eq!(unnamed_owner["nobody"], "Nobody takes a task on");
+
+        // Same first name stays disambiguated; split speaker keeps distinct keys.
+        assert_eq!(named_owner["S0"], "Liam (You)");
+        assert_eq!(named_owner["S1"], "Alex Chen (Speaker 1)");
+        assert_eq!(named_owner["S2"], "Alex Patel (Speaker 2)");
+        assert_eq!(named_owner["S3"], "Marcus (Speaker 3)");
+        assert_eq!(named_owner["S4"], "Marcus (Speaker 4)");
+        assert_eq!(named_owner["nobody"], "Nobody takes a task on");
+        assert_eq!(named.actions().last().unwrap().owner, Some(SpeakerId(1)));
+    }
+
+    #[test]
+    fn mid_meeting_rename_and_sanitization_preserve_prefix_and_bounds() {
+        let mut mapper = Mapper::new(
+            Language::English,
+            MeetingType::from_id("general"),
+            Vec::new(),
+            Vec::new(),
+            3,
+        );
+        // Passage 1 before any names are confirmed.
+        let mut p1_owner_criteria = Value::Null;
+        mapper
+            .add_passage(
+                PassageInput {
+                    id: pid(1),
+                    speaker: Some(SpeakerId(0)),
+                    text: "I will send the draft architecture notes after this meeting.".into(),
+                },
+                &mut |req| {
+                    if let Some(q) = req.questions.get("owner") {
+                        p1_owner_criteria = q["criteria"].clone();
+                        return Ok::<_, ()>(reply(&[(
+                            "owner",
+                            choice(&[("S1", 0.9), ("nobody", 0.1)]),
+                        )]));
+                    }
+                    Ok::<_, ()>(reply(&[
+                        ("topic", choice(&[("new", 0.9), ("none", 0.1)])),
+                        ("loop", choice(&[("none", 0.95), ("question", 0.05)])),
+                        ("decision", noul(0.05)),
+                        ("action", noul(0.92)),
+                        ("wrap_up", noul(0.01)),
+                    ]))
+                },
+            )
+            .unwrap();
+        assert_eq!(p1_owner_criteria["S1"], "Speaker 1");
+
+        // Confirm names mid-meeting, including redundant, blank, multiline, and overlong inputs.
+        let long_name = format!(
+            "Søren {}",
+            "x".repeat(attune_core::coach::MAX_USER_NAME + 20)
+        );
+        mapper.set_speaker_names(BTreeMap::from([
+            (SpeakerId::YOU, "You".into()),
+            (SpeakerId(0), "  Anne-Marie\n\tO'Brien\x00  ".into()),
+            (SpeakerId(1), "   ".into()),
+            (SpeakerId(2), "Speaker 3".into()),
+            (SpeakerId(3), long_name),
+        ]));
+
+        // Already-asked passage 1 must not be re-asked after a rename.
+        let mut reasked = false;
+        mapper
+            .add_passage(
+                PassageInput {
+                    id: pid(1),
+                    speaker: Some(SpeakerId(0)),
+                    text: "I will send the draft architecture notes after this meeting.".into(),
+                },
+                &mut |_| {
+                    reasked = true;
+                    Ok::<_, ()>(reply(&[]))
+                },
+            )
+            .unwrap();
+        assert!(!reasked);
+
+        // Introduce speakers 1, 2, 3 and check owner criteria + state stability.
+        for (id, spk) in [(2, SpeakerId::YOU), (3, SpeakerId(1)), (4, SpeakerId(2))] {
+            mapper
+                .add_passage(
+                    PassageInput {
+                        id: pid(id),
+                        speaker: Some(spk),
+                        text: "Following up on the architecture rollout checklist today.".into(),
+                    },
+                    &mut |_| {
+                        Ok::<_, ()>(reply(&[
+                            (
+                                "topic",
+                                choice(&[("T1", 0.9), ("new", 0.05), ("none", 0.05)]),
+                            ),
+                            ("loop", choice(&[("none", 0.95), ("question", 0.05)])),
+                            ("decision", noul(0.05)),
+                            ("action", noul(0.05)),
+                            ("wrap_up", noul(0.01)),
+                        ]))
+                    },
+                )
+                .unwrap();
+        }
+        let mut p5_state = String::new();
+        let mut p5_owner = Value::Null;
+        mapper
+            .add_passage(
+                PassageInput {
+                    id: pid(5),
+                    speaker: Some(SpeakerId(3)),
+                    text: "Anne-Marie, can you send the partner contract tomorrow?".into(),
+                },
+                &mut |req| {
+                    if let Some(q) = req.questions.get("owner") {
+                        p5_owner = q["criteria"].clone();
+                        return Ok::<_, ()>(reply(&[(
+                            "owner",
+                            choice(&[("S1", 0.95), ("nobody", 0.05)]),
+                        )]));
+                    }
+                    p5_state = req.state.clone();
+                    Ok::<_, ()>(reply(&[
+                        (
+                            "topic",
+                            choice(&[("T1", 0.9), ("new", 0.05), ("none", 0.05)]),
+                        ),
+                        ("loop", choice(&[("none", 0.95), ("question", 0.05)])),
+                        ("decision", noul(0.05)),
+                        ("action", noul(0.95)),
+                        ("wrap_up", noul(0.01)),
+                    ]))
+                },
+            )
+            .unwrap();
+
+        assert!(p5_state.contains("[p5] Speaker 4:"));
+        assert_eq!(p5_owner["S0"], "You", "redundant 'You' avoids 'You (You)'");
+        assert_eq!(p5_owner["S1"], "Anne-Marie O'Brien (Speaker 1)");
+        assert_eq!(p5_owner["S2"], "Speaker 2", "blank name falls back");
+        assert_eq!(
+            p5_owner["S3"], "Speaker 3",
+            "redundant 'Speaker 3' avoids 'Speaker 3 (Speaker 3)'"
+        );
+        let s4 = p5_owner["S4"].as_str().unwrap();
+        assert!(s4.starts_with("Søren ") && s4.ends_with(" (Speaker 4)"));
+        assert!(!s4.contains('\n'));
+        let name_part = s4.strip_suffix(" (Speaker 4)").unwrap();
+        assert_eq!(name_part.chars().count(), attune_core::coach::MAX_USER_NAME);
+        assert_eq!(mapper.actions().last().unwrap().owner, Some(SpeakerId(0)));
     }
 }

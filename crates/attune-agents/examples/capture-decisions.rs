@@ -16,8 +16,9 @@
 //!     [--out=bench/decisions/suite/en-sales-call.json] [--state=history|map]
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use attune_agents::live_map::decision::owner_label_for;
 use attune_agents::live_map::view::{self, AgendaState};
 use attune_agents::live_map::{LiveMap, LoopKind, LoopStatus, OpenLoop, Topic};
 use attune_agents::meeting::AgendaItem;
@@ -97,8 +98,7 @@ struct KeyAgenda {
 }
 
 fn main() -> Result<(), String> {
-    let usage =
-        "usage: capture-decisions MEETING.json [--out=FILE] [--state=history|map] [--window=N]";
+    let usage = "usage: capture-decisions MEETING.json [--out=FILE] [--state=history|map] [--window=N] [--speaker-names]";
     let (options, args): (Vec<String>, Vec<String>) =
         std::env::args().skip(1).partition(|a| a.starts_with("--"));
     let path = match args.as_slice() {
@@ -108,6 +108,7 @@ fn main() -> Result<(), String> {
 
     let mut out: Option<String> = None;
     let mut history: Option<usize> = Some(WINDOW);
+    let mut use_speaker_names = false;
     for option in &options {
         if let Some(file) = option.strip_prefix("--out=") {
             out = Some(file.to_string());
@@ -115,6 +116,8 @@ fn main() -> Result<(), String> {
             history = None;
         } else if option == "--state=history" {
             history = Some(WINDOW);
+        } else if option == "--speaker-names" {
+            use_speaker_names = true;
         } else if let Some(w) = option.strip_prefix("--window=") {
             let n: usize = w.parse().map_err(|_| usage.to_string())?;
             if n == 0 {
@@ -128,7 +131,7 @@ fn main() -> Result<(), String> {
 
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let meeting: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))?;
-    let suite = capture(&meeting, history)?;
+    let suite = capture(&meeting, history, use_speaker_names)?;
     let encoded = serde_json::to_vec_pretty(&suite).map_err(|e| e.to_string())?;
 
     if let Some(out_path) = out {
@@ -144,7 +147,11 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 
-fn capture(meeting: &Value, history: Option<usize>) -> Result<Value, String> {
+fn capture(
+    meeting: &Value,
+    history: Option<usize>,
+    use_speaker_names: bool,
+) -> Result<Value, String> {
     let meeting_id = meeting["id"].as_str().unwrap_or("meeting").to_string();
     let language_code = meeting["language"].as_str().unwrap_or("en").to_string();
     let language = if language_code == "da" {
@@ -211,6 +218,29 @@ fn capture(meeting: &Value, history: Option<usize>) -> Result<Value, String> {
         });
 
     let speaker_names = meeting["speakers"].as_object();
+    let confirmed_names: BTreeMap<SpeakerId, String> = if use_speaker_names {
+        speaker_names
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(k, v)| {
+                        let name = v.as_str()?.trim();
+                        if name.is_empty() {
+                            return None;
+                        }
+                        let sid = if k.eq_ignore_ascii_case("you") {
+                            SpeakerId::YOU
+                        } else {
+                            let n = k.trim_start_matches("Speaker ").parse::<u32>().ok()?;
+                            SpeakerId(n.checked_sub(1)?)
+                        };
+                        Some((sid, name.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        BTreeMap::new()
+    };
     let resolve_owner = |owner: &str| -> Option<String> {
         if let Some(map) = speaker_names {
             for (k, v) in map {
@@ -259,6 +289,7 @@ fn capture(meeting: &Value, history: Option<usize>) -> Result<Value, String> {
             i,
             &key_topics,
             &active_oracle_loops,
+            &confirmed_names,
         );
         let expected = build_expected(
             &meeting_id,
@@ -456,6 +487,7 @@ fn build_state(
     lines.join("\n")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_questions(
     agenda: &[AgendaItem],
     rules: &[Rule],
@@ -464,6 +496,7 @@ fn build_questions(
     index: usize,
     key_topics: &[KeyTopic],
     _active_loops: &[(usize, String)],
+    confirmed_names: &BTreeMap<SpeakerId, String>,
 ) -> Map<String, Value> {
     let p = &settled[index].alias;
     let mut questions = Map::new();
@@ -584,7 +617,13 @@ fn build_questions(
     speakers.sort();
     speakers.dedup();
     for s in &speakers {
-        owners.insert(owner_key(*s), json!(speaker_label(Some(*s))));
+        owners.insert(
+            owner_key(*s),
+            json!(owner_label_for(
+                *s,
+                confirmed_names.get(s).map(String::as_str)
+            )),
+        );
     }
     owners.insert("nobody".into(), json!("Nobody takes a task on"));
     questions.insert(

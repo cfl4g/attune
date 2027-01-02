@@ -306,8 +306,19 @@ def eval_lightning(
                     want = str(p_ann["owner"])
                     criteria = (rec.get("questions", {}).get("owner") or {}).get("criteria") or {}
                     if want == "You" and "You" not in criteria:
-                        # Map "You" to whichever option key has description "You".
-                        want = next((k for k, d in criteria.items() if str(d).strip().lower() == "you"), want)
+                        if "S0" in criteria:
+                            want = "S0"
+                        else:
+                            # Map "You" to whichever option key has description "You" or "<Name> (You)".
+                            want = next(
+                                (
+                                    k
+                                    for k, d in criteria.items()
+                                    if str(d).strip().lower() == "you"
+                                    or str(d).strip().endswith(" (You)")
+                                ),
+                                want,
+                            )
                     if want in criteria:
                         _record_lm("owner", want, pred)
 
