@@ -1604,21 +1604,33 @@ from another meetings folder reads as it did there.
 - **Actions** (`attune_core::actions`, `<meetings folder>/.actions/actions.json`, format "attune-rs actions", version 1):
   durable tracked actions stored separately from meeting summaries. Each `TrackedAction`
   has a stable `ActionId`, title, completion status, optional owner, optional `Due` date
-  with its reference meeting day, optional project ID, optional `sent_to_reminders` timestamp,
-  and a list of `ActionSource` links back to meetings (each keeping the meeting ID, a
-  title and timestamp snapshot, cited passage times, and normalized extracted titles).
-  Every write acquires an exclusive lock on `.actions/active.lock`, reloads `actions.json`
-  first, and writes atomically through a synced temporary file. A damaged file or a file
-  saved by a newer version of Attune causes reads and writes to fail with
-  `StoreError::Unreadable` and is never overwritten. The `attune-library` thread reads the
-  store on scan, publishes `LibrarySnapshot::actions` and `actions_error`, and handles
-  manual additions, single and bulk acceptance from meetings (idempotent per meeting
-  outcome), cross-meeting source linking, edits, completion toggles, and deletions. Once
-  an extracted action item is accepted or linked, the Actions page, the meeting's Outcomes
-  and Summary tabs, live carry-over, and Send to Reminders all read and update the same
-  `TrackedAction`. Moving a meeting to the Trash keeps its tracked actions by default, and
-  Attune offers to delete them in the same dialog. Removed meetings display as unavailable
-  until restored.
+  with the meeting day used as its reference, optional project ID, optional
+  `sent_to_reminders` timestamp, and a list of `ActionSource` links back to meetings (each
+  keeping the meeting ID, a title and timestamp snapshot, linked `OutcomeId` values, an
+  owner snapshot, cited passage times, and normalized extracted titles). Every write
+  acquires an exclusive lock on `.actions/active.lock`, reloads `actions.json` first, and
+  writes atomically through a synced temporary file. A damaged file or a file saved by a
+  newer version of Attune causes reads and writes to fail with `StoreError::Unreadable` and
+  is never overwritten. The `attune-library` thread reads the store on scan, publishes
+  `LibrarySnapshot::actions` and `actions_error`, and handles manual additions, single and
+  bulk acceptance from meetings (stamping a persistent `OutcomeId` on older writable meetings
+  when an `OutcomeId` is absent), linking sources across meetings, edits, completion
+  toggles, and deletions. Once an extracted action item is accepted or linked, the Actions
+  page, the meeting's Outcomes and Summary tabs, live carry-over, and Send to Reminders all
+  read and update the same `TrackedAction`. On regeneration, extracted outcomes match
+  existing tracked actions by persistent `OutcomeId` or by an unambiguous one-to-one passage
+  match. Ambiguous overlaps (such as one passage yielding two actions, or only the title or
+  part of the evidence agreeing) are shown as possible matches so the user can link each
+  overlap to an existing action or add it as a new action, and Accept all skips those
+  ambiguous items and reports the count. Tracked actions linked to a meeting stay visible
+  even if regeneration omits them. Moving a meeting to the Trash keeps its tracked actions
+  by default. The Trash dialog offers to permanently delete only actions whose sole source
+  is that meeting, keeping actions shared with other meetings and stating that deleted
+  actions cannot be restored with the meeting. Before moving a meeting when action deletion
+  is requested, the library verifies that the Actions store is locked, readable, and
+  writable. If action deletion still fails after the move, the library reports that the
+  meeting moved to the Trash while the actions were kept and can be deleted from the
+  Actions page. Removed meetings display as unavailable until they are restored.
 - **Terms** (format version 4): the terms the meeting was recognized with (`terms`, left
   out while empty), saved as the engines are made, so the final pass, and recovery after
   a crash, take them too. An older document has none.
@@ -1669,9 +1681,13 @@ from another meetings folder reads as it did there.
   Stop, each by the start times of the passages that raised it; for an old Swift
   meeting, `swift_package`, the package its transcript is read from; `kept`, the
   person's outcomes the passes must keep: action items made from live loops, and while
-  the outcomes are written again those the person had changed) and the progress:
+  the outcomes are written again those the person had changed; `prior_identities`, the
+  identities of previously written outcomes while outcomes are regenerated so
+  `outcomes::carry_over_ids` preserves an `OutcomeId` on unambiguous one-to-one matches and
+  assigns fresh IDs to new or ambiguous extractions) and the progress:
   `pending` (written at Stop's hand-over, before the final pass), `written` (the
-  outcomes, each with its kind, title, owner, its due date as said (`due`) or as the
+  outcomes, each with an optional persistent `OutcomeId` (`id`, absent in older saved
+  meetings), its kind, title, owner, its due date as said (`due`) or as the
   person set it (`due_on`, `2026-11-14`; `outcomes::Due`), the start times
   of the passages it came from, and what the person did to it: `done`, `removed` (kept,
   never shown, so writing them again cannot bring it back), `edited`,

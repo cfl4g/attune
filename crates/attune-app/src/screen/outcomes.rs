@@ -53,7 +53,7 @@
 use std::sync::Arc;
 
 use attune_agents::Synthesis;
-use attune_core::actions::{AcceptOutcome, ActionEdit, ActionId, TrackedAction};
+use attune_core::actions::{AcceptOutcome, ActionEdit, ActionId, OutcomeResolution, TrackedAction};
 use attune_core::date::Day;
 use attune_core::export;
 use attune_core::meeting::{Origin, SavedMeeting, Status};
@@ -429,23 +429,49 @@ impl Ui {
         }
     }
 
-    /// Accepts one extracted action item from `meeting` into the durable Actions store.
+    /// Accepts one clearly untracked action item from `meeting` into the
+    /// durable Actions store. Because the UI already resolved the full meeting
+    /// context and ruled out tracked and ambiguous overlaps, marks `force_new`
+    /// so a distinct second item on a passage already claimed by another
+    /// outcome is accepted while exact ID/field duplicates still deduplicate.
     pub(super) fn accept_outcome(&mut self, meeting: &SavedMeeting, outcome: &Outcome) {
         self.menu = None;
+        if let Some(page) = self.meeting.as_mut() {
+            page.accept_skipped = None;
+        }
         if let Some(library) = &self.library {
-            let payload = AcceptOutcome::from_meeting(meeting, outcome, self.meeting_day(meeting));
+            let payload =
+                AcceptOutcome::from_meeting(meeting, outcome, self.meeting_day(meeting)).as_new();
             library.accept_action(payload);
         }
     }
 
-    /// Accepts every unaccepted action item in `meeting` into the durable Actions store.
-    pub(super) fn accept_all_outcomes(&mut self, meeting: &SavedMeeting, outcomes: Vec<Outcome>) {
+    /// Explicitly adds an ambiguous extracted action item as a brand-new
+    /// tracked action.
+    pub(super) fn accept_outcome_as_new(&mut self, meeting: &SavedMeeting, outcome: &Outcome) {
+        self.accept_outcome(meeting, outcome);
+    }
+
+    /// Accepts every clear unaccepted action item in `meeting`, skipping any
+    /// ambiguous possible duplicates and noting how many were skipped.
+    pub(super) fn accept_all_outcomes(
+        &mut self,
+        meeting: &SavedMeeting,
+        outcomes: Vec<Outcome>,
+        skipped_ambiguous: usize,
+    ) {
         self.menu = None;
-        if let Some(library) = &self.library {
+        let added = outcomes.len();
+        if let Some(page) = self.meeting.as_mut() {
+            page.accept_skipped = (skipped_ambiguous > 0).then_some((added, skipped_ambiguous));
+        }
+        if !outcomes.is_empty()
+            && let Some(library) = &self.library
+        {
             let day = self.meeting_day(meeting);
             let items = outcomes
                 .iter()
-                .map(|o| AcceptOutcome::from_meeting(meeting, o, day))
+                .map(|o| AcceptOutcome::from_meeting(meeting, o, day).as_new())
                 .collect();
             library.accept_all_actions(items);
         }
@@ -1172,45 +1198,64 @@ fn generate_controls(
 
 /// An outcome card ready to render: when `tracked` is `Some`, `outcome` holds
 /// the authoritative tracked state rather than the stale meeting extraction.
+/// When `possible_matches` is non-empty, the extraction ambiguously overlaps
+/// existing tracked action(s) and prompts the user to link or add as new.
 struct DisplayedOutcome {
     outcome: Outcome,
     tracked: Option<TrackedAction>,
+    possible_matches: Vec<TrackedAction>,
 }
 
-/// Resolves all action items for `meeting`: extracted items merged with their
-/// tracked actions, plus any tracked action linked to `meeting` whose original
-/// extraction was dropped on regeneration.
+/// Resolves all action items for `meeting`: extracted items matched via
+/// persistent ID or unambiguous one-to-one evidence match, ambiguous overlaps
+/// flagged for user choice, plus any tracked action linked to `meeting` whose
+/// original extraction was omitted or reworded on regeneration.
 fn displayed_action_items(
     ui: &Ui,
     meeting: &SavedMeeting,
     written: &Written,
 ) -> Vec<DisplayedOutcome> {
+    let extracted: Vec<Outcome> = written.of_kind(&OutcomeKind::ActionItem).cloned().collect();
+    let resolution = ui.catalog.resolve_meeting_actions(meeting, &extracted);
     let mut items = Vec::new();
     let mut seen_tracked = std::collections::HashSet::new();
-    for extracted in written.of_kind(&OutcomeKind::ActionItem) {
-        if let Some(tracked) = ui.catalog.tracked_action_for(meeting.id, extracted) {
-            if seen_tracked.insert(tracked.id) {
-                let mut effective = tracked.as_outcome_for(meeting.id);
-                if effective.evidence.is_empty() {
-                    effective.evidence = extracted.evidence.clone();
+    for (extracted, res) in extracted.into_iter().zip(resolution.outcomes) {
+        match res {
+            OutcomeResolution::Tracked(tracked) => {
+                if seen_tracked.insert(tracked.id) {
+                    let mut effective = tracked.as_outcome_for(meeting.id);
+                    if effective.evidence.is_empty() {
+                        effective.evidence = extracted.evidence;
+                    }
+                    items.push(DisplayedOutcome {
+                        outcome: effective,
+                        tracked: Some(tracked.clone()),
+                        possible_matches: Vec::new(),
+                    });
                 }
+            }
+            OutcomeResolution::Ambiguous(candidates) => {
                 items.push(DisplayedOutcome {
-                    outcome: effective,
-                    tracked: Some(tracked.clone()),
+                    outcome: extracted,
+                    tracked: None,
+                    possible_matches: candidates.into_iter().cloned().collect(),
                 });
             }
-        } else {
-            items.push(DisplayedOutcome {
-                outcome: extracted.clone(),
-                tracked: None,
-            });
+            OutcomeResolution::Untracked => {
+                items.push(DisplayedOutcome {
+                    outcome: extracted,
+                    tracked: None,
+                    possible_matches: Vec::new(),
+                });
+            }
         }
     }
-    for tracked in ui.catalog.actions_for_meeting(meeting.id) {
+    for tracked in resolution.unmatched_tracked {
         if seen_tracked.insert(tracked.id) {
             items.push(DisplayedOutcome {
                 outcome: tracked.as_outcome_for(meeting.id),
                 tracked: Some(tracked.clone()),
+                possible_matches: Vec::new(),
             });
         }
     }
@@ -1240,6 +1285,7 @@ fn displayed_groups(
                 .map(|o| DisplayedOutcome {
                     outcome: o.clone(),
                     tracked: None,
+                    possible_matches: Vec::new(),
                 })
                 .collect(),
         ));
@@ -1328,15 +1374,21 @@ fn outcomes(
     let day = ui.meeting_day(meeting);
     let mut n = 0;
     for (g, (kind, items)) in groups.into_iter().enumerate() {
-        let unaccepted: Vec<Outcome> = if kind == OutcomeKind::ActionItem {
-            items
-                .iter()
-                .filter(|item| item.tracked.is_none())
-                .map(|item| item.outcome.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let (unaccepted_clear, ambiguous_count): (Vec<Outcome>, usize) =
+            if kind == OutcomeKind::ActionItem {
+                let clear = items
+                    .iter()
+                    .filter(|item| item.tracked.is_none() && item.possible_matches.is_empty())
+                    .map(|item| item.outcome.clone())
+                    .collect();
+                let ambiguous = items
+                    .iter()
+                    .filter(|item| item.tracked.is_none() && !item.possible_matches.is_empty())
+                    .count();
+                (clear, ambiguous)
+            } else {
+                (Vec::new(), 0)
+            };
         let mut header = row()
             .key(format!("outcome-group-{g}"))
             .w_full()
@@ -1350,16 +1402,26 @@ fn outcomes(
                     .color(p.muted()),
             )
             .child(el().grow(1.0));
-        if kind == OutcomeKind::ActionItem && !unaccepted.is_empty() {
+        if kind == OutcomeKind::ActionItem && (!unaccepted_clear.is_empty() || ambiguous_count > 0)
+        {
             let meeting_for_all = meeting.clone();
-            let batch = unaccepted;
+            let batch = unaccepted_clear;
+            let help = if ambiguous_count == 0 {
+                "Add every unaccepted action item to Actions".to_string()
+            } else if ambiguous_count == 1 {
+                "Add clear action items to Actions (skips 1 possible duplicate)".to_string()
+            } else {
+                format!(
+                    "Add clear action items to Actions (skips {ambiguous_count} possible duplicates)"
+                )
+            };
             header = header.child(
                 Button::new("Accept all")
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
-                    .help("Add every unaccepted action item to Actions")
+                    .help(help)
                     .on_press(move |ui: &mut Ui| {
-                        ui.accept_all_outcomes(&meeting_for_all, batch.clone())
+                        ui.accept_all_outcomes(&meeting_for_all, batch.clone(), ambiguous_count)
                     })
                     .build(p.k)
                     .pressable()
@@ -1370,6 +1432,25 @@ fn outcomes(
             header = header.children(send.clone()).child(copy.clone());
         }
         out.push(header);
+        if kind == OutcomeKind::ActionItem
+            && ambiguous_count > 0
+            && let Some((added, skipped)) = page.and_then(|page| page.accept_skipped)
+        {
+            let title = if added > 0 {
+                format!("Added {added} to Actions, skipped {skipped}")
+            } else if skipped == 1 {
+                "Skipped 1 possible duplicate".to_string()
+            } else {
+                format!("Skipped {skipped} possible duplicates")
+            };
+            out.push(panel::note(
+                p,
+                keys::ACCEPT_SKIPPED_NOTICE,
+                &title,
+                "Link each possible match to its existing action or add it as new.",
+                Some(p.k.c.warning.fg),
+            ));
+        }
         for item in items {
             let anchor = item
                 .tracked
@@ -1391,6 +1472,7 @@ fn outcomes(
                     parts,
                     &item.outcome,
                     item.tracked.as_ref(),
+                    &item.possible_matches,
                     n,
                     p,
                     layer,
@@ -1446,6 +1528,7 @@ fn with_menu(
     parts: Parts,
     outcome: &Outcome,
     tracked: Option<&TrackedAction>,
+    possible_matches: &[TrackedAction],
     n: usize,
     p: Paint,
     layer: &mut Vec<El>,
@@ -1511,14 +1594,28 @@ fn with_menu(
             let accept_item = outcome.clone();
             let link_meeting = meeting.clone();
             let link_item = outcome.clone();
+            let suggested_ids: Vec<ActionId> = possible_matches.iter().map(|a| a.id).collect();
             let remove = outcome.clone();
-            menu =
-                menu.item(MenuItem::new("Accept").on_select(move |ui: &mut Ui| {
-                    ui.accept_outcome(&accept_meeting, &accept_item)
-                }))
+            let ambiguous = !possible_matches.is_empty();
+            menu = menu
+                .item(
+                    MenuItem::new(if ambiguous { "Add as new" } else { "Accept" }).on_select(
+                        move |ui: &mut Ui| {
+                            if ambiguous {
+                                ui.accept_outcome_as_new(&accept_meeting, &accept_item)
+                            } else {
+                                ui.accept_outcome(&accept_meeting, &accept_item)
+                            }
+                        },
+                    ),
+                )
                 .item(
                     MenuItem::new("Link to existing action…").on_select(move |ui: &mut Ui| {
-                        ui.open_link_action_dialog(link_meeting.clone(), link_item.clone())
+                        ui.open_link_action_dialog_with_hints(
+                            link_meeting.clone(),
+                            link_item.clone(),
+                            suggested_ids.clone(),
+                        )
                     }),
                 )
                 .item(
@@ -1615,6 +1712,42 @@ fn with_menu(
                             .a11y_hidden(),
                     ),
             );
+        } else if !possible_matches.is_empty() {
+            let accept_meeting = meeting.clone();
+            let accept_item = outcome.clone();
+            let link_meeting = meeting.clone();
+            let link_item = outcome.clone();
+            let suggested_ids: Vec<ActionId> = possible_matches.iter().map(|a| a.id).collect();
+            bar = bar
+                .child(
+                    Button::new("Link…")
+                        .icon(&crate::icons::LINK)
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .help("Link to existing tracked action")
+                        .on_press(move |ui: &mut Ui| {
+                            ui.open_link_action_dialog_with_hints(
+                                link_meeting.clone(),
+                                link_item.clone(),
+                                suggested_ids.clone(),
+                            )
+                        })
+                        .build(p.k)
+                        .pressable()
+                        .key(format!("outcome-link-{n}")),
+                )
+                .child(
+                    Button::new("Add as new")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .help("Add as a new tracked action")
+                        .on_press(move |ui: &mut Ui| {
+                            ui.accept_outcome_as_new(&accept_meeting, &accept_item)
+                        })
+                        .build(p.k)
+                        .pressable()
+                        .key(format!("outcome-accept-{n}")),
+                );
         } else {
             let accept_meeting = meeting.clone();
             let accept_item = outcome.clone();
@@ -1651,8 +1784,27 @@ fn with_menu(
     } else {
         times
     };
+    let possible_note = (!possible_matches.is_empty()).then(|| {
+        let label = if possible_matches.len() == 1 {
+            format!(
+                "May be the same as \u{201C}{}\u{201D}",
+                possible_matches[0].title
+            )
+        } else {
+            format!(
+                "May be the same as {} tracked actions",
+                possible_matches.len()
+            )
+        };
+        text(label)
+            .key(format!("outcome-possible-dup-{n}"))
+            .font(p.k.ty.small_medium)
+            .color(p.k.c.warning.fg)
+            .wrap()
+    });
     card.child(top.child(title.grow(1.0).shrink()).child(menu))
         .children(details)
+        .children(possible_note)
         .child(footer)
 }
 

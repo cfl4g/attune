@@ -113,6 +113,7 @@ fn main() -> Result<(), String> {
             swift_package: None,
             unmapped: live_map,
             kept: Vec::new(),
+            prior_identities: Vec::new(),
             summary_format: format,
         },
     );

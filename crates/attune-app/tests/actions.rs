@@ -163,6 +163,20 @@ fn spawn_app(
     session: Option<SessionHandle>,
     reminders: Option<Reminders>,
 ) -> (Runtime<Ui>, Library) {
+    let trash_into = trash_dir.to_path_buf();
+    let trash: attune_core::store::Trash = Arc::new(move |folder: &Path| {
+        let name = folder.file_name().unwrap();
+        fs::rename(folder, trash_into.join(name))
+    });
+    spawn_app_with_trash(meetings, trash, session, reminders)
+}
+
+fn spawn_app_with_trash(
+    meetings: &Path,
+    trash: attune_core::store::Trash,
+    session: Option<SessionHandle>,
+    reminders: Option<Reminders>,
+) -> (Runtime<Ui>, Library) {
     let library = Library::spawn(
         Roots {
             meetings: meetings.to_path_buf(),
@@ -172,11 +186,6 @@ fn spawn_app(
         clock::system(),
     )
     .unwrap();
-    let trash_into = trash_dir.to_path_buf();
-    let trash: attune_core::store::Trash = Arc::new(move |folder: &Path| {
-        let name = folder.file_name().unwrap();
-        fs::rename(folder, trash_into.join(name))
-    });
     let mut ui = match session {
         Some(session) => Ui::new(session, Meters::new()),
         None => Ui::showing(SessionSnapshot::default()),
@@ -409,14 +418,14 @@ fn accept_link_edit_regenerate_complete_restart_and_delete_source_meeting() {
     assert!(rt.state.catalog.actions[0].done);
     assert_eq!(rt.state.catalog.actions[0].sources.len(), 2);
 
-    // 7. Delete Meeting A (default: keeps tracked actions, discloses clearly in dialog).
+    // 7. Delete Meeting A (shared action stays in Actions; no delete checkbox is offered).
     rt.update(|ui, _| ui.ask_to_trash(meeting_a));
     settle(&mut rt);
     assert_eq!(
         text_of(&rt, keys::TRASH_ACTIONS_NOTE).as_deref(),
-        Some("1 tracked action links to this meeting and stays in Actions.")
+        Some("1 tracked action also links to another meeting and stays in Actions.")
     );
-    assert!(rt.find(keys::TRASH_DELETE_ACTIONS).is_some());
+    assert!(rt.find(keys::TRASH_DELETE_ACTIONS).is_none());
     click(&mut rt, keys::TRASH_CONFIRM);
     until(&mut rt, "meeting A trashed", |rt| {
         rt.state.catalog.meeting(meeting_a).is_none()
@@ -603,7 +612,13 @@ fn accept_all_and_trash_with_delete_actions_option() {
     settle(&mut rt);
     assert_eq!(
         text_of(&rt, keys::TRASH_ACTIONS_NOTE).as_deref(),
-        Some("2 tracked actions link to this meeting and stay in Actions.")
+        Some("2 tracked actions link only to this meeting and stay in Actions by default.")
+    );
+    let checkbox_label = label_of(&rt, keys::TRASH_DELETE_ACTIONS).unwrap();
+    assert!(
+        checkbox_label.contains("permanently delete 2 tracked actions")
+            && checkbox_label.contains("can't be restored"),
+        "{checkbox_label}"
     );
     click(&mut rt, keys::TRASH_DELETE_ACTIONS);
     click(&mut rt, keys::TRASH_CONFIRM);
@@ -748,4 +763,405 @@ fn newer_version_actions_file_shows_error_banner_and_never_overwrites() {
             .any(|t| t.contains("Actions could not be read"))
     );
     assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn finding1_same_title_different_owners_disjoint_evidence_stay_visible_and_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let store = MeetingStore::new(&meetings);
+    let meeting_a = id(PLANNING);
+
+    let mut two = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Send the report".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Send the report".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(8.0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    );
+    two.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-02T10:30:00Z").unwrap(),
+    );
+    store.save_outcomes(meeting_a, &two).unwrap();
+
+    let (mut rt, _library) = spawn_app(&meetings, &trash_dir, None, None);
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+
+    // Accept the first "Send the report": the second card MUST stay visible and unaccepted.
+    click(&mut rt, "outcome-accept-0");
+    until(&mut rt, "first accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    assert!(rt.find("outcome-0").is_some());
+    assert!(
+        rt.find("outcome-1").is_some(),
+        "second card must stay visible"
+    );
+    assert!(rt.find("outcome-tracked-0").is_some());
+    assert!(
+        rt.find("outcome-accept-1").is_some(),
+        "second card must remain independently acceptable"
+    );
+
+    // Accept the second "Send the report": must create a second distinct action.
+    click(&mut rt, "outcome-accept-1");
+    until(&mut rt, "second accepted", |rt| {
+        rt.state.catalog.actions.len() == 2
+    });
+    assert!(rt.find("outcome-tracked-0").is_some());
+    assert!(rt.find("outcome-tracked-1").is_some());
+
+    // Completing the first leaves the second open and both cards visible.
+    click(&mut rt, "outcome-done-0");
+    until(&mut rt, "first completed", |rt| {
+        rt.state.catalog.actions.iter().filter(|a| a.done).count() == 1
+    });
+    assert_eq!(rt.state.catalog.actions.len(), 2);
+    assert!(rt.find("outcome-0").is_some());
+    assert!(rt.find("outcome-1").is_some());
+    assert_eq!(
+        rt.state.catalog.actions.iter().filter(|a| !a.done).count(),
+        1
+    );
+}
+
+#[test]
+fn finding2_reworded_regeneration_reuses_completed_action_and_ambiguous_prompts_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let store = MeetingStore::new(&meetings);
+    let meeting_a = id(PLANNING);
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+
+    // Accept and complete the original action ("Draft the café opening budget" at 5.0s).
+    click(&mut rt, "outcome-accept-0");
+    until(&mut rt, "accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    let tracked_id = rt.state.catalog.actions[0].id;
+    click(&mut rt, "outcome-done-0");
+    until(&mut rt, "completed", |rt| rt.state.catalog.actions[0].done);
+
+    // Part A: regenerate with a reworded title and identical evidence [5.0s].
+    let mut reworded = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![Outcome::found(
+                OutcomeKind::ActionItem,
+                "Prepare the café opening budget".into(),
+                Some("{P2}".into()),
+                None,
+                vec![StreamTime::from_secs_f64(5.0)],
+            )],
+            ..Written::default()
+        }),
+    );
+    reworded.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-02T11:00:00Z").unwrap(),
+    );
+    store.save_outcomes(meeting_a, &reworded).unwrap();
+    library.refresh();
+    until(&mut rt, "reworded regeneration loaded", |rt| {
+        rt.state
+            .catalog
+            .open(meeting_a)
+            .and_then(|o| match &o.meeting.progress {
+                Some(Progress::Written(w)) => w.outcomes.first().map(|item| item.title.clone()),
+                _ => None,
+            })
+            .as_deref()
+            == Some("Prepare the café opening budget")
+    });
+    // Must show ONLY the 1 completed tracked action, never a duplicate Accept card.
+    assert_eq!(rt.state.catalog.actions.len(), 1);
+    assert!(rt.find("outcome-tracked-0").is_some());
+    assert!(rt.find("outcome-1").is_none());
+    assert!(rt.find("outcome-accept-0").is_none());
+    assert!(rt.find(keys::ACCEPT_ALL_ACTIONS).is_none());
+
+    // Part B: regenerate with ONE passage [5.0s] yielding TWO actions (ambiguous)
+    // plus one unrelated clear action at [8.0s].
+    let mut ambiguous = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Prepare the café budget spreadsheet".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Share draft budget with finance".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Order café signage".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(8.0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    );
+    ambiguous.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-02T11:10:00Z").unwrap(),
+    );
+    store.save_outcomes(meeting_a, &ambiguous).unwrap();
+    library.refresh();
+    until(&mut rt, "ambiguous regeneration loaded", |rt| {
+        rt.find("outcome-possible-dup-0").is_some()
+    });
+    // Both ambiguous cards say they may match the existing tracked action,
+    // and the existing tracked action itself is still visible (never dropped).
+    assert!(
+        text_of(&rt, "outcome-possible-dup-0")
+            .unwrap()
+            .contains("May be the same as")
+    );
+    assert!(
+        text_of(&rt, "outcome-possible-dup-1")
+            .unwrap()
+            .contains("May be the same as")
+    );
+    assert!(
+        rt.find("outcome-tracked-3").is_some(),
+        "existing tracked action must remain visible"
+    );
+
+    // "Accept all" accepts ONLY the clear action ("Order café signage"),
+    // skips the 2 ambiguous ones, and shows a notice saying so.
+    click(&mut rt, keys::ACCEPT_ALL_ACTIONS);
+    until(&mut rt, "clear action accepted, ambiguous skipped", |rt| {
+        rt.state.catalog.actions.len() == 2 && rt.find(keys::ACCEPT_SKIPPED_NOTICE).is_some()
+    });
+    assert!(
+        rt.state
+            .catalog
+            .actions
+            .iter()
+            .any(|a| a.title == "Order café signage")
+    );
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t.contains("Added 1 to Actions, skipped 2"))
+    );
+
+    // User can link the first ambiguous card to the existing tracked action.
+    click(&mut rt, "outcome-link-0");
+    assert!(rt.find(keys::LINK_ACTION_SEARCH).is_some());
+    assert!(texts(&rt).iter().any(|t| t.contains("Possible match")));
+    click(&mut rt, &format!("link-action-{}", tracked_id.0));
+    until(&mut rt, "ambiguous item linked to tracked action", |rt| {
+        rt.find("outcome-possible-dup-0").is_none()
+    });
+    assert_eq!(rt.state.catalog.actions.len(), 2);
+
+    // Remaining item on [5.0s] is now cleanly untracked (since tracked_id is matched)
+    // and can be accepted as a new action without duplicate.
+    click(&mut rt, "outcome-accept-1");
+    until(&mut rt, "second item accepted as new", |rt| {
+        rt.state.catalog.actions.len() == 3
+    });
+}
+
+#[test]
+fn finding3_trash_dialog_deletes_only_sole_source_actions_and_keeps_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let store = MeetingStore::new(&meetings);
+    let meeting_a = id(PLANNING);
+    let meeting_b = create_follow_up_meeting(&store, None);
+
+    // Meeting A has two distinct action items.
+    let mut two = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Draft the café opening budget".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Book contractor walkthrough".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(8.0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    );
+    two.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-02T10:30:00Z").unwrap(),
+    );
+    store.save_outcomes(meeting_a, &two).unwrap();
+
+    let (mut rt, _library) = spawn_app(&meetings, &trash_dir, None, None);
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+
+    // Accept both actions in Meeting A.
+    click(&mut rt, keys::ACCEPT_ALL_ACTIONS);
+    until(&mut rt, "both accepted", |rt| {
+        rt.state.catalog.actions.len() == 2
+    });
+    let shared_id = rt
+        .state
+        .catalog
+        .actions
+        .iter()
+        .find(|a| a.title == "Draft the café opening budget")
+        .unwrap()
+        .id;
+
+    // Link Meeting B to the first action so it is shared across A and B,
+    // while the second action's sole source is Meeting A.
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_b, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    click(&mut rt, "outcome-link-0");
+    click(&mut rt, &format!("link-action-{}", shared_id.0));
+    until(&mut rt, "shared across A and B", |rt| {
+        rt.state
+            .catalog
+            .action(shared_id)
+            .is_some_and(|a| a.sources.len() == 2)
+    });
+
+    // Open Trash dialog on Meeting A: count must reflect ONLY the 1 sole-source action,
+    // disclose the 1 shared action stays, and state permanence clearly.
+    rt.update(|ui, _| ui.ask_to_trash(meeting_a));
+    settle(&mut rt);
+    let note = text_of(&rt, keys::TRASH_ACTIONS_NOTE).unwrap();
+    assert!(
+        note.contains("1 tracked action links only to this meeting")
+            && note.contains("1 also links to another meeting"),
+        "{note}"
+    );
+    let checkbox_label = label_of(&rt, keys::TRASH_DELETE_ACTIONS).unwrap();
+    assert!(
+        checkbox_label.contains("permanently delete the 1 tracked action")
+            && checkbox_label.contains("can't be restored with the meeting"),
+        "{checkbox_label}"
+    );
+
+    click(&mut rt, keys::TRASH_DELETE_ACTIONS);
+    click(&mut rt, keys::TRASH_CONFIRM);
+    until(&mut rt, "meeting A trashed and sole action deleted", |rt| {
+        rt.state.catalog.meeting(meeting_a).is_none() && rt.state.catalog.actions.len() == 1
+    });
+    assert_eq!(rt.state.catalog.actions[0].id, shared_id);
+}
+
+#[test]
+fn finding4_trash_reports_post_trash_action_delete_failure_to_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let meeting_a = id(PLANNING);
+
+    let actions_path = meetings.join(actions::FOLDER).join(actions::FILE);
+    let trash_into = trash_dir.clone();
+    let actions_path_for_trash = actions_path.clone();
+    let trash_then_break: attune_core::store::Trash = Arc::new(move |folder: &Path| {
+        let name = folder.file_name().unwrap();
+        fs::rename(folder, trash_into.join(name))?;
+        // Simulate the Actions store becoming damaged right after the trash move succeeds.
+        fs::write(&actions_path_for_trash, b"{damaged after trash")?;
+        Ok(())
+    });
+
+    let (mut rt, _library) = spawn_app_with_trash(&meetings, trash_then_break, None, None);
+
+    rt.update(|ui, _| {
+        ui.open_meeting(meeting_a, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    });
+    settle(&mut rt);
+    click(&mut rt, "outcome-accept-0");
+    until(&mut rt, "accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+
+    // Move to Trash with delete checkbox ticked: trash succeeds, action delete fails after.
+    rt.update(|ui, _| ui.ask_to_trash(meeting_a));
+    settle(&mut rt);
+    click(&mut rt, keys::TRASH_DELETE_ACTIONS);
+    click(&mut rt, keys::TRASH_CONFIRM);
+    until(&mut rt, "partial failure dialog shown", |rt| {
+        rt.state.catalog.meeting(meeting_a).is_none() && rt.find("trash-detail").is_some()
+    });
+    let detail = text_of(&rt, "trash-detail").unwrap();
+    assert!(
+        detail.contains("moved to the Trash")
+            && detail.contains("actions were kept")
+            && detail.contains("Actions page"),
+        "expected explicit partial-failure guidance, got: {detail}"
+    );
 }

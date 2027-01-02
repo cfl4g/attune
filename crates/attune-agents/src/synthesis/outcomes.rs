@@ -618,6 +618,7 @@ mod tests {
                 agenda: Vec::new(),
                 open_loops: loops,
                 kept: Vec::new(),
+                prior_identities: Vec::new(),
                 summary_format: Default::default(),
             },
             project_brief: None,

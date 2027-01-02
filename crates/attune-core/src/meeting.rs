@@ -270,6 +270,7 @@ impl SavedMeeting {
         Brief {
             swift_package: (self.origin == Origin::Swift).then(|| self.folder.clone()),
             kept: Vec::new(),
+            prior_identities: Vec::new(),
             ..self.brief.clone()
         }
     }

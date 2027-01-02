@@ -56,6 +56,8 @@ pub struct MeetingPage {
     talk: Vec<(SpeakerId, String)>,
     /// What Send to Reminders last did on this page.
     pub(super) sending: Option<super::outcomes::Sending>,
+    /// Set after Accept all skips ambiguous possible duplicates: `(added, skipped)`.
+    pub(super) accept_skipped: Option<(usize, usize)>,
     copied: bool,
     pub(super) copied_outcomes: bool,
     pub(super) copied_summary: bool,
@@ -102,6 +104,7 @@ impl MeetingPage {
             beam: Beam::default(),
             talk: Vec::new(),
             sending: None,
+            accept_skipped: None,
             copied: false,
             copied_outcomes: false,
             copied_summary: false,

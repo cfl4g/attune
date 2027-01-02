@@ -578,6 +578,7 @@ fn catalog_reads_a_meetings_outcomes_from_pending_to_written() {
 
     outcomes.progress = Progress::Written(Written {
         outcomes: vec![Outcome {
+            id: None,
             kind: OutcomeKind::ActionItem,
             title: "Send {P2} the budget".into(),
             owner: Some("{P1}".into()),
@@ -1240,6 +1241,7 @@ fn swift_meeting_brings_what_the_swift_app_wrote_about_it() {
         written.outcomes,
         [
             Outcome {
+                id: None,
                 kind: OutcomeKind::ActionItem,
                 title: format!("Send {} the contract", reference(grace)),
                 owner: Some(reference(ada)),
@@ -1253,6 +1255,7 @@ fn swift_meeting_brings_what_the_swift_app_wrote_about_it() {
                 sent_to_reminders: None,
             },
             Outcome {
+                id: None,
                 kind: OutcomeKind::Decision,
                 title: "Start with a pilot for one team".into(),
                 owner: None,
@@ -1266,6 +1269,7 @@ fn swift_meeting_brings_what_the_swift_app_wrote_about_it() {
                 sent_to_reminders: None,
             },
             Outcome {
+                id: None,
                 kind: OutcomeKind::Risk,
                 title: "Removed by the person".into(),
                 owner: None,
@@ -1279,6 +1283,7 @@ fn swift_meeting_brings_what_the_swift_app_wrote_about_it() {
                 sent_to_reminders: None,
             },
             Outcome {
+                id: None,
                 kind: OutcomeKind::Custom("Objection".into()),
                 title: "Security review first".into(),
                 owner: None,
@@ -1740,6 +1745,7 @@ fn library_makes_a_project_files_meetings_in_it_and_briefs_the_next_meeting() {
     let planning_outcomes = Written {
         outcomes: vec![
             Outcome {
+                id: None,
                 kind: OutcomeKind::Decision,
                 title: "Open the café in March".into(),
                 owner: None,
@@ -1753,6 +1759,7 @@ fn library_makes_a_project_files_meetings_in_it_and_briefs_the_next_meeting() {
                 sent_to_reminders: None,
             },
             Outcome {
+                id: None,
                 kind: OutcomeKind::ActionItem,
                 title: "Book the venue".into(),
                 owner: Some("Ada".into()),
@@ -2031,6 +2038,7 @@ fn library_never_writes_or_deletes_a_swift_project() {
 fn carried_over_is_what_the_meeting_before_in_the_project_left_open() {
     let folders = folders();
     let item = |title: &str, done: bool, removed: bool| Outcome {
+        id: None,
         kind: OutcomeKind::ActionItem,
         title: title.into(),
         owner: Some("Ada".into()),
@@ -2154,6 +2162,7 @@ fn project_brief_gives_the_three_newest_earlier_meetings_in_full_and_the_rest_by
             Stage::Final,
         );
         let outcome = |kind: OutcomeKind, title: String| Outcome {
+            id: None,
             kind,
             title,
             owner: None,

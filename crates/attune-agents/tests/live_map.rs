@@ -592,6 +592,7 @@ fn a_continued_meeting_is_mapped_from_where_it_was_saved() {
                     agenda: vec!["Pricing".into()],
                     open_loops: vec![earlier_loop.clone()],
                     kept: Vec::new(),
+                    prior_identities: Vec::new(),
                     summary_format: Default::default(),
                 },
                 progress: Progress::Pending,

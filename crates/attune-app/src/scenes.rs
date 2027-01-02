@@ -692,10 +692,11 @@ pub const SCENES: &[Scene] = &[
     }),
     // Move to Trash…: it asks first.
     ("trash-meeting", |ui| ui.ask_to_trash(meetings::CALL)),
-    // Move to Trash… on a meeting with linked tracked actions: discloses what
-    // stays and offers to delete them too.
+    // Move to Trash… on a meeting with both a sole-source action and a shared
+    // action: discloses what stays and offers to permanently delete only the
+    // sole-source one.
     ("trash-meeting-actions", |ui| {
-        ui.show_library(library_with_actions());
+        ui.show_library(library_with_sole_and_shared_actions());
         ui.ask_to_trash(meetings::PLANNING);
     }),
     // Move to Trash… on a meeting still being finished: it stays, and why.
@@ -722,6 +723,14 @@ pub const SCENES: &[Scene] = &[
     // meetings) beside an unaccepted action.
     ("meeting-outcomes-tracked", |ui| {
         ui.show_library(library_with_actions());
+        ui.open_meeting(meetings::PLANNING, None);
+        ui.side_panel = true;
+        ui.show_saved_tab(Tab::Outcomes);
+    }),
+    // A saved meeting's Outcomes tab after regeneration produced two possible
+    // matches on the same passage as an existing tracked action.
+    ("meeting-outcomes-ambiguous", |ui| {
+        ui.show_library(library_with_ambiguous_actions());
         ui.open_meeting(meetings::PLANNING, None);
         ui.side_panel = true;
         ui.show_saved_tab(Tab::Outcomes);
@@ -1243,6 +1252,30 @@ pub fn library_with_actions() -> LibrarySnapshot {
         |y: i64, m: i64, d: i64| Day::from_civil(y, m, d).map(attune_core::outcomes::Due::On);
     let removed_meeting = MeetingId(Uuid::from_u128(0x0a77_9999));
 
+    let base = library();
+    let planning_vendor_ev = base
+        .open(meetings::PLANNING)
+        .and_then(|o| match &o.meeting.progress {
+            Some(Outcomes::Written(w)) => w
+                .outcomes
+                .iter()
+                .find(|item| item.title == "Take over the vendor contract")
+                .map(|item| item.evidence.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| vec![StreamTime::from_secs_f64(5.0)]);
+    let launch_menu_ev = base
+        .open(meetings::LAUNCH)
+        .and_then(|o| match &o.meeting.progress {
+            Some(Outcomes::Written(w)) => w
+                .outcomes
+                .iter()
+                .find(|item| item.title == "Send the menu")
+                .map(|item| item.evidence.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| vec![StreamTime::from_secs_f64(4.0)]);
+
     let actions = vec![
         TrackedAction {
             id: ActionId(Uuid::from_u128(0x0ac7_0001)),
@@ -1257,7 +1290,9 @@ pub fn library_with_actions() -> LibrarySnapshot {
                     meeting: meetings::PLANNING,
                     meeting_title: "Untitled meeting".into(),
                     meeting_at: at("2026-11-09T14:05:00Z"),
-                    evidence: vec![StreamTime::from_secs_f64(5.0)],
+                    outcome_ids: Vec::new(),
+                    owner: Some("Speaker 3".into()),
+                    evidence: planning_vendor_ev,
                     matched_titles: vec!["take over the vendor contract".into()],
                     linked_at: at("2026-11-09T14:30:00Z"),
                 },
@@ -1265,7 +1300,9 @@ pub fn library_with_actions() -> LibrarySnapshot {
                     meeting: meetings::LAUNCH,
                     meeting_title: "Launch sync".into(),
                     meeting_at: at("2026-11-05T10:00:00Z"),
-                    evidence: vec![StreamTime::from_secs_f64(4.0)],
+                    outcome_ids: Vec::new(),
+                    owner: None,
+                    evidence: launch_menu_ev,
                     matched_titles: vec!["send the menu".into()],
                     linked_at: at("2026-11-09T14:35:00Z"),
                 },
@@ -1287,6 +1324,8 @@ pub fn library_with_actions() -> LibrarySnapshot {
                 meeting: removed_meeting,
                 meeting_title: "Supplier call".into(),
                 meeting_at: at("2026-11-01T09:00:00Z"),
+                outcome_ids: Vec::new(),
+                owner: Some("Ada".into()),
                 evidence: vec![StreamTime::from_secs_f64(18.0)],
                 matched_titles: vec!["confirm espresso machine delivery window".into()],
                 linked_at: at("2026-11-01T09:45:00Z"),
@@ -1322,6 +1361,8 @@ pub fn library_with_actions() -> LibrarySnapshot {
                 meeting: meetings::BUDGET,
                 meeting_title: "Budget review".into(),
                 meeting_at: at("2026-10-28T13:00:00Z"),
+                outcome_ids: Vec::new(),
+                owner: Some("Grace".into()),
                 evidence: vec![StreamTime::from_secs_f64(2.0)],
                 matched_titles: vec!["share floor plan with the café team".into()],
                 linked_at: at("2026-10-28T13:30:00Z"),
@@ -1332,7 +1373,87 @@ pub fn library_with_actions() -> LibrarySnapshot {
             completed_at: Some(at("2026-11-06T16:00:00Z")),
         },
     ];
-    library().with_actions(actions)
+    base.with_actions(actions)
+}
+
+/// Library snapshot where Planning has 1 sole-source tracked action AND 1
+/// shared tracked action (also linked to Launch sync), for the Trash dialog scene.
+fn library_with_sole_and_shared_actions() -> LibrarySnapshot {
+    let at = |s: &str| Timestamp::parse(s).unwrap_or(Timestamp::from_unix(0));
+    let base = library_with_actions();
+    let mut actions = base.actions.to_vec();
+    actions.push(TrackedAction {
+        id: ActionId(Uuid::from_u128(0x0ac7_0005)),
+        title: "Give the release notes a last read".into(),
+        done: false,
+        owner: Some("Grace".into()),
+        due: None,
+        due_reference_day: None,
+        project: Some(CAFE_OPENING),
+        sources: vec![ActionSource {
+            meeting: meetings::PLANNING,
+            meeting_title: "Untitled meeting".into(),
+            meeting_at: at("2026-11-09T14:05:00Z"),
+            outcome_ids: Vec::new(),
+            owner: Some("Grace".into()),
+            evidence: vec![StreamTime::from_secs_f64(120.0)],
+            matched_titles: vec!["give the release notes a last read".into()],
+            linked_at: at("2026-11-09T14:32:00Z"),
+        }],
+        sent_to_reminders: None,
+        created_at: at("2026-11-09T14:32:00Z"),
+        updated_at: at("2026-11-09T14:32:00Z"),
+        completed_at: None,
+    });
+    base.with_actions(actions)
+}
+
+/// Library snapshot where Planning's tracked action has a partial-evidence
+/// overlap with a regenerated reworded outcome, so the Outcomes tab shows the
+/// "May be the same as …" prompt beside a clear untracked item.
+fn library_with_ambiguous_actions() -> LibrarySnapshot {
+    let at = |s: &str| Timestamp::parse(s).unwrap_or(Timestamp::from_unix(0));
+    let due_on =
+        |y: i64, m: i64, d: i64| Day::from_civil(y, m, d).map(attune_core::outcomes::Due::On);
+    let base = library();
+    let planning_vendor_ev = base
+        .open(meetings::PLANNING)
+        .and_then(|o| match &o.meeting.progress {
+            Some(Outcomes::Written(w)) => w
+                .outcomes
+                .iter()
+                .find(|item| item.title == "Take over the vendor contract")
+                .map(|item| item.evidence.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| vec![StreamTime::from_secs_f64(5.0)]);
+    let mut partial_ev = planning_vendor_ev.clone();
+    partial_ev.push(StreamTime::from_secs_f64(999.0));
+
+    let actions = vec![TrackedAction {
+        id: ActionId(Uuid::from_u128(0x0ac7_0010)),
+        title: "Review vendor contract renewal".into(),
+        done: false,
+        owner: Some("Grace".into()),
+        due: due_on(2026, 11, 13),
+        due_reference_day: None,
+        project: Some(CAFE_OPENING),
+        sources: vec![ActionSource {
+            meeting: meetings::PLANNING,
+            meeting_title: "Untitled meeting".into(),
+            meeting_at: at("2026-11-09T14:05:00Z"),
+            outcome_ids: Vec::new(),
+            owner: Some("Grace".into()),
+            evidence: partial_ev,
+            matched_titles: vec!["review vendor contract renewal".into()],
+            linked_at: at("2026-11-09T14:30:00Z"),
+        }],
+        sent_to_reminders: None,
+        created_at: at("2026-11-09T14:30:00Z"),
+        updated_at: at("2026-11-09T14:30:00Z"),
+        completed_at: None,
+    }];
+    base.with_actions(actions)
 }
 
 /// What the Swift Attune wrote about the launch sync, as Attune reads
@@ -1370,6 +1491,7 @@ fn launch_written(mut launch: SavedMeeting) -> SavedMeeting {
     launch.progress = Some(Outcomes::Written(Written {
         outcomes: vec![
             Outcome {
+                id: None,
                 kind: OutcomeKind::ActionItem,
                 title: "Send the menu".into(),
                 owner: Some("{P1}".into()),
@@ -1383,6 +1505,7 @@ fn launch_written(mut launch: SavedMeeting) -> SavedMeeting {
                 sent_to_reminders: None,
             },
             Outcome {
+                id: None,
                 kind: OutcomeKind::Decision,
                 title: "Launch on Thursday".into(),
                 owner: None,
@@ -1470,6 +1593,7 @@ fn planning_outcomes(passages: &[Passage]) -> MeetingOutcomes {
     let at = |n: usize| passages.get(n).map_or(StreamTime::ZERO, |p| p.start);
     let outcome =
         |kind, title: &str, owner: Option<&str>, due: Option<&str>, cited: &[usize]| Outcome {
+            id: None,
             kind,
             title: title.into(),
             owner: owner.map(Into::into),

@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::date::{Day, Timestamp};
 use crate::meeting::SavedMeeting;
-use crate::outcomes::{Due, Outcome};
+use crate::outcomes::{Due, Outcome, OutcomeId};
 use crate::speakers::with_names;
 use crate::store::{self, StoreError};
 use crate::time::StreamTime;
@@ -82,12 +82,21 @@ pub struct ActionSource {
     pub meeting_title: String,
     /// Snapshot of when the meeting started.
     pub meeting_at: Timestamp,
+    /// Persistent IDs of the meeting's outcomes linked to this tracked action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcome_ids: Vec<OutcomeId>,
+    /// Snapshot of the extracted owner when linked (resolved to names), kept
+    /// separate from edits to the tracked action for legacy matching and
+    /// disambiguation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// Stream times of the cited passages in that meeting, in meeting order.
     /// Empty when the action had no passage timestamp (e.g. an after-meeting note).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<StreamTime>,
     /// Normalized titles of extracted outcomes in this meeting that refer to
-    /// this tracked action, so re-extraction or edits stay matched without duplicates.
+    /// this tracked action, used for legacy meetings without outcome IDs and
+    /// ambiguous-duplicate detection on regeneration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matched_titles: Vec<String>,
     pub linked_at: Timestamp,
@@ -104,10 +113,13 @@ impl ActionSource {
         }
         let resolved = named(&outcome.title);
         push_unique_title(&mut matched_titles, &resolved);
+        let owner = clean_owner(outcome.owner.as_deref().map(named));
         ActionSource {
             meeting: meeting.id,
             meeting_title: meeting.title.clone(),
             meeting_at: meeting.created_at,
+            outcome_ids: outcome.id.into_iter().collect(),
+            owner,
             evidence: outcome.evidence.clone(),
             matched_titles,
             linked_at,
@@ -123,10 +135,18 @@ impl ActionSource {
         }
     }
 
-    /// Merges additional evidence times and matched titles from the same meeting.
+    /// Merges additional outcome IDs, evidence times and matched titles from the same meeting.
     fn merge_from(&mut self, other: &ActionSource) {
         if !other.meeting_title.trim().is_empty() {
             self.meeting_title = other.meeting_title.clone();
+        }
+        for &id in &other.outcome_ids {
+            if !self.outcome_ids.contains(&id) {
+                self.outcome_ids.push(id);
+            }
+        }
+        if self.owner.is_none() {
+            self.owner = other.owner.clone();
         }
         for &time in &other.evidence {
             if !self.evidence.contains(&time) {
@@ -143,12 +163,6 @@ impl ActionSource {
         candidates
             .iter()
             .any(|candidate| self.matched_titles.iter().any(|t| t == candidate))
-    }
-
-    fn overlaps_evidence(&self, evidence: &[StreamTime]) -> bool {
-        !self.evidence.is_empty()
-            && !evidence.is_empty()
-            && evidence.iter().any(|t| self.evidence.contains(t))
     }
 }
 
@@ -192,6 +206,11 @@ impl TrackedAction {
         self.sources.iter().any(|s| s.meeting == meeting)
     }
 
+    /// Whether `meeting` is the only source linked to this action.
+    pub fn is_sole_source(&self, meeting: MeetingId) -> bool {
+        !self.sources.is_empty() && self.sources.iter().all(|s| s.meeting == meeting)
+    }
+
     /// The source link for `meeting`, if any.
     pub fn source_for(&self, meeting: MeetingId) -> Option<&ActionSource> {
         self.sources.iter().find(|s| s.meeting == meeting)
@@ -201,11 +220,11 @@ impl TrackedAction {
     /// surfaces (Reminders export, carry-over, summary listing), using `meeting`'s
     /// evidence times when linked.
     pub fn as_outcome_for(&self, meeting: MeetingId) -> Outcome {
-        let evidence = self
-            .source_for(meeting)
-            .map(|s| s.evidence.clone())
-            .unwrap_or_default();
+        let source = self.source_for(meeting);
+        let id = source.and_then(|s| s.outcome_ids.first().copied());
+        let evidence = source.map(|s| s.evidence.clone()).unwrap_or_default();
         Outcome {
+            id,
             kind: crate::outcomes::OutcomeKind::ActionItem,
             title: self.title.clone(),
             owner: self.owner.clone(),
@@ -221,32 +240,251 @@ impl TrackedAction {
     }
 }
 
-/// Finds the tracked action that corresponds to an extracted `outcome` in
-/// `meeting`. Prefers a match whose evidence overlaps when titles collide.
+/// How one extracted meeting action item relates to the durable tracked
+/// actions for that meeting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutcomeResolution<'a> {
+    /// Definitely the same action: linked by persistent [`OutcomeId`], or
+    /// matched unambiguously one-to-one on regeneration or legacy data.
+    Tracked(&'a TrackedAction),
+    /// Ambiguous overlap with one or more existing tracked actions in this
+    /// meeting (for example one passage yielding two actions, or only the
+    /// title or only part of the evidence agreeing). Must not be merged
+    /// automatically or silently offered as new.
+    Ambiguous(Vec<&'a TrackedAction>),
+    /// Clearly distinct from every tracked action in this meeting.
+    Untracked,
+}
+
+/// Full resolution of a meeting's extracted action items against every tracked
+/// action linked to that meeting.
+#[derive(Clone, Debug)]
+pub struct MeetingResolution<'a> {
+    /// One entry per extracted action item, in the same order.
+    pub outcomes: Vec<OutcomeResolution<'a>>,
+    /// Tracked actions linked to this meeting that did not match any extracted
+    /// outcome (e.g. omitted on regeneration or linked manually). Always kept
+    /// visible so regeneration never hides a tracked action.
+    pub unmatched_tracked: Vec<&'a TrackedAction>,
+}
+
+fn sorted_evidence(evidence: &[StreamTime]) -> Vec<StreamTime> {
+    let mut out = evidence.to_vec();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn ev_overlaps(a: &[StreamTime], b: &[StreamTime]) -> bool {
+    !a.is_empty() && !b.is_empty() && a.iter().any(|t| b.contains(t))
+}
+
+fn owners_conflict(a: Option<&str>, b: Option<&str>) -> bool {
+    match (
+        a.map(normalize_title).filter(|s| !s.is_empty()),
+        b.map(normalize_title).filter(|s| !s.is_empty()),
+    ) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
+/// Resolves every extracted action item in `meeting` against `actions`.
+///
+/// 1. Matches persistent [`OutcomeId`]s directly (no text matching).
+/// 2. Matches remaining items unambiguously one-to-one when:
+///    - (2a) normalized title, exact evidence set, and compatible owner all
+///      agree uniquely on both sides, or
+///    - (2b) exact non-empty evidence set and compatible owner agree and no
+///      other extracted or tracked action for the meeting touches any of those
+///      passages (covering reworded regeneration).
+/// 3. Flags any remaining unmatched extracted item whose evidence overlaps an
+///    unmatched tracked action — or whose title agrees with a compatible owner
+///    — as [`OutcomeResolution::Ambiguous`] instead of auto-merging or silently
+///    offering it as new.
+pub fn resolve_meeting_outcomes<'a>(
+    actions: &'a [TrackedAction],
+    meeting: MeetingId,
+    extracted: &[Outcome],
+    resolve_speaker: impl Fn(&str) -> String,
+) -> MeetingResolution<'a> {
+    let meeting_actions: Vec<(&'a TrackedAction, &'a ActionSource)> = actions
+        .iter()
+        .filter_map(|a| a.source_for(meeting).map(|s| (a, s)))
+        .collect();
+
+    if extracted.is_empty() {
+        return MeetingResolution {
+            outcomes: Vec::new(),
+            unmatched_tracked: meeting_actions.into_iter().map(|(a, _)| a).collect(),
+        };
+    }
+
+    let e_titles: Vec<Vec<String>> = extracted
+        .iter()
+        .map(|o| {
+            let mut list = outcome_title_candidates(o);
+            let resolved = resolve_speaker(&o.title);
+            push_unique_title(&mut list, &resolved);
+            list
+        })
+        .collect();
+    let e_owners: Vec<Option<String>> = extracted
+        .iter()
+        .map(|o| clean_owner(o.owner.as_deref().map(&resolve_speaker)))
+        .collect();
+    let e_ev: Vec<Vec<StreamTime>> = extracted
+        .iter()
+        .map(|o| sorted_evidence(&o.evidence))
+        .collect();
+
+    let t_owners: Vec<Option<String>> = meeting_actions
+        .iter()
+        .map(|(a, s)| {
+            s.owner
+                .clone()
+                .or_else(|| a.owner.clone())
+                .map(|o| resolve_speaker(&o))
+        })
+        .collect();
+    let t_ev: Vec<Vec<StreamTime>> = meeting_actions
+        .iter()
+        .map(|(_, s)| sorted_evidence(&s.evidence))
+        .collect();
+
+    let mut resolved: Vec<Option<OutcomeResolution<'a>>> = vec![None; extracted.len()];
+    let mut t_matched = vec![false; meeting_actions.len()];
+
+    // Stage 1: persistent OutcomeId exact match.
+    for (ei, outcome) in extracted.iter().enumerate() {
+        let Some(oid) = outcome.id else {
+            continue;
+        };
+        if let Some((ti, (action, _))) = meeting_actions
+            .iter()
+            .enumerate()
+            .find(|(_, (_, s))| s.outcome_ids.contains(&oid))
+        {
+            resolved[ei] = Some(OutcomeResolution::Tracked(action));
+            t_matched[ti] = true;
+        }
+    }
+
+    // Stage 2a: exact (title, evidence, compatible owner) strictly 1-to-1 among unmatched.
+    let mut exact_pairs = Vec::new();
+    for ei in 0..extracted.len() {
+        if resolved[ei].is_some() {
+            continue;
+        }
+        for ti in 0..meeting_actions.len() {
+            if t_matched[ti] {
+                continue;
+            }
+            let (_, source) = meeting_actions[ti];
+            if source.matches_titles(&e_titles[ei])
+                && e_ev[ei] == t_ev[ti]
+                && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
+            {
+                exact_pairs.push((ei, ti));
+            }
+        }
+    }
+    for &(ei, ti) in &exact_pairs {
+        let e_deg = exact_pairs.iter().filter(|&&(e, _)| e == ei).count();
+        let t_deg = exact_pairs.iter().filter(|&&(_, t)| t == ti).count();
+        if e_deg == 1 && t_deg == 1 {
+            resolved[ei] = Some(OutcomeResolution::Tracked(meeting_actions[ti].0));
+            t_matched[ti] = true;
+        }
+    }
+
+    // Stage 2b: unambiguous 1-to-1 reworded match on exact same non-empty evidence
+    // with compatible owners, when no other extracted or tracked action touches those passages.
+    for ei in 0..extracted.len() {
+        if resolved[ei].is_some() || e_ev[ei].is_empty() {
+            continue;
+        }
+        let extracted_touching = (0..extracted.len())
+            .filter(|&k| ev_overlaps(&e_ev[k], &e_ev[ei]))
+            .count();
+        if extracted_touching != 1 {
+            continue;
+        }
+        let tracked_touching: Vec<usize> = (0..meeting_actions.len())
+            .filter(|&k| ev_overlaps(&t_ev[k], &e_ev[ei]))
+            .collect();
+        if tracked_touching.len() != 1 {
+            continue;
+        }
+        let ti = tracked_touching[0];
+        if t_matched[ti] {
+            continue;
+        }
+        if e_ev[ei] == t_ev[ti]
+            && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
+        {
+            resolved[ei] = Some(OutcomeResolution::Tracked(meeting_actions[ti].0));
+            t_matched[ti] = true;
+        }
+    }
+
+    // Stage 3: detect ambiguous overlap against still-unmatched tracked actions.
+    let outcomes = resolved
+        .into_iter()
+        .enumerate()
+        .map(|(ei, existing)| {
+            if let Some(res) = existing {
+                return res;
+            }
+            let mut candidates = Vec::new();
+            for ti in 0..meeting_actions.len() {
+                if t_matched[ti] {
+                    continue;
+                }
+                let (action, source) = meeting_actions[ti];
+                let overlaps = ev_overlaps(&e_ev[ei], &t_ev[ti]);
+                let title_only = source.matches_titles(&e_titles[ei])
+                    && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref());
+                if overlaps || title_only {
+                    candidates.push(action);
+                }
+            }
+            if candidates.is_empty() {
+                OutcomeResolution::Untracked
+            } else {
+                OutcomeResolution::Ambiguous(candidates)
+            }
+        })
+        .collect();
+
+    let unmatched_tracked = meeting_actions
+        .into_iter()
+        .enumerate()
+        .filter_map(|(ti, (action, _))| (!t_matched[ti]).then_some(action))
+        .collect();
+
+    MeetingResolution {
+        outcomes,
+        unmatched_tracked,
+    }
+}
+
+/// Finds the tracked action that unambiguously corresponds to `outcome` in
+/// `meeting` (by persistent [`OutcomeId`], or unambiguous one-to-one evidence
+/// match). Never collapses distinct outcomes on title equality alone.
 pub fn find_for_outcome<'a>(
     actions: &'a [TrackedAction],
     meeting: MeetingId,
     outcome: &Outcome,
 ) -> Option<&'a TrackedAction> {
-    let candidates = outcome_title_candidates(outcome);
-    if candidates.is_empty() {
-        return None;
+    let resolution =
+        resolve_meeting_outcomes(actions, meeting, std::slice::from_ref(outcome), |s| {
+            s.to_string()
+        });
+    match resolution.outcomes.into_iter().next() {
+        Some(OutcomeResolution::Tracked(action)) => Some(action),
+        _ => None,
     }
-    if let Some(exact) = actions.iter().find(|action| {
-        action.sources.iter().any(|source| {
-            source.meeting == meeting
-                && source.matches_titles(&candidates)
-                && source.overlaps_evidence(&outcome.evidence)
-        })
-    }) {
-        return Some(exact);
-    }
-    actions.iter().find(|action| {
-        action
-            .sources
-            .iter()
-            .any(|source| source.meeting == meeting && source.matches_titles(&candidates))
-    })
 }
 
 fn outcome_title_candidates(outcome: &Outcome) -> Vec<String> {
@@ -299,6 +537,7 @@ pub struct AcceptOutcome {
     pub meeting_at: Timestamp,
     pub meeting_day: Day,
     pub project: Option<Uuid>,
+    pub outcome_id: Option<OutcomeId>,
     pub title: String,
     pub owner: Option<String>,
     pub due: Option<Due>,
@@ -306,6 +545,9 @@ pub struct AcceptOutcome {
     pub sent_to_reminders: Option<Timestamp>,
     pub evidence: Vec<StreamTime>,
     pub matched_titles: Vec<String>,
+    /// True when the user explicitly chose "Add as new" on an ambiguous match,
+    /// bypassing the ambiguity guard while still deduplicating exact IDs.
+    pub force_new: bool,
 }
 
 impl AcceptOutcome {
@@ -327,6 +569,7 @@ impl AcceptOutcome {
             meeting_at: meeting.created_at,
             meeting_day,
             project: meeting.project,
+            outcome_id: outcome.id,
             title,
             owner: clean_owner(owner),
             due: clean_due(outcome.due.clone()),
@@ -334,6 +577,31 @@ impl AcceptOutcome {
             sent_to_reminders: outcome.sent_to_reminders,
             evidence: outcome.evidence.clone(),
             matched_titles,
+            force_new: false,
+        }
+    }
+
+    /// Marks this acceptance as an explicit "Add as new" choice for an
+    /// ambiguous candidate.
+    pub fn as_new(mut self) -> Self {
+        self.force_new = true;
+        self
+    }
+
+    fn as_outcome(&self) -> Outcome {
+        Outcome {
+            id: self.outcome_id,
+            kind: crate::outcomes::OutcomeKind::ActionItem,
+            title: self.title.clone(),
+            owner: self.owner.clone(),
+            due: self.due.clone(),
+            evidence: self.evidence.clone(),
+            done: self.done,
+            removed: false,
+            edited: false,
+            suggested_title: self.matched_titles.first().cloned(),
+            suggested_kind: None,
+            sent_to_reminders: self.sent_to_reminders,
         }
     }
 }
@@ -472,8 +740,9 @@ impl ActionStore {
         })
     }
 
-    /// Accepts every unaccepted action in `items` in one atomic write. Items
-    /// already tracked are skipped without creating duplicates.
+    /// Accepts every clear unaccepted action in `items` in one atomic write.
+    /// Items already tracked or ambiguously overlapping an existing tracked
+    /// action for the same meeting are skipped without creating duplicates.
     pub fn accept_all(
         &self,
         items: Vec<AcceptOutcome>,
@@ -481,19 +750,70 @@ impl ActionStore {
     ) -> Result<Vec<TrackedAction>, StoreError> {
         self.mutate(|file| {
             let mut added = Vec::new();
-            for item in items {
-                if find_existing_for_accept(&file.actions, &item).is_some() {
-                    continue;
+            // Resolve each meeting's batch together so multi-action passages
+            // are detected as ambiguous rather than auto-matched one by one.
+            let mut idx = 0;
+            while idx < items.len() {
+                let meeting = items[idx].meeting;
+                let mut batch = Vec::new();
+                while idx < items.len() && items[idx].meeting == meeting {
+                    batch.push(items[idx].clone());
+                    idx += 1;
                 }
-                if item.title.trim().is_empty() {
-                    continue;
+                let synthetic: Vec<Outcome> = batch.iter().map(AcceptOutcome::as_outcome).collect();
+                let resolutions: Vec<bool> = {
+                    let res = resolve_meeting_outcomes(&file.actions, meeting, &synthetic, |s| {
+                        s.to_string()
+                    });
+                    res.outcomes
+                        .into_iter()
+                        .zip(batch.iter())
+                        .map(|(r, item)| {
+                            item.force_new || matches!(r, OutcomeResolution::Untracked)
+                        })
+                        .collect()
+                };
+                for (item, is_clear) in batch.into_iter().zip(resolutions) {
+                    if !is_clear {
+                        continue;
+                    }
+                    if item.title.trim().is_empty() {
+                        continue;
+                    }
+                    if find_existing_for_accept(&file.actions, &item).is_some() {
+                        continue;
+                    }
+                    let action = build_from_accept(item, now)?;
+                    file.actions.push(action.clone());
+                    added.push(action);
                 }
-                let action = build_from_accept(item, now)?;
-                file.actions.push(action.clone());
-                added.push(action);
             }
             Ok((!added.is_empty(), added))
         })
+    }
+
+    /// Verifies that the actions store can be locked, read by this build, and
+    /// written to without modifying `actions.json`.
+    pub fn check_writable(&self) -> Result<(), StoreError> {
+        let _guard = ACTIONS_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        store::owner_only_dir(&self.folder, true)?;
+        let _lock = self.acquire_lock()?;
+        let _ = self.load()?;
+        let probe = self.folder.join(format!("{FILE}.probe"));
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&probe).map_err(|error| StoreError::Io {
+            path: probe.clone(),
+            error,
+        })?;
+        drop(file);
+        fs::remove_file(&probe).ok();
+        Ok(())
     }
 
     /// Applies `edit` to tracked action `id` and persists atomically.
@@ -522,13 +842,14 @@ impl ActionStore {
         })
     }
 
-    /// Deletes every tracked action linked to `meeting`. Returns how many were
+    /// Deletes every tracked action whose sole source is `meeting` (leaving
+    /// actions also linked to other meetings intact). Returns how many were
     /// removed. Called only when the user explicitly opts in during meeting
     /// deletion.
     pub fn delete_for_meeting(&self, meeting: MeetingId) -> Result<usize, StoreError> {
         self.mutate(|file| {
             let before = file.actions.len();
-            file.actions.retain(|a| !a.has_meeting(meeting));
+            file.actions.retain(|a| !a.is_sole_source(meeting));
             let removed = before - file.actions.len();
             Ok((removed > 0, removed))
         })
@@ -619,26 +940,30 @@ fn find_existing_for_accept<'a>(
     actions: &'a [TrackedAction],
     item: &AcceptOutcome,
 ) -> Option<&'a TrackedAction> {
-    let mut candidates = item.matched_titles.clone();
-    push_unique_title(&mut candidates, &item.title);
-    if candidates.is_empty() {
-        return None;
+    if item.force_new {
+        if let Some(oid) = item.outcome_id {
+            return actions.iter().find(|action| {
+                action
+                    .source_for(item.meeting)
+                    .is_some_and(|s| s.outcome_ids.contains(&oid))
+            });
+        }
+        let mut candidates = item.matched_titles.clone();
+        push_unique_title(&mut candidates, &item.title);
+        let ev = sorted_evidence(&item.evidence);
+        return actions.iter().find(|action| {
+            action.source_for(item.meeting).is_some_and(|source| {
+                source.matches_titles(&candidates)
+                    && sorted_evidence(&source.evidence) == ev
+                    && !owners_conflict(
+                        item.owner.as_deref(),
+                        source.owner.as_deref().or(action.owner.as_deref()),
+                    )
+            })
+        });
     }
-    if let Some(exact) = actions.iter().find(|action| {
-        action.sources.iter().any(|source| {
-            source.meeting == item.meeting
-                && source.matches_titles(&candidates)
-                && source.overlaps_evidence(&item.evidence)
-        })
-    }) {
-        return Some(exact);
-    }
-    actions.iter().find(|action| {
-        action
-            .sources
-            .iter()
-            .any(|source| source.meeting == item.meeting && source.matches_titles(&candidates))
-    })
+    let outcome = item.as_outcome();
+    find_for_outcome(actions, item.meeting, &outcome)
 }
 
 fn build_from_accept(item: AcceptOutcome, now: Timestamp) -> Result<TrackedAction, StoreError> {
@@ -659,6 +984,7 @@ fn build_from_accept(item: AcceptOutcome, now: Timestamp) -> Result<TrackedActio
         push_unique_title(&mut matched_titles, t);
     }
     push_unique_title(&mut matched_titles, &title);
+    let owner = clean_owner(item.owner);
     let mut evidence = item.evidence;
     evidence.sort();
     evidence.dedup();
@@ -666,7 +992,7 @@ fn build_from_accept(item: AcceptOutcome, now: Timestamp) -> Result<TrackedActio
         id: ActionId::new(),
         title,
         done: item.done,
-        owner: clean_owner(item.owner),
+        owner: owner.clone(),
         due,
         due_reference_day,
         project: item.project,
@@ -674,6 +1000,8 @@ fn build_from_accept(item: AcceptOutcome, now: Timestamp) -> Result<TrackedActio
             meeting: item.meeting,
             meeting_title: item.meeting_title,
             meeting_at: item.meeting_at,
+            outcome_ids: item.outcome_id.into_iter().collect(),
+            owner,
             evidence,
             matched_titles,
             linked_at: now,
@@ -818,6 +1146,7 @@ mod tests {
             meeting_at: ts("2026-11-02T10:00:00Z"),
             meeting_day: day(2026, 11, 2),
             project: None,
+            outcome_id: None,
             title: title.into(),
             owner: Some("Grace".into()),
             due: Some(Due::Said("by Friday".into())),
@@ -825,6 +1154,7 @@ mod tests {
             sent_to_reminders: None,
             evidence: vec![StreamTime::from_secs_f64(secs)],
             matched_titles: vec![normalize_title(title)],
+            force_new: false,
         }
     }
 
@@ -848,6 +1178,8 @@ mod tests {
                     meeting: m2,
                     meeting_title: "Follow-up".into(),
                     meeting_at: ts("2026-11-09T10:00:00Z"),
+                    outcome_ids: Vec::new(),
+                    owner: None,
                     evidence: vec![StreamTime::from_secs_f64(12.0)],
                     matched_titles: vec!["check café budget".into()],
                     linked_at: ts("2026-11-09T10:30:00Z"),
@@ -1105,5 +1437,79 @@ mod tests {
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().any(|a| a.id == from_b.id));
         assert!(remaining.iter().any(|a| a.id == manual.id));
+    }
+
+    #[test]
+    fn resolve_meeting_outcomes_flags_ambiguous_cases_and_accept_all_skips_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActionStore::new(dir.path().join(FOLDER));
+        let m1 = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        // Tracked action citing two passages [10s, 30s].
+        let mut initial = sample_accept(m1, "Draft budget", 10.0);
+        initial.evidence = vec![
+            StreamTime::from_secs_f64(10.0),
+            StreamTime::from_secs_f64(30.0),
+        ];
+        let (tracked, created) = store.accept(initial, now).unwrap();
+        assert!(created);
+
+        // Case 1: partial evidence only [10s] with reworded title -> Ambiguous,
+        // and tracked action remains in unmatched_tracked (never dropped).
+        let partial = Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Prepare budget".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(10.0)],
+        );
+        let all = store.read().unwrap();
+        let res = resolve_meeting_outcomes(&all, m1, &[partial], |s| s.to_string());
+        assert_eq!(
+            res.outcomes,
+            vec![OutcomeResolution::Ambiguous(vec![&all[0]])]
+        );
+        assert_eq!(res.unmatched_tracked, vec![&all[0]]);
+
+        // Case 2: title-only match (disjoint evidence [90s], compatible owner) -> Ambiguous.
+        let title_only = Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Draft budget".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(90.0)],
+        );
+        let res = resolve_meeting_outcomes(&all, m1, &[title_only], |s| s.to_string());
+        assert_eq!(
+            res.outcomes,
+            vec![OutcomeResolution::Ambiguous(vec![&all[0]])]
+        );
+
+        // Case 3: regeneration omits the action completely -> still in unmatched_tracked.
+        let res = resolve_meeting_outcomes(&all, m1, &[], |s| s.to_string());
+        assert_eq!(res.unmatched_tracked, vec![&all[0]]);
+
+        // Case 4: accept_all skips ambiguous items and accepts only clear items.
+        let added = store
+            .accept_all(
+                vec![
+                    sample_accept(m1, "Prepare budget", 10.0), // partial evidence overlap -> ambiguous
+                    sample_accept(m1, "Book signage", 80.0),   // clear -> accepted
+                ],
+                now,
+            )
+            .unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].title, "Book signage");
+        assert_eq!(store.read().unwrap().len(), 2);
+
+        // Case 5: force_new ("Add as new") explicitly creates a new action for an ambiguous item.
+        let (forced, created) = store
+            .accept(sample_accept(m1, "Prepare budget", 10.0).as_new(), now)
+            .unwrap();
+        assert!(created);
+        assert_ne!(forced.id, tracked.id);
+        assert_eq!(store.read().unwrap().len(), 3);
     }
 }

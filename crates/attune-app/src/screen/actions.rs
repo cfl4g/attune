@@ -72,6 +72,9 @@ pub(super) struct LinkDialog {
     pub meeting: Arc<SavedMeeting>,
     pub outcome: Outcome,
     pub search: TextEdit,
+    /// Candidate tracked actions that ambiguously overlap this outcome, shown
+    /// first and badged so the user can link directly without searching.
+    pub suggested: Vec<ActionId>,
 }
 
 #[derive(Default)]
@@ -296,6 +299,17 @@ impl Ui {
 
     /// Opens the "Link to existing action" dialog for `outcome` in `meeting`.
     pub(super) fn open_link_action_dialog(&mut self, meeting: Arc<SavedMeeting>, outcome: Outcome) {
+        self.open_link_action_dialog_with_hints(meeting, outcome, Vec::new());
+    }
+
+    /// Opens the "Link to existing action" dialog with `suggested` candidates
+    /// listed first.
+    pub(super) fn open_link_action_dialog_with_hints(
+        &mut self,
+        meeting: Arc<SavedMeeting>,
+        outcome: Outcome,
+        suggested: Vec<ActionId>,
+    ) {
         self.menu = None;
         let mut search = TextEdit::new("");
         search.focused = true;
@@ -303,6 +317,7 @@ impl Ui {
             meeting,
             outcome,
             search,
+            suggested,
         });
     }
 
@@ -311,6 +326,9 @@ impl Ui {
         let Some(dialog) = self.actions.link_dialog.take() else {
             return;
         };
+        if let Some(page) = self.meeting.as_mut() {
+            page.accept_skipped = None;
+        }
         let source =
             ActionSource::from_outcome(&dialog.meeting, &dialog.outcome, self.calendar.now());
         if let Some(library) = &self.library {
@@ -1063,10 +1081,13 @@ pub(super) fn link_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
             words.iter().all(|w| folded.contains(w))
         })
         .collect();
-    // Open actions first, then newest updated.
+    // Suggested possible matches first, then open actions, then newest updated.
     matches.sort_by(|a, b| {
-        a.done
-            .cmp(&b.done)
+        let a_hint = !dialog.suggested.contains(&a.id);
+        let b_hint = !dialog.suggested.contains(&b.id);
+        a_hint
+            .cmp(&b_hint)
+            .then_with(|| a.done.cmp(&b.done))
             .then_with(|| b.updated_at.cmp(&a.updated_at))
             .then_with(|| a.id.cmp(&b.id))
     });
@@ -1113,6 +1134,9 @@ pub(super) fn link_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
         for action in matches {
             let id = action.id;
             let mut sub_parts = Vec::new();
+            if dialog.suggested.contains(&id) {
+                sub_parts.push("Possible match".to_string());
+            }
             if action.done {
                 sub_parts.push("Completed".to_string());
             }

@@ -1605,6 +1605,7 @@ fn canonical_post_meeting_probe() -> (
         sentiment: None,
     };
     let outcomes = vec![Outcome {
+        id: None,
         kind: OutcomeKind::ActionItem,
         title: "<OUTCOME_1>".into(),
         owner: Some("{P1}".into()),
@@ -2168,6 +2169,7 @@ impl ParsedMeeting {
                     evidence.push(passages.first().map_or(StreamTime::ZERO, |p| p.start));
                 }
                 outcomes.push(Outcome {
+                    id: None,
                     kind,
                     title,
                     owner,

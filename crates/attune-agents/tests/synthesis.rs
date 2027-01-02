@@ -129,6 +129,7 @@ fn brief() -> Brief {
             },
         ],
         kept: Vec::new(),
+        prior_identities: Vec::new(),
         summary_format: Default::default(),
     }
 }
@@ -298,8 +299,13 @@ fn synthesis_waits_for_the_final_pass_then_writes_the_outcomes_and_the_summary()
     }
 
     let written = written(&store, id);
+    assert!(
+        written.outcomes.iter().all(|o| o.id.is_some()),
+        "every synthesized outcome receives a persistent OutcomeId"
+    );
     let outcome =
         |kind, title: &str, owner: Option<&str>, due: Option<&str>, evidence: &[f64]| Outcome {
+            id: None,
             kind,
             title: title.into(),
             owner: owner.map(Into::into),
@@ -312,8 +318,17 @@ fn synthesis_waits_for_the_final_pass_then_writes_the_outcomes_and_the_summary()
             suggested_kind: None,
             sent_to_reminders: None,
         };
+    let without_ids: Vec<Outcome> = written
+        .outcomes
+        .iter()
+        .cloned()
+        .map(|mut o| {
+            o.id = None;
+            o
+        })
+        .collect();
     assert_eq!(
-        written.outcomes,
+        without_ids,
         [
             outcome(
                 OutcomeKind::OpenQuestion,
@@ -2502,5 +2517,75 @@ fn generate_with_type_while_worker_busy_reads_latest_brief_and_keeps_post_click_
             .any(|o| o.title == "Post-click edited contract task" && o.is_the_persons()),
         "outcome edited after clicking type switch must survive: {:?}",
         after_written.outcomes
+    );
+}
+
+#[test]
+fn regeneration_carries_over_outcome_ids_for_unambiguous_rewording() {
+    let fixture = Fixture::new("synthesis-outcome-ids");
+    let first_outcomes = json!({
+        "loops": {},
+        "outcomes": [
+            {
+                "kind": "action_item",
+                "title": "Send the contract",
+                "owner": "{P2}",
+                "due_date": "by Friday",
+                "turns": ["t2"]
+            }
+        ]
+    });
+    let reworded_outcomes = json!({
+        "loops": {},
+        "outcomes": [
+            {
+                "kind": "action_item",
+                "title": "Mail the signed contract",
+                "owner": "{P2}",
+                "due_date": "by Friday",
+                "turns": ["t2"]
+            }
+        ]
+    });
+    let summary = json!("## Overview\nWe agreed on the contract.");
+    fixture.script(
+        MODEL,
+        script(&[first_outcomes, summary.clone(), reworded_outcomes, summary]),
+    );
+    let store = MeetingStore::new(fixture.dir.join("Meetings"));
+    let id = save(&store, Stage::Final);
+    let synthesis = synthesis(&fixture, &store);
+
+    synthesis.mapped(id, brief());
+    wait(&fixture, "first outcomes written", || {
+        matches!(progress(&store, id), Some(Progress::Written(_)))
+    });
+    let first = written(&store, id);
+    let contract_id = first
+        .outcomes
+        .iter()
+        .find(|o| o.title == "Send the contract")
+        .and_then(|o| o.id)
+        .expect("synthesized outcome has a persistent OutcomeId");
+
+    // Regenerate: reworded title on the same unambiguous evidence carries the OutcomeId over.
+    synthesis.generate(&open(&store, id));
+    wait(&fixture, "reworded outcomes written", || {
+        matches!(
+            progress(&store, id),
+            Some(Progress::Written(ref w))
+                if w.outcomes.iter().any(|o| o.title == "Mail the signed contract")
+        )
+    });
+    let second = written(&store, id);
+    let reworded = second
+        .outcomes
+        .iter()
+        .find(|o| o.title == "Mail the signed contract")
+        .unwrap();
+    assert_eq!(
+        reworded.id,
+        Some(contract_id),
+        "unambiguous 1-to-1 reworded regeneration must keep the same OutcomeId"
     );
 }

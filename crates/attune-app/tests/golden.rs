@@ -835,6 +835,11 @@ fn golden_meeting_outcomes_tracked_scene() {
 }
 
 #[test]
+fn golden_meeting_outcomes_ambiguous_scene() {
+    check_golden("meeting-outcomes-ambiguous");
+}
+
+#[test]
 fn golden_carried_over_scene() {
     check_golden("carried-over");
 }

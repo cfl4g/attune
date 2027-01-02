@@ -497,6 +497,7 @@ fn project(record: Record) -> SwiftMeeting {
         swift_package: None,
         unmapped: false,
         kept: Vec::new(),
+        prior_identities: Vec::new(),
         summary_format: SummaryFormat::Standard,
     };
 
@@ -573,6 +574,7 @@ fn project(record: Record) -> SwiftMeeting {
             let review = o.review_status.as_deref();
             let edited = o.is_user_edited || review == Some("approved");
             (!evidence.is_empty()).then(|| Outcome {
+                id: None,
                 owner: said(&o.owner),
                 due: said(&o.due_date).map(Due::Said),
                 done: action && o.is_done,

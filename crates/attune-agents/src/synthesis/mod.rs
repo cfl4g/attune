@@ -574,12 +574,16 @@ impl Worker {
         swift: Option<MeetingOutcomes>,
     ) -> Option<MeetingId> {
         let saved = self.store.update_outcomes(id, swift, |saved| {
-            let (mut kept, summaries) = saved
-                .map(|s| (s.the_persons(), s.summaries))
+            let (mut kept, prior_identities, summaries) = saved
+                .map(|s| (s.the_persons(), s.prior_identities(), s.summaries))
                 .unwrap_or_default();
             kept.extend(brief.kept.iter().cloned());
             Some(MeetingOutcomes {
-                brief: Brief { kept, ..brief },
+                brief: Brief {
+                    kept,
+                    prior_identities,
+                    ..brief
+                },
                 progress: Progress::Pending,
                 summaries,
             })
@@ -605,15 +609,17 @@ impl Worker {
         swift: Option<MeetingOutcomes>,
     ) -> Option<MeetingId> {
         let saved = self.store.update_outcomes(id, swift, |saved| {
-            let (mut brief, kept, summaries) = match saved {
+            let (mut brief, kept, prior_identities, summaries) = match saved {
                 Some(s) => {
                     let kept = s.the_persons();
-                    (s.brief, kept, s.summaries)
+                    let prior = s.prior_identities();
+                    (s.brief, kept, prior, s.summaries)
                 }
-                None => (fallback_brief, Vec::new(), Vec::new()),
+                None => (fallback_brief, Vec::new(), Vec::new(), Vec::new()),
             };
             brief.meeting_type = meeting_type;
             brief.kept = kept;
+            brief.prior_identities = prior_identities;
             Some(MeetingOutcomes {
                 brief,
                 progress: Progress::Pending,
@@ -794,6 +800,7 @@ impl Worker {
             Ok((written, summary)) => {
                 let brief = Brief {
                     kept: Vec::new(),
+                    prior_identities: Vec::new(),
                     ..brief
                 };
                 let format = brief.summary_format.clone();
@@ -1081,7 +1088,8 @@ impl Worker {
         let (written, summary) = match parts::split(source, self.model) {
             None => {
                 let reply = ask(outcomes::request(source, self.model))?;
-                let found = outcomes::decode(&reply.text, source).ok_or_else(not_json)?;
+                let mut found = outcomes::decode(&reply.text, source).ok_or_else(not_json)?;
+                attune_core::outcomes::carry_over_ids(&source.brief.prior_identities, &mut found);
                 // The person's outcomes stay, and the same ones found again
                 // are left out.
                 let written = Written {
@@ -1182,6 +1190,7 @@ impl Worker {
                 Err(error) => eprintln!("attune-synthesis: the outcomes were not merged: {error}"),
             }
         }
+        attune_core::outcomes::carry_over_ids(&source.brief.prior_identities, &mut found);
         let written = Written {
             outcomes: merge(&source.brief.kept, found),
             ..Written::default()

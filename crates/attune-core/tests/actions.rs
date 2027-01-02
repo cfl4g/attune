@@ -237,6 +237,8 @@ fn store_link_and_unlink_multiple_meetings() {
         meeting,
         meeting_title: title.into(),
         meeting_at: now,
+        outcome_ids: Vec::new(),
+        owner: None,
         evidence: vec![StreamTime::from_secs_f64(secs)],
         matched_titles: vec!["ship release notes".into()],
         linked_at: now,
@@ -279,4 +281,249 @@ fn store_link_and_unlink_multiple_meetings() {
         .unwrap();
     assert_eq!(unlinked.sources.len(), 1);
     assert_eq!(unlinked.sources[0].meeting, m2);
+}
+
+#[test]
+fn finding1_same_title_different_owner_and_disjoint_evidence_stay_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ActionStore::new(dir.path().join(actions::FOLDER));
+    let m1 = MeetingId::new();
+    let now = Timestamp::parse("2026-11-02T10:30:00Z").unwrap();
+    let day = Day::from_civil(2026, 11, 2).unwrap();
+
+    let make_item = |owner: &str, secs: f64| AcceptOutcome {
+        meeting: m1,
+        meeting_title: "Weekly sync".into(),
+        meeting_at: now,
+        meeting_day: day,
+        project: None,
+        outcome_id: None,
+        title: "Send the report".into(),
+        owner: Some(owner.into()),
+        due: None,
+        done: false,
+        sent_to_reminders: None,
+        evidence: vec![StreamTime::from_secs_f64(secs)],
+        matched_titles: vec![actions::normalize_title("Send the report")],
+        force_new: false,
+    };
+
+    let (first, created1) = store.accept(make_item("Ada", 10.0), now).unwrap();
+    let (second, created2) = store.accept(make_item("Ben", 90.0), now).unwrap();
+    assert!(created1);
+    assert!(
+        created2,
+        "distinct owner and disjoint evidence must create a second action"
+    );
+    assert_ne!(first.id, second.id);
+    assert_eq!(store.read().unwrap().len(), 2);
+
+    // Completing the first leaves the second open.
+    store
+        .edit(first.id, &ActionEdit::SetDone(true), now)
+        .unwrap();
+    let all = store.read().unwrap();
+    assert!(all.iter().find(|a| a.id == first.id).unwrap().done);
+    assert!(!all.iter().find(|a| a.id == second.id).unwrap().done);
+}
+
+#[test]
+fn finding2_reworded_regeneration_with_same_evidence_does_not_duplicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ActionStore::new(dir.path().join(actions::FOLDER));
+    let m1 = MeetingId::new();
+    let now = Timestamp::parse("2026-11-02T10:30:00Z").unwrap();
+    let day = Day::from_civil(2026, 11, 2).unwrap();
+
+    let first_item = AcceptOutcome {
+        meeting: m1,
+        meeting_title: "Planning".into(),
+        meeting_at: now,
+        meeting_day: day,
+        project: None,
+        outcome_id: None,
+        title: "Draft budget".into(),
+        owner: Some("Ada".into()),
+        due: None,
+        done: false,
+        sent_to_reminders: None,
+        evidence: vec![StreamTime::from_secs_f64(10.0)],
+        matched_titles: vec![actions::normalize_title("Draft budget")],
+        force_new: false,
+    };
+    let (first, created1) = store.accept(first_item, now).unwrap();
+    assert!(created1);
+    store
+        .edit(first.id, &ActionEdit::SetDone(true), now)
+        .unwrap();
+
+    // Regenerated with reworded title and identical evidence.
+    let reworded_outcome = Outcome::found(
+        OutcomeKind::ActionItem,
+        "Prepare the budget".into(),
+        Some("Ada".into()),
+        None,
+        vec![StreamTime::from_secs_f64(10.0)],
+    );
+    let all = store.read().unwrap();
+    assert_eq!(
+        actions::find_for_outcome(&all, m1, &reworded_outcome).map(|a| a.id),
+        Some(first.id),
+        "same evidence on 1-to-1 regeneration must resolve to the completed tracked action"
+    );
+
+    let reworded_accept = AcceptOutcome {
+        meeting: m1,
+        meeting_title: "Planning".into(),
+        meeting_at: now,
+        meeting_day: day,
+        project: None,
+        outcome_id: None,
+        title: "Prepare the budget".into(),
+        owner: Some("Ada".into()),
+        due: None,
+        done: false,
+        sent_to_reminders: None,
+        evidence: vec![StreamTime::from_secs_f64(10.0)],
+        matched_titles: vec![actions::normalize_title("Prepare the budget")],
+        force_new: false,
+    };
+    let (again, created2) = store.accept(reworded_accept, now).unwrap();
+    assert!(
+        !created2,
+        "reworded same-evidence outcome must not duplicate"
+    );
+    assert_eq!(again.id, first.id);
+    assert!(again.done);
+}
+
+#[test]
+fn finding3_delete_for_meeting_keeps_shared_actions_and_deletes_sole_source_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ActionStore::new(dir.path().join(actions::FOLDER));
+    let m1 = MeetingId::new();
+    let m2 = MeetingId::new();
+    let now = Timestamp::parse("2026-11-02T10:30:00Z").unwrap();
+    let day = Day::from_civil(2026, 11, 2).unwrap();
+
+    let accept_in = |meeting: MeetingId, title: &str, secs: f64| AcceptOutcome {
+        meeting,
+        meeting_title: "Meeting".into(),
+        meeting_at: now,
+        meeting_day: day,
+        project: None,
+        outcome_id: None,
+        title: title.into(),
+        owner: None,
+        due: None,
+        done: false,
+        sent_to_reminders: None,
+        evidence: vec![StreamTime::from_secs_f64(secs)],
+        matched_titles: vec![actions::normalize_title(title)],
+        force_new: false,
+    };
+
+    let (sole, _) = store
+        .accept(accept_in(m1, "Sole action", 5.0), now)
+        .unwrap();
+    let (shared, _) = store
+        .accept(accept_in(m1, "Shared action", 15.0), now)
+        .unwrap();
+    store
+        .edit(
+            shared.id,
+            &ActionEdit::LinkSource(ActionSource {
+                meeting: m2,
+                meeting_title: "Follow-up".into(),
+                meeting_at: now,
+                outcome_ids: Vec::new(),
+                owner: None,
+                evidence: vec![StreamTime::from_secs_f64(20.0)],
+                matched_titles: vec!["shared action".into()],
+                linked_at: now,
+            }),
+            now,
+        )
+        .unwrap();
+
+    let removed = store.delete_for_meeting(m1).unwrap();
+    assert_eq!(removed, 1, "only the sole-source action should be deleted");
+    let remaining = store.read().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, shared.id);
+    assert_ne!(remaining[0].id, sole.id);
+}
+
+#[test]
+fn finding4_trash_checks_actions_store_first_and_reports_post_trash_failure_clearly() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+
+    let lib = spawn_library(&meetings);
+    let snap = lib.publisher().latest();
+    let planning = snap.open(id(PLANNING)).unwrap().meeting;
+    let Progress::Written(written) = planning.progress.as_ref().unwrap() else {
+        panic!("Planning has written outcomes");
+    };
+    let outcome = written
+        .of_kind(&OutcomeKind::ActionItem)
+        .next()
+        .unwrap()
+        .clone();
+    let payload =
+        AcceptOutcome::from_meeting(&planning, &outcome, Day::from_civil(2026, 11, 2).unwrap());
+    lib.accept_action(payload);
+    lib.refresh_and_wait();
+    assert_eq!(lib.publisher().latest().actions.len(), 1);
+
+    // Part A: if actions.json is already unreadable, trashing with delete_actions=true
+    // must refuse BEFORE moving the meeting.
+    let actions_path = meetings.join(actions::FOLDER).join(actions::FILE);
+    let saved_actions = fs::read(&actions_path).unwrap();
+    fs::write(&actions_path, b"{damaged").unwrap();
+
+    let trash_into = trash_dir.clone();
+    let trash_normal: attune_core::store::Trash = Arc::new(move |folder: &Path| {
+        let name = folder.file_name().unwrap();
+        fs::rename(folder, trash_into.join(name))
+    });
+    lib.trash_with_actions(id(PLANNING), trash_normal, true);
+    lib.refresh_and_wait();
+    let snap = lib.publisher().latest();
+    assert!(
+        snap.meeting(id(PLANNING)).is_some(),
+        "meeting must NOT be moved to Trash when Actions store is already unusable"
+    );
+    assert!(snap.failed_edit.is_some());
+
+    // Restore valid actions.json for Part B.
+    fs::write(&actions_path, &saved_actions).unwrap();
+    lib.refresh_and_wait();
+
+    // Part B: failure AFTER a successful trash move (simulate store becoming unreadable
+    // right as the trash move completes).
+    let trash_into_b = trash_dir.clone();
+    let actions_path_b = actions_path.clone();
+    let trash_then_break: attune_core::store::Trash = Arc::new(move |folder: &Path| {
+        let name = folder.file_name().unwrap();
+        fs::rename(folder, trash_into_b.join(name))?;
+        fs::write(&actions_path_b, b"{broken after trash")?;
+        Ok(())
+    });
+    lib.trash_with_actions(id(PLANNING), trash_then_break, true);
+    lib.refresh_and_wait();
+    let snap = lib.publisher().latest();
+    assert!(snap.meeting(id(PLANNING)).is_none(), "meeting was trashed");
+    let failed = snap
+        .failed_edit
+        .as_ref()
+        .expect("partial failure must be reported");
+    assert!(
+        failed.reason.contains("moved to the Trash") && failed.reason.contains("Actions page"),
+        "partial failure must explain meeting moved to Trash, actions kept, and can be deleted from Actions page; got: {}",
+        failed.reason
+    );
 }

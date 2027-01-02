@@ -212,6 +212,7 @@ pub mod keys {
     /// Reminders), Accept, Link to existing action…, Remove, as `outcome-menu-<n>-item<i>`.
     pub const COPY_OUTCOMES: &str = "copy-outcomes";
     pub const ACCEPT_ALL_ACTIONS: &str = "accept-all-actions";
+    pub const ACCEPT_SKIPPED_NOTICE: &str = "accept-skipped-notice";
     pub const SEND_REMINDERS: &str = "send-reminders";
     pub const REMINDERS_NOTICE: &str = "reminders-notice";
     pub const OUTCOME_KIND: &str = "outcome-kind";
@@ -918,9 +919,10 @@ pub struct Ui {
     retitling: Option<(MeetingId, bool)>,
     /// Puts a meeting's package in the Trash; none offers no Move to Trash…
     trash: Option<attune_core::store::Trash>,
-    /// The meeting sent to the Trash, until the library lists it no more
-    /// or says why it stays, and the library's failed edit seen then.
-    trashing: Option<(MeetingId, u64)>,
+    /// The meeting sent to the Trash, its title before removal, and the
+    /// library's failed edit seen then, so the next publication knows whether
+    /// it went, stayed, or hit a partial failure deleting actions.
+    trashing: Option<(MeetingId, String, u64)>,
     /// Edit project…, Delete project… or Move to Trash…, while it shows.
     project_dialog: Option<project::ProjectDialog>,
     /// Map Meeting on a saved meeting no Live Map heard.

@@ -41,15 +41,41 @@
 //! megabyte. The history sits beside the outcomes' progress, not in it, so
 //! writing the outcomes again, which starts from pending, keeps it.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::date::{Day, Timestamp};
 use crate::meeting_types::MeetingType;
 pub use crate::summary_formats::SummaryFormat;
 use crate::time::StreamTime;
+
+/// Persistent identifier of one outcome within its meeting, so tracked actions
+/// and regenerated extractions refer to an outcome without depending on text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OutcomeId(pub Uuid);
+
+impl OutcomeId {
+    pub fn new() -> Self {
+        OutcomeId(Uuid::new_v4())
+    }
+}
+
+impl Default for OutcomeId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for OutcomeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// One of the four kinds every meeting has, or a kind the meeting's type
 /// looks for, by the name the type gives it.
@@ -161,6 +187,10 @@ impl From<&str> for Due {
 /// One thing the meeting came to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
+    /// Persistent identifier within this meeting. Absent in older saved
+    /// meetings written before outcome IDs existed, which still load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<OutcomeId>,
     pub kind: OutcomeKind,
     /// At most about 12 words, as the model wrote it.
     pub title: String,
@@ -243,6 +273,7 @@ impl Outcome {
         evidence: Vec<StreamTime>,
     ) -> Outcome {
         Outcome {
+            id: None,
             kind,
             title,
             owner,
@@ -255,6 +286,12 @@ impl Outcome {
             suggested_kind: None,
             sent_to_reminders: None,
         }
+    }
+
+    /// Gives this outcome persistent identifier `id`.
+    pub fn with_id(mut self, id: OutcomeId) -> Self {
+        self.id = Some(id);
+        self
     }
 
     /// The person made it, marked it done, removed it, rewrote it or sent
@@ -343,21 +380,198 @@ impl Outcome {
     }
 }
 
+/// Identity snapshot of a previously written outcome, kept in [`Brief`] while
+/// outcomes are written again so unambiguous one-to-one matches keep their
+/// [`OutcomeId`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutcomeIdentity {
+    pub id: OutcomeId,
+    pub kind: OutcomeKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<StreamTime>,
+}
+
+fn norm_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn norm_evidence(evidence: &[StreamTime]) -> Vec<StreamTime> {
+    let mut out = evidence.to_vec();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn ev_overlaps(a: &[StreamTime], b: &[StreamTime]) -> bool {
+    !a.is_empty() && !b.is_empty() && a.iter().any(|t| b.contains(t))
+}
+
+fn ev_disjoint(a: &[StreamTime], b: &[StreamTime]) -> bool {
+    !a.is_empty() && !b.is_empty() && !ev_overlaps(a, b)
+}
+
+fn owners_conflict(a: Option<&str>, b: Option<&str>) -> bool {
+    match (
+        a.map(norm_text).filter(|s| !s.is_empty()),
+        b.map(norm_text).filter(|s| !s.is_empty()),
+    ) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
+/// Assigns a fresh [`OutcomeId`] to every outcome in `outcomes` that lacks one.
+pub fn ensure_ids(outcomes: &mut [Outcome]) {
+    for outcome in outcomes {
+        if outcome.id.is_none() {
+            outcome.id = Some(OutcomeId::new());
+        }
+    }
+}
+
+/// Carries [`OutcomeId`]s from `prior` onto newly `extracted` outcomes only
+/// when the match is unambiguous and one-to-one, then assigns fresh IDs to
+/// every remaining outcome without one.
+///
+/// Pass 1 matches identical `(kind, normalized title, exact evidence)` with
+/// compatible owners when unique on both sides. Pass 2 matches reworded titles
+/// of the same kind on exact same non-empty evidence with compatible owners
+/// only when no other prior or extracted outcome of that kind shares any of
+/// those passages. Ambiguous cases (e.g. one passage yielding two outcomes, or
+/// only title / partial evidence agreeing) receive fresh IDs so they are never
+/// merged silently.
+pub fn carry_over_ids(prior: &[OutcomeIdentity], extracted: &mut [Outcome]) {
+    if prior.is_empty() {
+        ensure_ids(extracted);
+        return;
+    }
+    let p_norm: Vec<(String, Vec<StreamTime>)> = prior
+        .iter()
+        .map(|p| (norm_text(&p.title), norm_evidence(&p.evidence)))
+        .collect();
+    let e_norm: Vec<(String, Vec<StreamTime>)> = extracted
+        .iter()
+        .map(|e| (norm_text(&e.title), norm_evidence(&e.evidence)))
+        .collect();
+
+    let mut p_used = vec![false; prior.len()];
+    let mut e_used = vec![false; extracted.len()];
+
+    // Pre-mark outcomes that already carry a known prior ID.
+    for (ei, outcome) in extracted.iter().enumerate() {
+        if let Some(id) = outcome.id {
+            e_used[ei] = true;
+            if let Some(pi) = prior.iter().position(|p| p.id == id) {
+                p_used[pi] = true;
+            }
+        }
+    }
+
+    // Pass 1: exact (kind, title, evidence) with compatible owners, strictly 1-to-1.
+    let mut exact_pairs = Vec::new();
+    for pi in 0..prior.len() {
+        if p_used[pi] {
+            continue;
+        }
+        for ei in 0..extracted.len() {
+            if e_used[ei] {
+                continue;
+            }
+            if prior[pi].kind == extracted[ei].kind
+                && !p_norm[pi].0.is_empty()
+                && p_norm[pi].0 == e_norm[ei].0
+                && p_norm[pi].1 == e_norm[ei].1
+                && !owners_conflict(prior[pi].owner.as_deref(), extracted[ei].owner.as_deref())
+            {
+                exact_pairs.push((pi, ei));
+            }
+        }
+    }
+    for &(pi, ei) in &exact_pairs {
+        let p_deg = exact_pairs.iter().filter(|&&(p, _)| p == pi).count();
+        let e_deg = exact_pairs.iter().filter(|&&(_, e)| e == ei).count();
+        if p_deg == 1 && e_deg == 1 {
+            extracted[ei].id = Some(prior[pi].id);
+            p_used[pi] = true;
+            e_used[ei] = true;
+        }
+    }
+
+    // Pass 2: reworded title with exact same non-empty evidence and compatible
+    // owners, only when that evidence set is strictly 1-to-1 across the entire
+    // prior and extracted lists for that kind.
+    for pi in 0..prior.len() {
+        if p_used[pi] || p_norm[pi].1.is_empty() {
+            continue;
+        }
+        let kind = &prior[pi].kind;
+        let p_ev = &p_norm[pi].1;
+        let prior_touching = (0..prior.len())
+            .filter(|&k| prior[k].kind == *kind && ev_overlaps(&p_norm[k].1, p_ev))
+            .count();
+        if prior_touching != 1 {
+            continue;
+        }
+        let extracted_touching: Vec<usize> = (0..extracted.len())
+            .filter(|&k| extracted[k].kind == *kind && ev_overlaps(&e_norm[k].1, p_ev))
+            .collect();
+        if extracted_touching.len() != 1 {
+            continue;
+        }
+        let ei = extracted_touching[0];
+        if e_used[ei] {
+            continue;
+        }
+        if e_norm[ei].1 == *p_ev
+            && !owners_conflict(prior[pi].owner.as_deref(), extracted[ei].owner.as_deref())
+        {
+            extracted[ei].id = Some(prior[pi].id);
+            p_used[pi] = true;
+            e_used[ei] = true;
+        }
+    }
+
+    ensure_ids(extracted);
+}
+
 /// A new extraction merged into the outcomes saved before: the person's
 /// are kept ([`Outcome::is_the_persons`]),
-/// the model's untouched ones are replaced, and a new one whose kind and
-/// title match a kept one's (as the model wrote them or as the person did)
-/// is dropped.
+/// the model's untouched ones are replaced, and a new one that matches a kept
+/// one by [`OutcomeId`], or (for legacy outcomes without IDs) by kind, title
+/// and compatible evidence/owner, is dropped.
 pub fn merge(existing: &[Outcome], extracted: Vec<Outcome>) -> Vec<Outcome> {
     let kept: Vec<Outcome> = existing
         .iter()
         .filter(|o| o.is_the_persons())
         .cloned()
         .collect();
-    let keys: Vec<(OutcomeKind, String)> = kept.iter().flat_map(Outcome::keys).collect();
-    let new = extracted
+    let kept_ids: HashSet<OutcomeId> = kept.iter().filter_map(|o| o.id).collect();
+    let new: Vec<Outcome> = extracted
         .into_iter()
-        .filter(|o| !keys.contains(&(o.kind.clone(), o.title.to_lowercase())));
+        .filter(|o| {
+            if let Some(id) = o.id
+                && kept_ids.contains(&id)
+            {
+                return false;
+            }
+            let key = (o.kind.clone(), o.title.to_lowercase());
+            !kept.iter().any(|k| {
+                // If both carry distinct persistent IDs, never collapse them by title.
+                if k.id.is_some() && o.id.is_some() && k.id != o.id {
+                    return false;
+                }
+                k.keys().contains(&key)
+                    && !ev_disjoint(&k.evidence, &o.evidence)
+                    && !owners_conflict(k.owner.as_deref(), o.owner.as_deref())
+            })
+        })
+        .collect();
     kept.into_iter().chain(new).collect()
 }
 
@@ -488,6 +702,11 @@ pub struct Brief {
     /// they are among the outcomes then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<Outcome>,
+    /// Identities of the previously written outcomes while outcomes are written
+    /// again, so unambiguous one-to-one matches carry over their [`OutcomeId`].
+    /// Empty once written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prior_identities: Vec<OutcomeIdentity>,
     /// The format the summary is written in next, and is being written in
     /// while it differs from [`MeetingOutcomes::summary_format`]. Absent is
     /// Standard, as every summary was before formats.
@@ -725,6 +944,31 @@ impl MeetingOutcomes {
                 .collect(),
             Progress::Pending | Progress::Writing { .. } | Progress::Failed { .. } => {
                 self.brief.kept.clone()
+            }
+        }
+    }
+
+    /// Persistent identities of the outcomes written so far (including removed
+    /// ones so regeneration keeps recognizing them), to carry over on
+    /// regeneration when a new extraction matches unambiguously one-to-one.
+    pub fn prior_identities(&self) -> Vec<OutcomeIdentity> {
+        match &self.progress {
+            Progress::Written(written) => written
+                .outcomes
+                .iter()
+                .filter_map(|o| {
+                    let id = o.id?;
+                    Some(OutcomeIdentity {
+                        id,
+                        kind: o.suggested_kind.clone().unwrap_or_else(|| o.kind.clone()),
+                        title: o.suggested_title.clone().unwrap_or_else(|| o.title.clone()),
+                        owner: o.owner.clone(),
+                        evidence: o.evidence.clone(),
+                    })
+                })
+                .collect(),
+            Progress::Pending | Progress::Writing { .. } | Progress::Failed { .. } => {
+                self.brief.prior_identities.clone()
             }
         }
     }
@@ -1115,5 +1359,113 @@ mod tests {
                 ("Budget".to_string(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn carry_over_ids_preserves_unambiguous_one_to_one_and_splits_ambiguous() {
+        let id_budget = OutcomeId::new();
+        let id_report_a = OutcomeId::new();
+        let id_report_b = OutcomeId::new();
+        let id_split = OutcomeId::new();
+        let id_partial = OutcomeId::new();
+
+        let prior = vec![
+            OutcomeIdentity {
+                id: id_budget,
+                kind: OutcomeKind::ActionItem,
+                title: "Draft budget".into(),
+                owner: Some("Ada".into()),
+                evidence: vec![StreamTime::from_secs_f64(10.0)],
+            },
+            OutcomeIdentity {
+                id: id_report_a,
+                kind: OutcomeKind::ActionItem,
+                title: "Send the report".into(),
+                owner: Some("Ada".into()),
+                evidence: vec![StreamTime::from_secs_f64(20.0)],
+            },
+            OutcomeIdentity {
+                id: id_report_b,
+                kind: OutcomeKind::ActionItem,
+                title: "Send the report".into(),
+                owner: Some("Ben".into()),
+                evidence: vec![StreamTime::from_secs_f64(30.0)],
+            },
+            OutcomeIdentity {
+                id: id_split,
+                kind: OutcomeKind::ActionItem,
+                title: "Book venue and catering".into(),
+                owner: Some("Ada".into()),
+                evidence: vec![StreamTime::from_secs_f64(40.0)],
+            },
+            OutcomeIdentity {
+                id: id_partial,
+                kind: OutcomeKind::ActionItem,
+                title: "Review legal terms".into(),
+                owner: Some("Ben".into()),
+                evidence: vec![
+                    StreamTime::from_secs_f64(50.0),
+                    StreamTime::from_secs_f64(60.0),
+                ],
+            },
+        ];
+
+        let mut extracted = vec![
+            // Reworded title, identical 1-to-1 evidence -> carries over id_budget.
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Prepare the budget".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            ),
+            // Same title, distinct owners and evidence -> each keeps its own ID.
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Send the report".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(20.0)],
+            ),
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Send the report".into(),
+                Some("Ben".into()),
+                None,
+                vec![StreamTime::from_secs_f64(30.0)],
+            ),
+            // One passage split into two actions -> ambiguous, BOTH get fresh IDs.
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Book the venue".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(40.0)],
+            ),
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Book catering".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(40.0)],
+            ),
+            // Partial evidence only -> ambiguous, gets a fresh ID.
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Check contract wording".into(),
+                Some("Ben".into()),
+                None,
+                vec![StreamTime::from_secs_f64(50.0)],
+            ),
+        ];
+
+        carry_over_ids(&prior, &mut extracted);
+        assert_eq!(extracted[0].id, Some(id_budget));
+        assert_eq!(extracted[1].id, Some(id_report_a));
+        assert_eq!(extracted[2].id, Some(id_report_b));
+        assert!(extracted[3].id.is_some() && extracted[3].id != Some(id_split));
+        assert!(extracted[4].id.is_some() && extracted[4].id != Some(id_split));
+        assert_ne!(extracted[3].id, extracted[4].id);
+        assert!(extracted[5].id.is_some() && extracted[5].id != Some(id_partial));
     }
 }

@@ -42,15 +42,19 @@ pub(super) enum ProjectDialog {
     /// Delete project…: asks before deleting it.
     Delete(Project),
     /// Move to Trash…: asks before the meeting goes, by its title, disclosing
-    /// any linked tracked actions (kept by default, optionally deleted).
+    /// sole-source and shared tracked actions (all kept by default; only
+    /// sole-source actions can be permanently deleted).
     Trash {
         id: MeetingId,
         title: String,
-        linked_actions: usize,
+        sole_actions: usize,
+        shared_actions: usize,
         delete_actions: bool,
     },
     /// Move to Trash… refused: the meeting's title and why it stays.
     Refused { title: String, reason: String },
+    /// The meeting moved to Trash, but deleting its actions failed afterwards.
+    TrashPartial { title: String, reason: String },
 }
 
 /// Why a meeting is in use: what keeps it out of the Trash, and greys out
@@ -265,7 +269,9 @@ impl Ui {
             return;
         };
         let title = meeting.display_title().to_string();
-        let linked_actions = self.catalog.actions_for_meeting(id).len();
+        let linked = self.catalog.actions_for_meeting(id);
+        let sole_actions = linked.iter().filter(|a| a.is_sole_source(id)).count();
+        let shared_actions = linked.len() - sole_actions;
         self.project_dialog = Some(match self.in_use(id) {
             Some(in_use) => ProjectDialog::Refused {
                 title,
@@ -274,7 +280,8 @@ impl Ui {
             None => ProjectDialog::Trash {
                 id,
                 title,
-                linked_actions,
+                sole_actions,
+                shared_actions,
                 delete_actions: false,
             },
         });
@@ -291,7 +298,11 @@ impl Ui {
     /// leaves the sidebar, its project and search when it publishes.
     fn trash_meeting(&mut self) {
         let Some(ProjectDialog::Trash {
-            id, delete_actions, ..
+            id,
+            title,
+            sole_actions,
+            delete_actions,
+            ..
         }) = self.project_dialog.take()
         else {
             return;
@@ -301,39 +312,46 @@ impl Ui {
         }
         if let (Some(library), Some(trash)) = (&self.library, &self.trash) {
             let seen = self.catalog.failed_edit.as_ref().map_or(0, |f| f.edit);
-            library.trash_with_actions(id, trash.clone(), delete_actions);
-            self.trashing = Some((id, seen));
+            library.trash_with_actions(id, trash.clone(), delete_actions && sole_actions > 0);
+            self.trashing = Some((id, title, seen));
         }
     }
 
     /// After the library publishes: a meeting sent to the Trash and gone
-    /// leaves its page for New meeting; one that stays says why.
+    /// leaves its page for New meeting (reporting if action deletion failed
+    /// afterwards); one that stays says why.
     pub(super) fn trashed(&mut self) {
-        let Some((id, seen)) = self.trashing else {
+        let Some((id, title, seen)) = self.trashing.clone() else {
             return;
         };
+        let failed = self
+            .catalog
+            .failed_edit
+            .as_ref()
+            .filter(|f| f.edit > seen && f.meeting == Some(id))
+            .cloned();
         if self.catalog.meeting(id).is_none() {
             self.trashing = None;
             if self.page == Page::Meeting(id) {
                 self.page = Page::Live;
                 self.meeting = None;
             }
-        } else if let Some(failed) = self
-            .catalog
-            .failed_edit
-            .as_ref()
-            .filter(|f| f.edit > seen && f.meeting == Some(id))
-        {
+            if let Some(failed) = failed {
+                self.project_dialog = Some(ProjectDialog::TrashPartial {
+                    title,
+                    reason: capitalize_sentence(&failed.reason),
+                });
+            }
+        } else if let Some(failed) = failed {
             self.trashing = None;
             let title = self
                 .catalog
                 .meeting(id)
-                .map_or_else(String::new, |m| m.display_title().to_string());
-            let mut reason = failed.reason.clone();
-            if let Some(first) = reason.get(..1) {
-                reason = format!("{}{}.", first.to_uppercase(), &reason[1..]);
-            }
-            self.project_dialog = Some(ProjectDialog::Refused { title, reason });
+                .map_or(title, |m| m.display_title().to_string());
+            self.project_dialog = Some(ProjectDialog::Refused {
+                title,
+                reason: capitalize_sentence(&failed.reason),
+            });
             // Its dialog says why; the page need not say it again.
             if let Some(page) = self.meeting.as_mut().filter(|page| page.id == id) {
                 page.notice = None;
@@ -557,11 +575,13 @@ fn build_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
         .build(p.k, layer),
         Some(ProjectDialog::Trash {
             title,
-            linked_actions,
+            sole_actions,
+            shared_actions,
             delete_actions,
             ..
         }) => {
-            let linked = *linked_actions;
+            let sole = *sole_actions;
+            let shared = *shared_actions;
             let delete_checked = *delete_actions;
             let mut body = col().w_full().px(16.0).gap(10.0).child(
                 text("Its recording, transcript, notes and summary go to the Trash together.")
@@ -570,47 +590,85 @@ fn build_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
                     .color(p.muted())
                     .wrap(),
             );
-            if linked > 0 {
-                let note = if linked == 1 {
-                    "1 tracked action links to this meeting and stays in Actions.".to_string()
-                } else {
-                    format!("{linked} tracked actions link to this meeting and stay in Actions.")
+            if sole > 0 || shared > 0 {
+                let note = match (sole, shared) {
+                    (0, 1) => {
+                        "1 tracked action also links to another meeting and stays in Actions."
+                            .to_string()
+                    }
+                    (0, s) => format!(
+                        "{s} tracked actions also link to other meetings and stay in Actions."
+                    ),
+                    (1, 0) => {
+                        "1 tracked action links only to this meeting and stays in Actions by default."
+                            .to_string()
+                    }
+                    (n, 0) => format!(
+                        "{n} tracked actions link only to this meeting and stay in Actions by default."
+                    ),
+                    (n, s) => {
+                        let sole_part = if n == 1 {
+                            "1 tracked action links only to this meeting".to_string()
+                        } else {
+                            format!("{n} tracked actions link only to this meeting")
+                        };
+                        let shared_part = if s == 1 {
+                            "1 also links to another meeting".to_string()
+                        } else {
+                            format!("{s} also link to other meetings")
+                        };
+                        format!(
+                            "{sole_part}; {shared_part}. All stay in Actions by default."
+                        )
+                    }
                 };
-                let checkbox_label = if linked == 1 {
-                    "Also delete 1 tracked action".to_string()
-                } else {
-                    format!("Also delete {linked} tracked actions")
+                body = body.child(
+                    text(note)
+                        .key(keys::TRASH_ACTIONS_NOTE)
+                        .font(p.k.ty.ui)
+                        .color(p.text())
+                        .wrap(),
+                );
+            }
+            if sole > 0 {
+                let checkbox_label = match (sole, shared) {
+                    (1, 0) => {
+                        "Also permanently delete 1 tracked action (can't be restored with the meeting)"
+                            .to_string()
+                    }
+                    (n, 0) => format!(
+                        "Also permanently delete {n} tracked actions (can't be restored with the meeting)"
+                    ),
+                    (1, _) => {
+                        "Also permanently delete the 1 tracked action linked only to this meeting (can't be restored with the meeting)"
+                            .to_string()
+                    }
+                    (n, _) => format!(
+                        "Also permanently delete the {n} tracked actions linked only to this meeting (can't be restored with the meeting)"
+                    ),
                 };
-                body = body
-                    .child(
-                        text(note)
-                            .key(keys::TRASH_ACTIONS_NOTE)
-                            .font(p.k.ty.ui)
-                            .color(p.text())
-                            .wrap(),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(8.0)
-                            .center_y()
-                            .child(
-                                Checkbox::new(delete_checked)
-                                    .on_toggle(|ui: &mut Ui| ui.toggle_trash_delete_actions())
-                                    .build(p.k)
-                                    .label(checkbox_label.clone())
-                                    .key(keys::TRASH_DELETE_ACTIONS),
-                            )
-                            .child(
-                                text(checkbox_label)
-                                    .font(p.k.ty.ui)
-                                    .color(p.text())
-                                    .wrap()
-                                    .grow(1.0)
-                                    .shrink()
-                                    .a11y_hidden(),
-                            ),
-                    );
+                body = body.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            Checkbox::new(delete_checked)
+                                .on_toggle(|ui: &mut Ui| ui.toggle_trash_delete_actions())
+                                .build(p.k)
+                                .label(checkbox_label.clone())
+                                .key(keys::TRASH_DELETE_ACTIONS)
+                                .mt(2.0),
+                        )
+                        .child(
+                            text(checkbox_label)
+                                .font(p.k.ty.ui)
+                                .color(p.text())
+                                .wrap()
+                                .grow(1.0)
+                                .shrink()
+                                .a11y_hidden(),
+                        ),
+                );
             }
             Dialog::new(
                 keys::TRASH_DIALOG,
@@ -636,6 +694,39 @@ fn build_dialog(ui: &Ui, p: Paint, layer: &mut Vec<El>) {
         Some(ProjectDialog::Refused { title, reason }) => Dialog::new(
             keys::TRASH_DIALOG,
             format!("\u{201C}{title}\u{201D} stays where it is"),
+        )
+        .open(true)
+        .fit()
+        .width(420.0)
+        .on_close(|ui: &mut Ui| ui.close_project_dialog())
+        .child(
+            text(reason.clone())
+                .key("trash-detail")
+                .font(p.k.ty.ui)
+                .color(p.muted())
+                .wrap()
+                .px(16.0),
+        )
+        .child(
+            row()
+                .w_full()
+                .padding(16.0)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(
+                    Button::new("OK")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .on_press(|ui: &mut Ui| ui.close_project_dialog())
+                        .build(p.k)
+                        .pressable()
+                        .key(keys::TRASH_OK),
+                ),
+        )
+        .build(p.k, layer),
+        Some(ProjectDialog::TrashPartial { title, reason }) => Dialog::new(
+            keys::TRASH_DIALOG,
+            format!("\u{201C}{title}\u{201D} moved to the Trash"),
         )
         .open(true)
         .fit()
@@ -837,4 +928,12 @@ fn footer(p: Paint, action: El) -> El {
                 .key(keys::PROJECT_CANCEL),
         )
         .child(action)
+}
+
+fn capitalize_sentence(text: &str) -> String {
+    let mut reason = text.trim_end_matches('.').to_string();
+    if let Some(first) = reason.get(..1) {
+        reason = format!("{}{}.", first.to_uppercase(), &reason[1..]);
+    }
+    reason
 }

@@ -44,7 +44,8 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::actions::{
-    self, AcceptOutcome, ActionEdit, ActionId, ActionSource, NewAction, TrackedAction,
+    self, AcceptOutcome, ActionEdit, ActionId, ActionSource, MeetingResolution, NewAction,
+    OutcomeResolution, TrackedAction,
 };
 use crate::clock::Clock;
 use crate::correction::TranscriptEdit;
@@ -52,7 +53,8 @@ use crate::date::Timestamp;
 use crate::meeting::{Origin, SavedMeeting, Status};
 use crate::notes::{Note, NoteEdit};
 use crate::outcomes::{
-    MeetingOutcomes, Outcome, OutcomeEdit, OutcomeKind, Progress, SectionBody, SummaryEdit,
+    MeetingOutcomes, Outcome, OutcomeEdit, OutcomeId, OutcomeKind, Progress, SectionBody,
+    SummaryEdit,
 };
 use crate::projects;
 pub use crate::projects::Project;
@@ -328,13 +330,41 @@ impl LibrarySnapshot {
         self.actions.iter().find(|a| a.id == id)
     }
 
-    /// The tracked action corresponding to an extracted `outcome` in `meeting`.
+    /// The tracked action corresponding unambiguously to an extracted `outcome`
+    /// in `meeting`.
     pub fn tracked_action_for(
         &self,
         meeting: MeetingId,
         outcome: &Outcome,
     ) -> Option<&TrackedAction> {
-        actions::find_for_outcome(&self.actions, meeting, outcome)
+        let resolution = match self.index.get(&meeting) {
+            Some(entry) => {
+                self.resolve_meeting_actions(&entry.meeting, std::slice::from_ref(outcome))
+            }
+            None => actions::resolve_meeting_outcomes(
+                &self.actions,
+                meeting,
+                std::slice::from_ref(outcome),
+                |s| s.to_string(),
+            ),
+        };
+        match resolution.outcomes.into_iter().next() {
+            Some(OutcomeResolution::Tracked(action)) => Some(action),
+            _ => None,
+        }
+    }
+
+    /// Resolves every extracted action item in `meeting` against tracked
+    /// actions, distinguishing unambiguous matches, ambiguous overlaps,
+    /// untracked items, and tracked actions no longer mentioned in `extracted`.
+    pub fn resolve_meeting_actions(
+        &self,
+        meeting: &SavedMeeting,
+        extracted: &[Outcome],
+    ) -> MeetingResolution<'_> {
+        actions::resolve_meeting_outcomes(&self.actions, meeting.id, extracted, |text| {
+            with_names(text, |s| meeting.speaker_name(Some(s)))
+        })
     }
 
     /// Every tracked action linked to `meeting`.
@@ -342,6 +372,15 @@ impl LibrarySnapshot {
         self.actions
             .iter()
             .filter(|a| a.has_meeting(meeting))
+            .collect()
+    }
+
+    /// Tracked actions whose sole source is `meeting` (not linked to any other
+    /// meeting).
+    pub fn sole_source_actions_for_meeting(&self, meeting: MeetingId) -> Vec<&TrackedAction> {
+        self.actions
+            .iter()
+            .filter(|a| a.is_sole_source(meeting))
             .collect()
     }
 
@@ -401,23 +440,35 @@ impl LibrarySnapshot {
         let mut items = Vec::new();
         let mut tracked_ids = Vec::new();
         let mut seen_tracked = HashSet::new();
-        if let Some(Progress::Written(written)) = &previous.progress {
-            for outcome in written
+        let extracted: Vec<Outcome> = match &previous.progress {
+            Some(Progress::Written(written)) => written
                 .shown()
                 .filter(|o| o.kind == OutcomeKind::ActionItem)
-            {
-                if let Some(tracked) = self.tracked_action_for(previous.id, outcome) {
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        let resolution = self.resolve_meeting_actions(&previous, &extracted);
+        for (outcome, res) in extracted.into_iter().zip(resolution.outcomes) {
+            match res {
+                OutcomeResolution::Tracked(tracked) => {
                     if seen_tracked.insert(tracked.id) && !tracked.done {
                         items.push(tracked.as_outcome_for(previous.id));
                         tracked_ids.push(Some(tracked.id));
                     }
-                } else if !outcome.done {
-                    items.push(outcome.clone());
-                    tracked_ids.push(None);
                 }
+                OutcomeResolution::Untracked => {
+                    if !outcome.done {
+                        items.push(outcome);
+                        tracked_ids.push(None);
+                    }
+                }
+                // Ambiguous overlaps are not auto-merged or carried over as
+                // duplicates; any open tracked candidate is added below.
+                OutcomeResolution::Ambiguous(_) => {}
             }
         }
-        for tracked in self.actions_for_meeting(previous.id) {
+        for tracked in resolution.unmatched_tracked {
             if !tracked.done && seen_tracked.insert(tracked.id) {
                 items.push(tracked.as_outcome_for(previous.id));
                 tracked_ids.push(Some(tracked.id));
@@ -1039,24 +1090,69 @@ impl Library {
                                 let saved = store.actions().add(new, now).map(|_| ());
                                 failed = failure(edits, None, saved);
                             }
-                            Ok(Request::AcceptAction(item)) => {
+                            Ok(Request::AcceptAction(mut item)) => {
                                 let now = Timestamp::from_system(clock.wall());
                                 edits += 1;
                                 let meeting = item.meeting;
-                                let saved = store.actions().accept(item, now).map(|_| ());
+                                let saved = store.actions().check_writable().and_then(|()| {
+                                    if item.outcome_id.is_none() {
+                                        item.outcome_id = stamp_outcome_id(
+                                            &store,
+                                            meeting,
+                                            &item.matched_titles,
+                                            &item.evidence,
+                                            item.owner.as_deref(),
+                                        );
+                                    }
+                                    store.actions().accept(item, now).map(|_| ())
+                                });
                                 failed = failure(edits, Some(meeting), saved);
                             }
-                            Ok(Request::AcceptAllActions(items)) => {
+                            Ok(Request::AcceptAllActions(mut items)) => {
                                 let now = Timestamp::from_system(clock.wall());
                                 edits += 1;
                                 let meeting = items.first().map(|i| i.meeting);
-                                let saved = store.actions().accept_all(items, now).map(|_| ());
+                                let saved = store.actions().check_writable().and_then(|()| {
+                                    for item in &mut items {
+                                        if item.outcome_id.is_none() {
+                                            item.outcome_id = stamp_outcome_id(
+                                                &store,
+                                                item.meeting,
+                                                &item.matched_titles,
+                                                &item.evidence,
+                                                item.owner.as_deref(),
+                                            );
+                                        }
+                                    }
+                                    store.actions().accept_all(items, now).map(|_| ())
+                                });
                                 failed = failure(edits, meeting, saved);
                             }
                             Ok(Request::EditAction(id, edit)) => {
                                 let now = Timestamp::from_system(clock.wall());
                                 edits += 1;
-                                let saved = store.actions().edit(id, &edit, now).map(|_| ());
+                                let saved = match edit {
+                                    ActionEdit::LinkSource(mut source) => {
+                                        store.actions().check_writable().and_then(|()| {
+                                            if source.outcome_ids.is_empty()
+                                                && let Some(oid) = stamp_outcome_id(
+                                                    &store,
+                                                    source.meeting,
+                                                    &source.matched_titles,
+                                                    &source.evidence,
+                                                    source.owner.as_deref(),
+                                                )
+                                            {
+                                                source.outcome_ids.push(oid);
+                                            }
+                                            store
+                                                .actions()
+                                                .edit(id, &ActionEdit::LinkSource(source), now)
+                                                .map(|_| ())
+                                        })
+                                    }
+                                    other => store.actions().edit(id, &other, now).map(|_| ()),
+                                };
                                 failed = failure(edits, None, saved);
                             }
                             Ok(Request::DeleteAction(id)) => {
@@ -1066,14 +1162,31 @@ impl Library {
                             }
                             Ok(Request::Trash(meeting, trash, delete_actions)) => {
                                 edits += 1;
-                                let moved = store.trash(meeting, trash.as_ref()).and_then(|()| {
-                                    if delete_actions {
-                                        store.actions().delete_for_meeting(meeting).map(|_| ())
-                                    } else {
-                                        Ok(())
+                                let result: Result<(), String> = if delete_actions {
+                                    match store.actions().check_writable() {
+                                        Err(error) => Err(format!(
+                                            "could not update Actions before moving the meeting ({error}); the meeting and its actions were kept"
+                                        )),
+                                        Ok(()) => match store.trash(meeting, trash.as_ref()) {
+                                            Err(error) => Err(error.to_string()),
+                                            Ok(()) => {
+                                                match store.actions().delete_for_meeting(meeting) {
+                                                    Ok(_) => Ok(()),
+                                                    Err(error) => Err(format!(
+                                                        "the meeting was moved to the Trash, but its tracked actions could not be deleted ({error}). The actions were kept and can be deleted from the Actions page"
+                                                    )),
+                                                }
+                                            }
+                                        },
                                     }
+                                } else {
+                                    store.trash(meeting, trash.as_ref()).map_err(|e| e.to_string())
+                                };
+                                failed = result.err().map(|reason| FailedEdit {
+                                    edit: edits,
+                                    meeting: Some(meeting),
+                                    reason,
                                 });
-                                failed = failure(edits, Some(meeting), moved);
                             }
                             Ok(Request::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
                             Err(RecvTimeoutError::Timeout) => break,
@@ -1342,5 +1455,95 @@ impl Library {
     pub fn correct(&self, meeting: MeetingId, edit: TranscriptEdit) {
         // A stopped library corrects nothing; the meeting stays as it was.
         self.requests.send(Request::Correct(meeting, edit)).ok();
+    }
+}
+
+/// Best-effort: for an Attune meeting package whose `outcomes.json` was saved
+/// before persistent [`OutcomeId`]s existed, stamps a fresh [`OutcomeId`] onto
+/// the matching outcome (identified by title + exact evidence + compatible
+/// owner) so future display and edits never depend on text matching. Never
+/// writes to a read-only Swift meeting.
+fn stamp_outcome_id(
+    store: &MeetingStore,
+    meeting: MeetingId,
+    matched_titles: &[String],
+    evidence: &[StreamTime],
+    owner: Option<&str>,
+) -> Option<OutcomeId> {
+    if !store.folder(meeting).join(store::DOCUMENT).is_file() {
+        return None;
+    }
+    let speaker_names = store
+        .read(meeting)
+        .ok()
+        .flatten()
+        .map(|doc| doc.speaker_names)
+        .unwrap_or_default();
+    let resolve = |text: &str| {
+        with_names(text, |s| {
+            speaker_names.get(&s).cloned().unwrap_or_else(|| match s {
+                crate::transcript::SpeakerId::YOU => "You".into(),
+                crate::transcript::SpeakerId(n) => format!("Speaker {}", n + 1),
+            })
+        })
+    };
+    let mut norm_ev = evidence.to_vec();
+    norm_ev.sort();
+    norm_ev.dedup();
+    let owner_norm = owner
+        .map(actions::normalize_title)
+        .filter(|s| !s.is_empty());
+    let mut stamped = None;
+    let saved = store.update_outcomes(meeting, None, |outcomes| {
+        let mut outcomes = outcomes?;
+        let Progress::Written(written) = &mut outcomes.progress else {
+            return None;
+        };
+        let target = written.outcomes.iter_mut().find(|o| {
+            if o.removed || o.kind != OutcomeKind::ActionItem {
+                return false;
+            }
+            let mut o_ev = o.evidence.clone();
+            o_ev.sort();
+            o_ev.dedup();
+            if o_ev != norm_ev {
+                return false;
+            }
+            let resolved_title = actions::normalize_title(&resolve(&o.title));
+            let title_hit = matched_titles.iter().any(|t| {
+                *t == actions::normalize_title(&o.title)
+                    || *t == resolved_title
+                    || o.suggested_title
+                        .as_deref()
+                        .is_some_and(|s| *t == actions::normalize_title(s))
+            });
+            if !title_hit {
+                return false;
+            }
+            let o_owner_norm = o
+                .owner
+                .as_deref()
+                .map(resolve)
+                .map(|s| actions::normalize_title(&s))
+                .filter(|s| !s.is_empty());
+            if let (Some(a), Some(b)) = (owner_norm.as_deref(), o_owner_norm.as_deref())
+                && a != b
+            {
+                return false;
+            }
+            true
+        })?;
+        if let Some(existing) = target.id {
+            stamped = Some(existing);
+            return None;
+        }
+        let id = OutcomeId::new();
+        target.id = Some(id);
+        stamped = Some(id);
+        Some(outcomes)
+    });
+    match saved {
+        Ok(_) => stamped,
+        Err(_) => None,
     }
 }
