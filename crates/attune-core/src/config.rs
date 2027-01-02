@@ -108,10 +108,27 @@ impl Config {
     }
 }
 
-/// Whether `name` is set to anything but an empty string, for test-harness
-/// switches such as [`UPDATE_GOLDENS`].
+/// Whether `name` is enabled in the environment, for test-harness switches
+/// such as [`UPDATE_GOLDENS`] and [`REQUIRE_MODEL`]. Unset, empty, `"0"`,
+/// `"false"`, `"no"`, and `"off"` (ASCII case-insensitive, ignoring
+/// surrounding whitespace) are off; any other value is on.
 pub fn flag(name: &str) -> bool {
-    value(name).is_some()
+    flag_enabled(value(name).as_deref())
+}
+
+fn flag_enabled(value: Option<&std::ffi::OsStr>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    let Some(text) = value.to_str() else {
+        return !value.is_empty();
+    };
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && !matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        )
 }
 
 #[allow(
@@ -120,4 +137,23 @@ pub fn flag(name: &str) -> bool {
 )]
 fn value(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn flag_treats_unset_empty_and_falsy_values_as_off() {
+        assert!(!flag_enabled(None));
+        for off in [
+            "", "   ", "0", " 0 ", "false", "FALSE", "False", "no", "NO", "off", "Off",
+        ] {
+            assert!(!flag_enabled(Some(OsStr::new(off))), "{off:?} must be off");
+        }
+        for on in ["1", " 1 ", "true", "TRUE", "yes", "on", "anything"] {
+            assert!(flag_enabled(Some(OsStr::new(on))), "{on:?} must be on");
+        }
+    }
 }
