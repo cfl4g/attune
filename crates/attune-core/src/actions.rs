@@ -401,6 +401,17 @@ fn owners_conflict(a: Option<&str>, b: Option<&str>) -> bool {
     }
 }
 
+/// True when both sides carry persistent [`OutcomeId`]s and they disagree.
+fn outcome_id_conflicts(a: Option<OutcomeId>, b: Option<OutcomeId>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a != b)
+}
+
+/// True when `outcome_id` is present and `source_ids` is non-empty without
+/// containing `outcome_id`.
+fn source_ids_conflict(outcome_id: Option<OutcomeId>, source_ids: &[OutcomeId]) -> bool {
+    matches!(outcome_id, Some(id) if !source_ids.is_empty() && !source_ids.contains(&id))
+}
+
 /// Resolves every extracted action item in `meeting` against `actions`.
 ///
 /// 1. Matches persistent [`OutcomeId`]s directly (no text matching).
@@ -493,7 +504,8 @@ pub fn resolve_meeting_outcomes<'a>(
                 continue;
             }
             let (_, source) = meeting_actions[ti];
-            if source.matches_titles(&e_titles[ei])
+            if !source_ids_conflict(extracted[ei].id, &source.outcome_ids)
+                && source.matches_titles(&e_titles[ei])
                 && e_ev[ei] == t_ev[ti]
                 && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
             {
@@ -532,7 +544,8 @@ pub fn resolve_meeting_outcomes<'a>(
         if t_matched[ti] {
             continue;
         }
-        if e_ev[ei] == t_ev[ti]
+        if !source_ids_conflict(extracted[ei].id, &meeting_actions[ti].1.outcome_ids)
+            && e_ev[ei] == t_ev[ti]
             && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
         {
             // Never match on evidence alone if either side's title matches a
@@ -694,7 +707,8 @@ pub fn resolve_meeting_dismissals<'a>(
             if d_used[di] {
                 continue;
             }
-            if meeting_dismissed[di].matches_titles(&e_titles[ei])
+            if !outcome_id_conflicts(extracted[ei].id, meeting_dismissed[di].outcome_id)
+                && meeting_dismissed[di].matches_titles(&e_titles[ei])
                 && e_ev[ei] == d_ev[di]
                 && !owners_conflict(e_owners[ei].as_deref(), d_owners[di].as_deref())
             {
@@ -738,7 +752,8 @@ pub fn resolve_meeting_dismissals<'a>(
         if d_used[di] {
             continue;
         }
-        if e_ev[ei] == d_ev[di]
+        if !outcome_id_conflicts(extracted[ei].id, meeting_dismissed[di].outcome_id)
+            && e_ev[ei] == d_ev[di]
             && !owners_conflict(e_owners[ei].as_deref(), d_owners[di].as_deref())
         {
             let extracted_title_matches_other = (0..meeting_dismissed.len())
@@ -1120,11 +1135,14 @@ impl ActionStore {
             let owner = clean_owner(item.owner);
 
             if let Some(existing) = file.dismissed.iter_mut().find(|d| {
-                d.meeting == item.meeting
-                    && ((item.outcome_id.is_some() && d.outcome_id == item.outcome_id)
-                        || (d.matches_titles(&titles)
-                            && sorted_evidence(&d.evidence) == ev
-                            && !owners_conflict(owner.as_deref(), d.owner.as_deref())))
+                if d.meeting != item.meeting || outcome_id_conflicts(item.outcome_id, d.outcome_id)
+                {
+                    return false;
+                }
+                (item.outcome_id.is_some() && d.outcome_id == item.outcome_id)
+                    || (d.matches_titles(&titles)
+                        && sorted_evidence(&d.evidence) == ev
+                        && !owners_conflict(owner.as_deref(), d.owner.as_deref()))
             }) {
                 // Keep the latest ID so a duplicate click's Undo button still
                 // targets the record on disk cleanly.
@@ -1352,6 +1370,9 @@ fn prune_dismissed_for_source(
     let before = dismissed.len();
     dismissed.retain(|d| {
         if d.meeting != source.meeting {
+            return true;
+        }
+        if source_ids_conflict(d.outcome_id, &source.outcome_ids) {
             return true;
         }
         if let Some(did) = d.outcome_id
@@ -2359,5 +2380,148 @@ mod tests {
             s.to_string()
         });
         assert_eq!(res[0].map(|d| d.id), Some(d2.id));
+    }
+
+    #[test]
+    fn distinct_outcome_ids_with_identical_fields_stay_independent_on_dismiss_reload_undo_accept_and_link()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(FOLDER);
+        let store = ActionStore::new(&folder);
+        let m1 = MeetingId::new();
+        let m2 = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        let id_a = OutcomeId::new();
+        let id_b = OutcomeId::new();
+
+        // Two distinct outcomes in one meeting with different persistent IDs
+        // but identical title, evidence, and owner.
+        let outcome_a = Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Send the report".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(10.0)],
+        )
+        .with_id(id_a);
+        let outcome_b = Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Send the report".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(10.0)],
+        )
+        .with_id(id_b);
+
+        // 1. Dismiss A, then dismiss B: must keep two separate dismissal records.
+        let mut dismiss_a = sample_dismiss(m1, "Send the report", 10.0);
+        dismiss_a.outcome_id = Some(id_a);
+        let dismiss_a_id = dismiss_a.id;
+        let (_, created_a) = store.dismiss(dismiss_a, now).unwrap();
+        assert!(created_a);
+
+        let mut dismiss_b = sample_dismiss(m1, "Send the report", 10.0);
+        dismiss_b.outcome_id = Some(id_b);
+        let dismiss_b_id = dismiss_b.id;
+        let (saved_b, created_b) = store.dismiss(dismiss_b, now).unwrap();
+        assert!(
+            created_b,
+            "dismissing B with a different OutcomeId must create a new record, not collapse onto A"
+        );
+        assert_eq!(saved_b.id, dismiss_b_id);
+        assert_eq!(saved_b.outcome_id, Some(id_b));
+
+        // 2. Reload from disk: both A and B are dismissed and stay hidden.
+        let reloaded = ActionStore::new(&folder);
+        let data = reloaded.read_all().unwrap();
+        assert_eq!(data.dismissed.len(), 2);
+        let res_both = resolve_meeting_dismissals(
+            &data.actions,
+            &data.dismissed,
+            m1,
+            &[outcome_a.clone(), outcome_b.clone()],
+            |s| s.to_string(),
+        );
+        assert_eq!(res_both[0].map(|d| d.id), Some(dismiss_a_id));
+        assert_eq!(res_both[1].map(|d| d.id), Some(dismiss_b_id));
+
+        // 3. Undo B: B becomes visible again while A stays hidden.
+        assert!(reloaded.undismiss(dismiss_b_id).unwrap());
+        let after_undo = reloaded.read_all().unwrap();
+        assert_eq!(after_undo.dismissed.len(), 1);
+        assert_eq!(after_undo.dismissed[0].id, dismiss_a_id);
+        assert_eq!(after_undo.dismissed[0].outcome_id, Some(id_a));
+
+        let res_after_undo = resolve_meeting_dismissals(
+            &after_undo.actions,
+            &after_undo.dismissed,
+            m1,
+            &[outcome_a.clone(), outcome_b.clone()],
+            |s| s.to_string(),
+        );
+        assert_eq!(res_after_undo[0].map(|d| d.id), Some(dismiss_a_id));
+        assert_eq!(res_after_undo[1], None);
+
+        // Even if A is absent from extracted, A's dismissal must never suppress B (conflicting IDs).
+        let res_only_b = resolve_meeting_dismissals(
+            &after_undo.actions,
+            &after_undo.dismissed,
+            m1,
+            std::slice::from_ref(&outcome_b),
+            |s| s.to_string(),
+        );
+        assert_eq!(
+            res_only_b[0], None,
+            "dismissal with OutcomeId A must not suppress outcome with OutcomeId B"
+        );
+
+        // 4. Linking B to another tracked action must NOT prune A's dismissal.
+        let (other_action, _) = reloaded
+            .accept(sample_accept(m2, "Unrelated action", 50.0), now)
+            .unwrap();
+        reloaded
+            .edit(
+                other_action.id,
+                &ActionEdit::LinkSource(ActionSource {
+                    meeting: m1,
+                    meeting_title: "Planning".into(),
+                    meeting_at: now,
+                    outcome_ids: vec![id_b],
+                    owner: Some("Grace".into()),
+                    evidence: vec![StreamTime::from_secs_f64(10.0)],
+                    matched_titles: vec!["send the report".into()],
+                    linked_at: now,
+                }),
+                now,
+            )
+            .unwrap();
+        let after_link = reloaded.read_all().unwrap();
+        assert_eq!(
+            after_link.dismissed.len(),
+            1,
+            "linking outcome B must not prune outcome A's dismissal"
+        );
+        assert_eq!(after_link.dismissed[0].outcome_id, Some(id_a));
+
+        // 5. Accepting A (even without force_new) must not collapse onto the action linked to B,
+        //    and resolve_meeting_outcomes must not auto-match A(id_a) onto B(id_b).
+        let only_a_res = resolve_meeting_outcomes(
+            &after_link.actions,
+            m1,
+            std::slice::from_ref(&outcome_a),
+            |s| s.to_string(),
+        );
+        assert!(
+            !matches!(only_a_res.outcomes[0], OutcomeResolution::Tracked(_)),
+            "outcome A(id_a) must not auto-match tracked source with conflicting id_b"
+        );
+        let mut accept_a = sample_accept(m1, "Send the report", 10.0);
+        accept_a.outcome_id = Some(id_a);
+        let (tracked_a, created_tracked_a) = reloaded.accept(accept_a, now).unwrap();
+        assert!(created_tracked_a);
+        assert_ne!(tracked_a.id, other_action.id);
+        // Accepting A prunes A's dismissal cleanly.
+        assert!(reloaded.read_all().unwrap().dismissed.is_empty());
     }
 }
