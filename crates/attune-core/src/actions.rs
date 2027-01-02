@@ -36,7 +36,13 @@ pub const FILE: &str = "actions.json";
 /// Format identifier recorded in every `actions.json`.
 pub const FORMAT: &str = "attune-rs actions";
 /// Current format version written by this build.
-pub const VERSION: u32 = 1;
+/// - 1: tracked actions (`actions`).
+/// - 2: adds `dismissed` review items (`DismissedOutcome`). Written as version
+///   1 while `dismissed` is empty (identical to v1 on disk) and version 2 once
+///   any dismissal is present, so older builds (such as 0.0.12, which ignore
+///   unknown fields in version 1) refuse to overwrite version 2 and never
+///   silently drop dismissed items.
+pub const VERSION: u32 = 2;
 
 /// Serializes writes to the actions store within this process.
 static ACTIONS_WRITE: Mutex<()> = Mutex::new(());
@@ -62,6 +68,112 @@ impl fmt::Display for ActionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
+}
+
+/// Stable identifier of one dismissed review item, used for undo and restore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DismissId(pub Uuid);
+
+impl DismissId {
+    pub fn new() -> Self {
+        DismissId(Uuid::new_v4())
+    }
+}
+
+impl Default for DismissId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for DismissId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// An extracted meeting action item the person dismissed from "To review".
+///
+/// Kept in `actions.json` rather than the meeting's `outcomes.json` so
+/// read-only Swift meetings can be dismissed too and dismissing never removes
+/// the outcome from the meeting's own Follow-up tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DismissedOutcome {
+    pub id: DismissId,
+    pub meeting: MeetingId,
+    /// Snapshot of the meeting's title when dismissed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub meeting_title: String,
+    /// Persistent ID of the outcome when known (stamped on writable Attune meetings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_id: Option<OutcomeId>,
+    /// Display title (with speaker names resolved) shown in undo/restore UI.
+    pub title: String,
+    /// Snapshot of the extracted owner when dismissed (resolved to names).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Stream times of the cited passages in that meeting, sorted and deduped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<StreamTime>,
+    /// Normalized titles of the outcome when dismissed (raw, suggested, resolved).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_titles: Vec<String>,
+    pub dismissed_at: Timestamp,
+}
+
+impl DismissedOutcome {
+    fn matches_titles(&self, candidates: &[String]) -> bool {
+        candidates
+            .iter()
+            .any(|candidate| self.matched_titles.iter().any(|t| t == candidate))
+    }
+}
+
+/// Payload for dismissing an extracted meeting action item from "To review".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DismissOutcome {
+    pub id: DismissId,
+    pub meeting: MeetingId,
+    pub meeting_title: String,
+    pub outcome_id: Option<OutcomeId>,
+    pub title: String,
+    pub owner: Option<String>,
+    pub evidence: Vec<StreamTime>,
+    pub matched_titles: Vec<String>,
+}
+
+impl DismissOutcome {
+    /// Builds a dismissal payload from a saved meeting and one of its action
+    /// items, resolving speaker references `{P1}` to their current names.
+    pub fn from_meeting(meeting: &SavedMeeting, outcome: &Outcome) -> Self {
+        let named = |text: &str| with_names(text, |s| meeting.speaker_name(Some(s)));
+        let title = named(&outcome.title).trim().to_string();
+        let owner = clean_owner(outcome.owner.as_deref().map(named));
+        let mut matched_titles = Vec::new();
+        push_unique_title(&mut matched_titles, &outcome.title);
+        if let Some(suggested) = &outcome.suggested_title {
+            push_unique_title(&mut matched_titles, suggested);
+        }
+        push_unique_title(&mut matched_titles, &title);
+        DismissOutcome {
+            id: DismissId::new(),
+            meeting: meeting.id,
+            meeting_title: meeting.title.clone(),
+            outcome_id: outcome.id,
+            title,
+            owner,
+            evidence: sorted_evidence(&outcome.evidence),
+            matched_titles,
+        }
+    }
+}
+
+/// Both halves stored in `actions.json`: tracked actions and dismissed review items.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionsData {
+    pub actions: Vec<TrackedAction>,
+    pub dismissed: Vec<DismissedOutcome>,
 }
 
 /// Normalizes an outcome title for case-insensitive matching within a meeting.
@@ -490,6 +602,165 @@ pub fn resolve_meeting_outcomes<'a>(
     }
 }
 
+/// Matches extracted action items in `meeting` against `dismissed` entries for
+/// that meeting, returning `Some(entry)` ONLY when an extracted item is
+/// definitely the same one that was dismissed:
+///
+/// 1. Persistent [`OutcomeId`] exact match.
+/// 2. Strict 1-to-1 exact match on `(matched_titles, evidence, compatible owner)`.
+/// 3. Strict 1-to-1 reworded match on exact same non-empty evidence set with
+///    compatible owner when no other extracted, dismissed, or tracked action for
+///    the meeting touches those passages and no title swaps with another item.
+///
+/// Ambiguous overlaps (e.g. a single passage splitting into two actions or
+/// swapped citations on regeneration) return `None` so new or uncertain items
+/// are never silently hidden.
+pub fn resolve_meeting_dismissals<'a>(
+    actions: &[TrackedAction],
+    dismissed: &'a [DismissedOutcome],
+    meeting: MeetingId,
+    extracted: &[Outcome],
+    resolve_speaker: impl Fn(&str) -> String,
+) -> Vec<Option<&'a DismissedOutcome>> {
+    if extracted.is_empty() {
+        return Vec::new();
+    }
+    let meeting_dismissed: Vec<&'a DismissedOutcome> =
+        dismissed.iter().filter(|d| d.meeting == meeting).collect();
+    if meeting_dismissed.is_empty() {
+        return vec![None; extracted.len()];
+    }
+    let meeting_actions: Vec<(&TrackedAction, &ActionSource)> = actions
+        .iter()
+        .filter_map(|a| a.source_for(meeting).map(|s| (a, s)))
+        .collect();
+
+    let e_titles: Vec<Vec<String>> = extracted
+        .iter()
+        .map(|o| {
+            let mut list = outcome_title_candidates(o);
+            let resolved = resolve_speaker(&o.title);
+            push_unique_title(&mut list, &resolved);
+            list
+        })
+        .collect();
+    let e_owners: Vec<Option<String>> = extracted
+        .iter()
+        .map(|o| clean_owner(o.owner.as_deref().map(&resolve_speaker)))
+        .collect();
+    let e_ev: Vec<Vec<StreamTime>> = extracted
+        .iter()
+        .map(|o| sorted_evidence(&o.evidence))
+        .collect();
+
+    let d_owners: Vec<Option<String>> = meeting_dismissed
+        .iter()
+        .map(|d| d.owner.as_deref().map(&resolve_speaker))
+        .collect();
+    let d_ev: Vec<Vec<StreamTime>> = meeting_dismissed
+        .iter()
+        .map(|d| sorted_evidence(&d.evidence))
+        .collect();
+    let t_ev: Vec<Vec<StreamTime>> = meeting_actions
+        .iter()
+        .map(|(_, s)| sorted_evidence(&s.evidence))
+        .collect();
+
+    let mut matched: Vec<Option<&'a DismissedOutcome>> = vec![None; extracted.len()];
+    let mut d_used = vec![false; meeting_dismissed.len()];
+
+    // Stage 1: persistent OutcomeId exact match.
+    for (ei, outcome) in extracted.iter().enumerate() {
+        let Some(oid) = outcome.id else {
+            continue;
+        };
+        if let Some((di, &entry)) = meeting_dismissed
+            .iter()
+            .enumerate()
+            .find(|(di, d)| !d_used[*di] && d.outcome_id == Some(oid))
+        {
+            matched[ei] = Some(entry);
+            d_used[di] = true;
+        }
+    }
+
+    // Stage 2a: strict 1-to-1 exact (title, evidence, compatible owner) match.
+    let mut exact_pairs = Vec::new();
+    for ei in 0..extracted.len() {
+        if matched[ei].is_some() {
+            continue;
+        }
+        for di in 0..meeting_dismissed.len() {
+            if d_used[di] {
+                continue;
+            }
+            if meeting_dismissed[di].matches_titles(&e_titles[ei])
+                && e_ev[ei] == d_ev[di]
+                && !owners_conflict(e_owners[ei].as_deref(), d_owners[di].as_deref())
+            {
+                exact_pairs.push((ei, di));
+            }
+        }
+    }
+    for &(ei, di) in &exact_pairs {
+        let e_deg = exact_pairs.iter().filter(|&&(e, _)| e == ei).count();
+        let d_deg = exact_pairs.iter().filter(|&&(_, d)| d == di).count();
+        if e_deg == 1 && d_deg == 1 {
+            matched[ei] = Some(meeting_dismissed[di]);
+            d_used[di] = true;
+        }
+    }
+
+    // Stage 2b: unambiguous 1-to-1 reworded match on exact same non-empty
+    // evidence with compatible owners, when no other extracted, dismissed, or
+    // tracked action touches those passages and no titles swap.
+    for ei in 0..extracted.len() {
+        if matched[ei].is_some() || e_ev[ei].is_empty() {
+            continue;
+        }
+        let extracted_touching = (0..extracted.len())
+            .filter(|&k| ev_overlaps(&e_ev[k], &e_ev[ei]))
+            .count();
+        if extracted_touching != 1 {
+            continue;
+        }
+        let tracked_touching = t_ev.iter().filter(|ev| ev_overlaps(ev, &e_ev[ei])).count();
+        if tracked_touching != 0 {
+            continue;
+        }
+        let dismissed_touching: Vec<usize> = (0..meeting_dismissed.len())
+            .filter(|&k| ev_overlaps(&d_ev[k], &e_ev[ei]))
+            .collect();
+        if dismissed_touching.len() != 1 {
+            continue;
+        }
+        let di = dismissed_touching[0];
+        if d_used[di] {
+            continue;
+        }
+        if e_ev[ei] == d_ev[di]
+            && !owners_conflict(e_owners[ei].as_deref(), d_owners[di].as_deref())
+        {
+            let extracted_title_matches_other = (0..meeting_dismissed.len())
+                .any(|k| k != di && meeting_dismissed[k].matches_titles(&e_titles[ei]))
+                || meeting_actions.iter().any(|(a, s)| {
+                    let a_title = normalize_title(&a.title);
+                    s.matches_titles(&e_titles[ei])
+                        || (!a_title.is_empty() && e_titles[ei].contains(&a_title))
+                });
+            let entry = meeting_dismissed[di];
+            let dismissed_title_matches_other_extracted =
+                (0..extracted.len()).any(|k| k != ei && entry.matches_titles(&e_titles[k]));
+            if !extracted_title_matches_other && !dismissed_title_matches_other_extracted {
+                matched[ei] = Some(entry);
+                d_used[di] = true;
+            }
+        }
+    }
+
+    matched
+}
+
 /// Finds the tracked action that unambiguously corresponds to `outcome` in
 /// `meeting` (by persistent [`OutcomeId`], or unambiguous one-to-one evidence
 /// match). Never collapses distinct outcomes on title equality alone.
@@ -668,6 +939,8 @@ struct ActionsFile {
     version: u32,
     revision: u64,
     actions: Vec<TrackedAction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dismissed: Vec<DismissedOutcome>,
 }
 
 impl ActionsFile {
@@ -677,6 +950,7 @@ impl ActionsFile {
             version: VERSION,
             revision: 0,
             actions: Vec::new(),
+            dismissed: Vec::new(),
         }
     }
 }
@@ -707,6 +981,15 @@ impl ActionStore {
     /// is damaged or was written by a newer version of Attune.
     pub fn read(&self) -> Result<Vec<TrackedAction>, StoreError> {
         Ok(self.load()?.actions)
+    }
+
+    /// Reads both tracked actions and dismissed review items from disk.
+    pub fn read_all(&self) -> Result<ActionsData, StoreError> {
+        let file = self.load()?;
+        Ok(ActionsData {
+            actions: file.actions,
+            dismissed: file.dismissed,
+        })
     }
 
     /// Adds a manual action and persists it atomically. Refuses a blank title.
@@ -752,8 +1035,9 @@ impl ActionStore {
         now: Timestamp,
     ) -> Result<(TrackedAction, bool), StoreError> {
         self.mutate(|file| {
+            let pruned = prune_dismissed_for_accept(&mut file.dismissed, &item);
             if let Some(existing) = find_existing_for_accept(&file.actions, &item) {
-                return Ok((false, (existing.clone(), false)));
+                return Ok((pruned, (existing.clone(), false)));
             }
             let action = build_from_accept(item, now)?;
             file.actions.push(action.clone());
@@ -771,6 +1055,7 @@ impl ActionStore {
     ) -> Result<Vec<TrackedAction>, StoreError> {
         self.mutate(|file| {
             let mut added = Vec::new();
+            let mut pruned = false;
             // Resolve each meeting's batch together so multi-action passages
             // are detected as ambiguous rather than auto-matched one by one.
             let mut idx = 0;
@@ -805,14 +1090,77 @@ impl ActionStore {
                     // deduplicate exact ID/field repeats within the batch without
                     // losing multi-action passage context.
                     if find_existing_for_accept(&file.actions, &item.clone().as_new()).is_some() {
+                        pruned |= prune_dismissed_for_accept(&mut file.dismissed, &item);
                         continue;
                     }
+                    pruned |= prune_dismissed_for_accept(&mut file.dismissed, &item);
                     let action = build_from_accept(item, now)?;
                     file.actions.push(action.clone());
                     added.push(action);
                 }
             }
-            Ok((!added.is_empty(), added))
+            Ok((!added.is_empty() || pruned, added))
+        })
+    }
+
+    /// Dismisses an extracted meeting action item so it stays hidden from
+    /// "To review" across restarts and unambiguous regenerations.
+    pub fn dismiss(
+        &self,
+        item: DismissOutcome,
+        now: Timestamp,
+    ) -> Result<(DismissedOutcome, bool), StoreError> {
+        self.mutate(|file| {
+            let ev = sorted_evidence(&item.evidence);
+            let mut titles = Vec::new();
+            for t in &item.matched_titles {
+                push_unique_title(&mut titles, t);
+            }
+            push_unique_title(&mut titles, &item.title);
+            let owner = clean_owner(item.owner);
+
+            if let Some(existing) = file.dismissed.iter_mut().find(|d| {
+                d.meeting == item.meeting
+                    && ((item.outcome_id.is_some() && d.outcome_id == item.outcome_id)
+                        || (d.matches_titles(&titles)
+                            && sorted_evidence(&d.evidence) == ev
+                            && !owners_conflict(owner.as_deref(), d.owner.as_deref())))
+            }) {
+                // Keep the latest ID so a duplicate click's Undo button still
+                // targets the record on disk cleanly.
+                let changed = existing.id != item.id
+                    || (existing.outcome_id.is_none() && item.outcome_id.is_some());
+                existing.id = item.id;
+                if existing.outcome_id.is_none() {
+                    existing.outcome_id = item.outcome_id;
+                }
+                return Ok((changed, (existing.clone(), false)));
+            }
+
+            let record = DismissedOutcome {
+                id: item.id,
+                meeting: item.meeting,
+                meeting_title: item.meeting_title,
+                outcome_id: item.outcome_id,
+                title: item.title.trim().to_string(),
+                owner,
+                evidence: ev,
+                matched_titles: titles,
+                dismissed_at: now,
+            };
+            file.dismissed.push(record.clone());
+            Ok((true, (record, true)))
+        })
+    }
+
+    /// Restores a previously dismissed review item by its [`DismissId`].
+    /// Returns `true` if the dismissal existed and was removed.
+    pub fn undismiss(&self, id: DismissId) -> Result<bool, StoreError> {
+        self.mutate(|file| {
+            let before = file.dismissed.len();
+            file.dismissed.retain(|d| d.id != id);
+            let removed = file.dismissed.len() != before;
+            Ok((removed, removed))
         })
     }
 
@@ -851,10 +1199,16 @@ impl ActionStore {
         now: Timestamp,
     ) -> Result<TrackedAction, StoreError> {
         self.mutate(|file| {
+            let pruned = match edit {
+                ActionEdit::LinkSource(source) => {
+                    prune_dismissed_for_source(&mut file.dismissed, source)
+                }
+                _ => false,
+            };
             let Some(action) = file.actions.iter_mut().find(|a| a.id == id) else {
                 return Err(StoreError::NoSuchAction);
             };
-            let changed = apply_edit(action, edit, now);
+            let changed = apply_edit(action, edit, now) || pruned;
             Ok((changed, action.clone()))
         })
     }
@@ -929,7 +1283,15 @@ impl ActionStore {
             return Ok(result);
         }
         file.format = FORMAT.to_string();
-        file.version = VERSION;
+        // Write version 1 when `dismissed` is empty (omitted from JSON) so
+        // older builds like 0.0.12 can keep reading and writing without loss;
+        // write version 2 once any dismissal is stored so older builds refuse
+        // to overwrite it and never silently drop dismissed items.
+        file.version = if file.dismissed.is_empty() {
+            1
+        } else {
+            VERSION
+        };
         file.revision += 1;
         let path = self.file_path();
         let mut bytes =
@@ -961,6 +1323,47 @@ impl ActionStore {
         })?;
         Ok(lock)
     }
+}
+
+fn prune_dismissed_for_accept(dismissed: &mut Vec<DismissedOutcome>, item: &AcceptOutcome) -> bool {
+    let ev = sorted_evidence(&item.evidence);
+    let mut titles = item.matched_titles.clone();
+    push_unique_title(&mut titles, &item.title);
+    let before = dismissed.len();
+    dismissed.retain(|d| {
+        if d.meeting != item.meeting {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (item.outcome_id, d.outcome_id) {
+            return a != b;
+        }
+        !(d.matches_titles(&titles)
+            && sorted_evidence(&d.evidence) == ev
+            && !owners_conflict(item.owner.as_deref(), d.owner.as_deref()))
+    });
+    dismissed.len() != before
+}
+
+fn prune_dismissed_for_source(
+    dismissed: &mut Vec<DismissedOutcome>,
+    source: &ActionSource,
+) -> bool {
+    let ev = sorted_evidence(&source.evidence);
+    let before = dismissed.len();
+    dismissed.retain(|d| {
+        if d.meeting != source.meeting {
+            return true;
+        }
+        if let Some(did) = d.outcome_id
+            && source.outcome_ids.contains(&did)
+        {
+            return false;
+        }
+        !(d.matches_titles(&source.matched_titles)
+            && sorted_evidence(&d.evidence) == ev
+            && !owners_conflict(source.owner.as_deref(), d.owner.as_deref()))
+    });
+    dismissed.len() != before
 }
 
 fn find_existing_for_accept<'a>(
@@ -1751,5 +2154,210 @@ mod tests {
         assert_eq!(added.len(), 1);
         assert_eq!(added[0].title, "Book the venue");
         assert_ne!(added[0].id, tracked_first.id);
+    }
+
+    fn sample_dismiss(meeting: MeetingId, title: &str, secs: f64) -> DismissOutcome {
+        DismissOutcome {
+            id: DismissId::new(),
+            meeting,
+            meeting_title: "Planning".into(),
+            outcome_id: None,
+            title: title.into(),
+            owner: Some("Grace".into()),
+            evidence: vec![StreamTime::from_secs_f64(secs)],
+            matched_titles: vec![normalize_title(title)],
+        }
+    }
+
+    #[test]
+    fn dismiss_persists_across_restart_undismiss_restores_and_accept_prunes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(FOLDER);
+        let store = ActionStore::new(&folder);
+        let m1 = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        let payload = sample_dismiss(m1, "Order café napkins", 15.0);
+        let dismiss_id = payload.id;
+        let (saved, created) = store.dismiss(payload, now).unwrap();
+        assert!(created);
+        assert_eq!(saved.id, dismiss_id);
+
+        // Restart: dismissed item survives.
+        let restarted = ActionStore::new(&folder);
+        let data = restarted.read_all().unwrap();
+        assert!(data.actions.is_empty());
+        assert_eq!(data.dismissed.len(), 1);
+        assert_eq!(data.dismissed[0].id, dismiss_id);
+
+        // Undismiss removes it.
+        assert!(restarted.undismiss(dismiss_id).unwrap());
+        assert!(restarted.read_all().unwrap().dismissed.is_empty());
+
+        // Dismiss again, then accept the same outcome -> dismissal is pruned cleanly.
+        let payload2 = sample_dismiss(m1, "Order café napkins", 15.0);
+        restarted.dismiss(payload2, now).unwrap();
+        assert_eq!(restarted.read_all().unwrap().dismissed.len(), 1);
+        restarted
+            .accept(sample_accept(m1, "Order café napkins", 15.0), now)
+            .unwrap();
+        let after = restarted.read_all().unwrap();
+        assert_eq!(after.actions.len(), 1);
+        assert!(after.dismissed.is_empty());
+    }
+
+    #[test]
+    fn format_v1_loads_and_v2_protects_dismissed_from_older_v0_0_12() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(FILE);
+
+        // 1. Existing v0.0.12 (format version 1) file with no `dismissed` key loads cleanly.
+        let v1_json = serde_json::json!({
+            "format": FORMAT,
+            "version": 1,
+            "revision": 3,
+            "actions": []
+        });
+        fs::write(&path, serde_json::to_vec_pretty(&v1_json).unwrap()).unwrap();
+        let store = ActionStore::new(&folder);
+        let loaded = store.read_all().unwrap();
+        assert!(loaded.actions.is_empty());
+        assert!(loaded.dismissed.is_empty());
+
+        // 2. Adding an action without any dismissals keeps version 1 and omits `dismissed`,
+        //    so v0.0.12 can keep reading and writing without silent loss.
+        let now = ts("2026-11-02T10:30:00Z");
+        store
+            .add(
+                NewAction {
+                    title: "Check lease".into(),
+                    owner: None,
+                    due: None,
+                    due_reference_day: None,
+                    project: None,
+                },
+                now,
+            )
+            .unwrap();
+        let raw_v1: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw_v1["version"], 1);
+        assert!(raw_v1.get("dismissed").is_none());
+
+        // 3. Dismissing an item writes version 2 so v0.0.12 (which enforces
+        //    header.version <= 1) refuses to read/overwrite instead of silently
+        //    dropping `dismissed`.
+        let m1 = MeetingId::new();
+        let d = sample_dismiss(m1, "Buy plants", 22.0);
+        let dismiss_id = d.id;
+        store.dismiss(d, now).unwrap();
+        let raw_v2: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw_v2["version"], 2);
+        assert_eq!(raw_v2["dismissed"].as_array().unwrap().len(), 1);
+
+        // 4. Restoring the last dismissed item returns to version 1 cleanly.
+        store.undismiss(dismiss_id).unwrap();
+        let raw_back: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw_back["version"], 1);
+        assert!(raw_back.get("dismissed").is_none());
+    }
+
+    #[test]
+    fn resolve_meeting_dismissals_keeps_definite_matches_hidden_and_surfaces_uncertain_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActionStore::new(dir.path().join(FOLDER));
+        let m1 = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        // Dismiss a single-passage action at 10s (no persistent ID: Swift / legacy case).
+        let (d1, _) = store
+            .dismiss(sample_dismiss(m1, "Draft café flyer", 10.0), now)
+            .unwrap();
+        let data = store.read_all().unwrap();
+
+        // Case 1: exact match after restart -> suppressed.
+        let exact = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Draft café flyer".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(10.0)],
+        )];
+        let res = resolve_meeting_dismissals(&data.actions, &data.dismissed, m1, &exact, |s| {
+            s.to_string()
+        });
+        assert_eq!(res[0].map(|d| d.id), Some(d1.id));
+
+        // Case 2: regeneration rewords the single action on passage 10s -> definitely same -> suppressed.
+        let reworded = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Design the opening flyer".into(),
+            Some("Grace".into()),
+            None,
+            vec![StreamTime::from_secs_f64(10.0)],
+        )];
+        let res = resolve_meeting_dismissals(&data.actions, &data.dismissed, m1, &reworded, |s| {
+            s.to_string()
+        });
+        assert_eq!(res[0].map(|d| d.id), Some(d1.id));
+
+        // Case 3: regeneration splits passage 10s into two different actions -> NOT definitely same -> both shown.
+        let split = vec![
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Design the opening flyer".into(),
+                Some("Grace".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            ),
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Print 500 flyers".into(),
+                Some("Grace".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            ),
+        ];
+        let res = resolve_meeting_dismissals(&data.actions, &data.dismissed, m1, &split, |s| {
+            s.to_string()
+        });
+        assert_eq!(res, vec![None, None]);
+
+        // Case 4: conflicting owner on reworded single passage -> NOT definitely same -> shown.
+        let different_owner = vec![Outcome::found(
+            crate::outcomes::OutcomeKind::ActionItem,
+            "Design the opening flyer".into(),
+            Some("Ada".into()),
+            None,
+            vec![StreamTime::from_secs_f64(10.0)],
+        )];
+        let res =
+            resolve_meeting_dismissals(&data.actions, &data.dismissed, m1, &different_owner, |s| {
+                s.to_string()
+            });
+        assert_eq!(res, vec![None]);
+
+        // Case 5: persistent OutcomeId matches even if wording, owner, and evidence changed.
+        let oid = OutcomeId::new();
+        let mut with_id = sample_dismiss(m1, "Call roaster", 30.0);
+        with_id.outcome_id = Some(oid);
+        let (d2, _) = store.dismiss(with_id, now).unwrap();
+        let data = store.read_all().unwrap();
+        let carried = vec![
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Follow up with coffee roaster".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(31.0)],
+            )
+            .with_id(oid),
+        ];
+        let res = resolve_meeting_dismissals(&data.actions, &data.dismissed, m1, &carried, |s| {
+            s.to_string()
+        });
+        assert_eq!(res[0].map(|d| d.id), Some(d2.id));
     }
 }

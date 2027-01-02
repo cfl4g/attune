@@ -44,8 +44,8 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::actions::{
-    self, AcceptOutcome, ActionEdit, ActionId, ActionSource, MeetingResolution, NewAction,
-    OutcomeResolution, TrackedAction,
+    self, AcceptOutcome, ActionEdit, ActionId, ActionSource, DismissId, DismissOutcome,
+    DismissedOutcome, MeetingResolution, NewAction, OutcomeResolution, TrackedAction,
 };
 use crate::clock::Clock;
 use crate::correction::TranscriptEdit;
@@ -270,6 +270,64 @@ fn failure(
     })
 }
 
+/// One open, unaccepted, non-dismissed action item waiting in "To review".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewItem {
+    /// Original outcome from the meeting's `outcomes.json` (used with
+    /// [`AcceptOutcome::from_meeting`], [`DismissOutcome::from_meeting`], and
+    /// the Link dialog).
+    pub outcome: Outcome,
+    /// Title with speaker references `{P1}` resolved to names.
+    pub title: String,
+    /// Owner with speaker references resolved to names.
+    pub owner: Option<String>,
+    /// Candidate tracked action IDs when [`actions::resolve_meeting_outcomes`]
+    /// flagged this item as [`OutcomeResolution::Ambiguous`].
+    pub possible_matches: Vec<ActionId>,
+    /// Pre-folded `"<title> <owner>"` for frame-time text filtering.
+    pub search_text: String,
+}
+
+/// One meeting's group of open unaccepted action items for "To review".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewMeeting {
+    pub meeting: MeetingId,
+    pub title: String,
+    pub created_at: Timestamp,
+    pub project: Option<uuid::Uuid>,
+    pub origin: Origin,
+    /// Pre-folded display title for frame-time text filtering.
+    pub search_title: String,
+    /// Open, unaccepted, non-dismissed action items in meeting order.
+    pub items: Vec<ReviewItem>,
+}
+
+impl ReviewMeeting {
+    pub fn display_title(&self) -> &str {
+        if self.title.trim().is_empty() {
+            "Untitled meeting"
+        } else {
+            &self.title
+        }
+    }
+}
+
+/// A dismissed review item that currently suppresses an open unaccepted action
+/// item in an active (non-archived, non-trashed) meeting, shown in the
+/// collapsible Dismissed restore list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DismissedReviewItem {
+    pub id: DismissId,
+    pub meeting: MeetingId,
+    pub meeting_title: String,
+    pub project: Option<uuid::Uuid>,
+    pub title: String,
+    pub owner: Option<String>,
+    pub dismissed_at: Timestamp,
+    /// Pre-folded `"<title> <owner> <meeting_title>"` for frame-time filtering.
+    pub search_text: String,
+}
+
 /// The library at a moment: immutable, shared, replaced whole on change.
 #[derive(Clone, Debug, Default)]
 pub struct LibrarySnapshot {
@@ -284,6 +342,15 @@ pub struct LibrarySnapshot {
     pub projects: Arc<[Project]>,
     /// Every tracked action in the durable actions store.
     pub actions: Arc<[TrackedAction]>,
+    /// Every dismissed review item recorded in `actions.json`.
+    pub dismissed: Arc<[DismissedOutcome]>,
+    /// Precomputed "To review" groups across all non-archived meetings, newest
+    /// meeting first, built on the library thread so the UI never reads disk or
+    /// re-resolves every meeting on each frame.
+    pub review_meetings: Arc<[ReviewMeeting]>,
+    /// Currently suppressed open action items (for the collapsible Dismissed
+    /// restore list), newest dismissed first.
+    pub dismissed_reviews: Arc<[DismissedReviewItem]>,
     /// Set when `actions.json` could not be read (damaged or newer version);
     /// writes are refused until resolved so nothing is silently overwritten.
     pub actions_error: Option<String>,
@@ -308,6 +375,7 @@ impl Snapshot for LibrarySnapshot {
             && self.skipped == other.skipped
             && self.projects == other.projects
             && self.actions == other.actions
+            && self.dismissed == other.dismissed
             && self.actions_error == other.actions_error
             && self.failed_edit == other.failed_edit
             && self.index.len() == other.index.len()
@@ -384,16 +452,39 @@ impl LibrarySnapshot {
             .collect()
     }
 
-    /// Returns this snapshot with `actions` set, for scenes and tests.
+    /// Returns this snapshot with `actions` set and the review index updated,
+    /// for scenes and tests.
     pub fn with_actions(mut self, actions: Vec<TrackedAction>) -> Self {
         self.actions = actions.into();
+        self.recompute_reviews();
+        self
+    }
+
+    /// Returns this snapshot with `dismissed` set and the review index updated,
+    /// for scenes and tests.
+    pub fn with_dismissed(mut self, dismissed: Vec<DismissedOutcome>) -> Self {
+        self.dismissed = dismissed.into();
+        self.recompute_reviews();
         self
     }
 
     /// Returns this snapshot with `actions_error` set, for scenes and tests.
     pub fn with_actions_error(mut self, reason: impl Into<String>) -> Self {
         self.actions_error = Some(reason.into());
+        self.recompute_reviews();
         self
+    }
+
+    fn recompute_reviews(&mut self) {
+        let (reviews, dismissed_reviews) = build_review_index(
+            &self.meetings,
+            &self.index,
+            &self.actions,
+            &self.dismissed,
+            self.actions_error.is_some(),
+        );
+        self.review_meetings = reviews;
+        self.dismissed_reviews = dismissed_reviews;
     }
 
     /// The meeting as the library read it, to show or export.
@@ -694,6 +785,136 @@ fn fingerprint(folder: &Path, overlay: Option<&Path>) -> Fingerprint {
 /// What a folder was read as last time.
 type Cached = (Fingerprint, Result<(MeetingSummary, Arc<Entry>), String>);
 
+/// Precomputes the "To review" groups and active dismissed restore items
+/// across all non-archived meetings in `meetings` (already newest first).
+fn build_review_index(
+    meetings: &[MeetingSummary],
+    index: &HashMap<MeetingId, Arc<Entry>>,
+    actions: &[TrackedAction],
+    dismissed: &[DismissedOutcome],
+    actions_unreadable: bool,
+) -> (Arc<[ReviewMeeting]>, Arc<[DismissedReviewItem]>) {
+    if actions_unreadable {
+        return (Arc::default(), Arc::default());
+    }
+    let mut review_meetings = Vec::new();
+    let mut dismissed_reviews = Vec::new();
+    let mut seen_dismissed = HashSet::new();
+
+    for summary in meetings {
+        // Archived meetings are tucked out of active workspace lists (matching
+        // the sidebar's Recents and Projects rule); trashed meetings are
+        // already absent from `meetings`.
+        if summary.archived {
+            continue;
+        }
+        let Some(entry) = index.get(&summary.id) else {
+            continue;
+        };
+        let Some(Progress::Written(written)) = &entry.meeting.progress else {
+            continue;
+        };
+        let extracted: Vec<Outcome> = written.of_kind(&OutcomeKind::ActionItem).cloned().collect();
+        if extracted.is_empty() {
+            continue;
+        }
+        let meeting = &entry.meeting;
+        let resolve_speaker = |text: &str| with_names(text, |s| meeting.speaker_name(Some(s)));
+        let resolution =
+            actions::resolve_meeting_outcomes(actions, summary.id, &extracted, resolve_speaker);
+        let dismissal_matches = actions::resolve_meeting_dismissals(
+            actions,
+            dismissed,
+            summary.id,
+            &extracted,
+            resolve_speaker,
+        );
+
+        let display_title = summary.display_title().to_string();
+        let mut items = Vec::new();
+        for ((outcome, res), dismissed_hit) in extracted
+            .into_iter()
+            .zip(resolution.outcomes)
+            .zip(dismissal_matches)
+        {
+            if outcome.done {
+                continue;
+            }
+            let possible_matches = match res {
+                OutcomeResolution::Tracked(_) => continue,
+                OutcomeResolution::Untracked => Vec::new(),
+                OutcomeResolution::Ambiguous(candidates) => {
+                    candidates.into_iter().map(|a| a.id).collect()
+                }
+            };
+            let title = resolve_speaker(&outcome.title).trim().to_string();
+            let owner = outcome
+                .owner
+                .as_deref()
+                .map(resolve_speaker)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            if let Some(record) = dismissed_hit {
+                if seen_dismissed.insert(record.id) {
+                    let mut hay = String::new();
+                    hay.push_str(&title);
+                    if let Some(owner) = &owner {
+                        hay.push(' ');
+                        hay.push_str(owner);
+                    }
+                    hay.push(' ');
+                    hay.push_str(&display_title);
+                    dismissed_reviews.push(DismissedReviewItem {
+                        id: record.id,
+                        meeting: summary.id,
+                        meeting_title: display_title.clone(),
+                        project: summary.project,
+                        title,
+                        owner,
+                        dismissed_at: record.dismissed_at,
+                        search_text: fold(&hay),
+                    });
+                }
+                continue;
+            }
+
+            let mut hay = String::new();
+            hay.push_str(&title);
+            if let Some(owner) = &owner {
+                hay.push(' ');
+                hay.push_str(owner);
+            }
+            items.push(ReviewItem {
+                outcome,
+                title,
+                owner,
+                possible_matches,
+                search_text: fold(&hay),
+            });
+        }
+
+        if !items.is_empty() {
+            review_meetings.push(ReviewMeeting {
+                meeting: summary.id,
+                title: summary.title.clone(),
+                created_at: summary.created_at,
+                project: summary.project,
+                origin: summary.origin,
+                search_title: fold(&display_title),
+                items,
+            });
+        }
+    }
+
+    dismissed_reviews.sort_by(|a, b| {
+        b.dismissed_at
+            .cmp(&a.dismissed_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    (review_meetings.into(), dismissed_reviews.into())
+}
+
 /// Reads the meetings folders into a [`LibrarySnapshot`], rereading only
 /// folders that changed since the last scan.
 pub struct Catalog {
@@ -701,7 +922,11 @@ pub struct Catalog {
     cache: HashMap<PathBuf, Cached>,
     actions_stamp: Option<Option<(u64, Option<SystemTime>)>>,
     actions: Arc<[TrackedAction]>,
+    dismissed: Arc<[DismissedOutcome]>,
     actions_error: Option<String>,
+    review_meetings: Arc<[ReviewMeeting]>,
+    dismissed_reviews: Arc<[DismissedReviewItem]>,
+    review_dirty: bool,
 }
 
 impl Catalog {
@@ -711,7 +936,11 @@ impl Catalog {
             cache: HashMap::new(),
             actions_stamp: None,
             actions: Arc::default(),
+            dismissed: Arc::default(),
             actions_error: None,
+            review_meetings: Arc::default(),
+            dismissed_reviews: Arc::default(),
+            review_dirty: true,
         }
     }
 
@@ -739,6 +968,7 @@ impl Catalog {
         let mut meetings = Vec::new();
         let mut index = HashMap::new();
         let mut skipped = Vec::new();
+        let mut meetings_changed = self.review_dirty;
         for folder in folders {
             seen.insert(folder.clone());
             let overlay = |read: &Result<(MeetingSummary, Arc<Entry>), String>| {
@@ -754,6 +984,7 @@ impl Catalog {
             );
             let fresh = !matches!(cached, Some((cached, _)) if *cached == print);
             if fresh {
+                meetings_changed = true;
                 let Some(read) = SavedMeeting::open(&folder) else {
                     self.cache.remove(&folder);
                     continue;
@@ -808,14 +1039,20 @@ impl Catalog {
                 None => {}
             }
         }
+        let before_retain = self.cache.len();
         self.cache.retain(|folder, _| seen.contains(folder));
+        if self.cache.len() != before_retain {
+            meetings_changed = true;
+        }
         skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
         let actions_store = store::MeetingStore::new(&self.roots.meetings).actions();
         let actions_stamp = stamp(&actions_store.file_path());
         if self.actions_stamp != Some(actions_stamp) {
-            match actions_store.read() {
-                Ok(list) => {
-                    self.actions = list.into();
+            meetings_changed = true;
+            match actions_store.read_all() {
+                Ok(data) => {
+                    self.actions = data.actions.into();
+                    self.dismissed = data.dismissed.into();
                     self.actions_error = None;
                 }
                 Err(error) => {
@@ -824,18 +1061,32 @@ impl Catalog {
             }
             self.actions_stamp = Some(actions_stamp);
         }
-        LibrarySnapshot {
-            skipped: skipped.into(),
-            projects: read_projects(&self.roots.meetings, self.roots.swift.as_deref()).into(),
-            actions: self.actions.clone(),
-            actions_error: self.actions_error.clone(),
-            ..assemble(meetings, index)
+        let mut snapshot = assemble_raw(meetings, index);
+        if meetings_changed {
+            let (reviews, dismissed_reviews) = build_review_index(
+                &snapshot.meetings,
+                &snapshot.index,
+                &self.actions,
+                &self.dismissed,
+                self.actions_error.is_some(),
+            );
+            self.review_meetings = reviews;
+            self.dismissed_reviews = dismissed_reviews;
+            self.review_dirty = false;
         }
+        snapshot.skipped = skipped.into();
+        snapshot.projects = read_projects(&self.roots.meetings, self.roots.swift.as_deref()).into();
+        snapshot.actions = self.actions.clone();
+        snapshot.dismissed = self.dismissed.clone();
+        snapshot.review_meetings = self.review_meetings.clone();
+        snapshot.dismissed_reviews = self.dismissed_reviews.clone();
+        snapshot.actions_error = self.actions_error.clone();
+        snapshot
     }
 }
 
-/// A loaded snapshot of these meetings, newest first.
-fn assemble(
+/// A loaded snapshot of these meetings, newest first, without precomputing reviews yet.
+fn assemble_raw(
     mut meetings: Vec<MeetingSummary>,
     index: HashMap<MeetingId, Arc<Entry>>,
 ) -> LibrarySnapshot {
@@ -851,6 +1102,9 @@ fn assemble(
         skipped: Arc::default(),
         projects: Arc::default(),
         actions: Arc::default(),
+        dismissed: Arc::default(),
+        review_meetings: Arc::default(),
+        dismissed_reviews: Arc::default(),
         actions_error: None,
         failed_edit: None,
         index: Arc::new(index),
@@ -867,7 +1121,9 @@ impl LibrarySnapshot {
             summaries.push(summarize(&meeting));
             index.insert(meeting.id, Arc::new(Entry::new(meeting)));
         }
-        assemble(summaries, index)
+        let mut snapshot = assemble_raw(summaries, index);
+        snapshot.recompute_reviews();
+        snapshot
     }
 }
 
@@ -906,6 +1162,8 @@ enum Request {
     AddAction(NewAction),
     AcceptAction(AcceptOutcome),
     AcceptAllActions(Vec<AcceptOutcome>),
+    DismissOutcome(DismissOutcome),
+    UndismissOutcome(DismissId),
     EditAction(ActionId, ActionEdit),
     DeleteAction(ActionId),
     Trash(MeetingId, store::Trash, bool),
@@ -1127,6 +1385,29 @@ impl Library {
                                     store.actions().accept_all(items, now).map(|_| ())
                                 });
                                 failed = failure(edits, meeting, saved);
+                            }
+                            Ok(Request::DismissOutcome(mut item)) => {
+                                let now = Timestamp::from_system(clock.wall());
+                                edits += 1;
+                                let meeting = item.meeting;
+                                let saved = store.actions().check_writable().and_then(|()| {
+                                    if item.outcome_id.is_none() {
+                                        item.outcome_id = stamp_outcome_id(
+                                            &store,
+                                            meeting,
+                                            &item.matched_titles,
+                                            &item.evidence,
+                                            item.owner.as_deref(),
+                                        );
+                                    }
+                                    store.actions().dismiss(item, now).map(|_| ())
+                                });
+                                failed = failure(edits, Some(meeting), saved);
+                            }
+                            Ok(Request::UndismissOutcome(id)) => {
+                                edits += 1;
+                                let saved = store.actions().undismiss(id).map(|_| ());
+                                failed = failure(edits, None, saved);
                             }
                             Ok(Request::EditAction(id, edit)) => {
                                 let now = Timestamp::from_system(clock.wall());
@@ -1394,6 +1675,18 @@ impl Library {
     /// Accepts every unaccepted action item from a meeting in one atomic write.
     pub fn accept_all_actions(&self, items: Vec<AcceptOutcome>) {
         self.requests.send(Request::AcceptAllActions(items)).ok();
+    }
+
+    /// Dismisses an extracted meeting action item from "To review" and persists
+    /// it in `actions.json` (stamping an outcome ID on writable Attune meetings
+    /// when missing, without touching read-only Swift packages).
+    pub fn dismiss_outcome(&self, item: DismissOutcome) {
+        self.requests.send(Request::DismissOutcome(item)).ok();
+    }
+
+    /// Restores a previously dismissed review item back to "To review".
+    pub fn undismiss_outcome(&self, id: DismissId) {
+        self.requests.send(Request::UndismissOutcome(id)).ok();
     }
 
     /// Edits tracked action `id` on the library's thread and publishes it.

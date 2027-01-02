@@ -1539,7 +1539,7 @@ One folder per meeting in the meetings folder (`ATTUNE_MEETINGS_DIR`, else
     notes.json                     the person's notes, written as they type them
   .projects/<project id>.json      a project (attune_core::projects)
   .actions/
-    actions.json                   tracked actions, format "attune-rs actions", version 1, 0600
+    actions.json                   tracked actions and dismissed review items, format "attune-rs actions", version 2, 0600
     active.lock                    an flock held while changing actions.json
 ```
 
@@ -1601,31 +1601,40 @@ from another meetings folder reads as it did there.
   meetings name a project no longer there and every list shows them in none; the hidden
   folder is no package, so the library and recovery pass it by. The Swift app's, in
   `Projects` beside its sessions, are read and never written; one in both is Attune's.
-- **Actions** (`attune_core::actions`, `<meetings folder>/.actions/actions.json`, format "attune-rs actions", version 1):
-  durable tracked actions stored separately from meeting summaries. Each `TrackedAction`
-  has a stable `ActionId`, title, completion status, optional owner, optional `Due` date
-  with the meeting day used as its reference, optional project ID, optional
-  `sent_to_reminders` timestamp, and a list of `ActionSource` links back to meetings (each
-  keeping the meeting ID, a title and timestamp snapshot, linked `OutcomeId` values, an
-  owner snapshot, cited passage times, and normalized extracted titles). Every write
-  acquires an exclusive lock on `.actions/active.lock`, reloads `actions.json` first, and
-  writes atomically through a synced temporary file. A damaged file or a file saved by a
-  newer version of Attune causes reads and writes to fail with `StoreError::Unreadable` and
-  is never overwritten. The `attune-library` thread reads the store on scan, publishes
-  `LibrarySnapshot::actions` and `actions_error`, and handles manual additions, single and
-  bulk acceptance from meetings (stamping a persistent `OutcomeId` on older writable meetings
-  when an `OutcomeId` is absent), linking sources across meetings, edits, completion
-  toggles, and deletions. Once an extracted action item is accepted or linked, the Actions
-  page, the meeting's Outcomes and Summary tabs, live carry-over, and Send to Reminders all
-  read and update the same `TrackedAction`. On regeneration, extracted outcomes match
-  existing tracked actions by persistent `OutcomeId` or by an unambiguous one-to-one passage
-  match. Ambiguous overlaps (such as one passage yielding two actions, or only the title or
-  part of the evidence agreeing) are shown as possible matches so the user can link each
-  overlap to an existing action or add it as a new action, and Accept all skips those
-  ambiguous items and reports the count. Tracked actions linked to a meeting stay visible
-  even if regeneration omits them. Moving a meeting to the Trash keeps its tracked actions
-  by default. The Trash dialog offers to permanently delete only actions whose sole source
-  is that meeting, keeping actions shared with other meetings and stating that deleted
+- **Actions** (`attune_core::actions`, `<meetings folder>/.actions/actions.json`, format "attune-rs actions", version 2):
+  durable tracked actions and dismissed review items stored separately from meeting
+  summaries. Format version 2 adds `dismissed` (`DismissedOutcome` records for items
+  dismissed from "To review"). Older version 1 files read with no dismissed items. Writes
+  keep version 1 while `dismissed` is empty and switch to version 2 once any dismissal is
+  stored, so older builds refuse to overwrite the file instead of dropping dismissals. Each
+  `TrackedAction` has a stable `ActionId`, a title, a completion status, an optional owner,
+  an optional `Due` date with the meeting day used as its reference, an optional project ID,
+  an optional `sent_to_reminders` timestamp, and a list of `ActionSource` links back to
+  meetings (each keeping the meeting ID, a title and timestamp snapshot, linked `OutcomeId`
+  values, an owner snapshot, cited passage times, and normalized extracted titles). Every
+  write acquires an exclusive lock on `.actions/active.lock`, reloads `actions.json` first,
+  and writes atomically through a synced temporary file. A damaged file or a file saved by
+  a newer version of Attune causes reads and writes to fail with `StoreError::Unreadable`
+  and is never overwritten. The `attune-library` thread reads the store on scan, publishes
+  `LibrarySnapshot::actions`, `dismissed`, `review_meetings` (precomputed open, unaccepted,
+  non-dismissed action items across non-archived Attune and Swift meetings, newest meeting
+  first, with pre-folded search text), `dismissed_reviews`, and `actions_error`, and
+  handles manual additions, single and bulk acceptance from meetings (stamping a persistent
+  `OutcomeId` on older writable meetings when an `OutcomeId` is absent), dismissing and
+  restoring review items (stamping an `OutcomeId` on writable meetings when an `OutcomeId`
+  is missing and pruning matching dismissals when review items are accepted or linked),
+  linking sources across meetings, edits, completion toggles, and deletions. Once an
+  extracted action item is accepted or linked, the Actions page, the meeting's Outcomes and
+  Summary tabs, live carry-over, and Send to Reminders all read and update the same
+  `TrackedAction`. On regeneration, extracted outcomes match existing tracked actions and
+  dismissed items by persistent `OutcomeId` or by an unambiguous one-to-one passage match.
+  Ambiguous overlaps (such as one passage yielding two actions, or only the title or part
+  of the evidence agreeing) are shown as possible matches so the user can link each overlap
+  to an existing action or add it as a new action, and Accept all skips those ambiguous
+  items and reports the count. Tracked actions linked to a meeting stay visible even if
+  regeneration omits them. Moving a meeting to the Trash keeps its tracked actions by
+  default. The Trash dialog offers to permanently delete only actions whose sole source is
+  that meeting, keeping actions shared with other meetings and stating that deleted
   actions cannot be restored with the meeting. Before moving a meeting when action deletion
   is requested, the library verifies that the Actions store is locked, readable, and
   writable. If action deletion still fails after the move, the library reports that the

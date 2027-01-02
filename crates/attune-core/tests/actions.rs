@@ -14,11 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use attune_core::actions::{self, AcceptOutcome, ActionEdit, ActionSource, ActionStore, NewAction};
+use attune_core::actions::{
+    self, AcceptOutcome, ActionEdit, ActionSource, ActionStore, DismissOutcome, NewAction,
+};
 use attune_core::clock;
 use attune_core::date::{Day, Timestamp};
-use attune_core::library::{Library, Roots};
-use attune_core::outcomes::{Due, Outcome, OutcomeKind, Progress};
+use attune_core::library::{Catalog, Library, Roots};
+use attune_core::outcomes::{
+    Brief, Due, MeetingOutcomes, Outcome, OutcomeKind, Progress, SummaryFormat, Written,
+};
 use attune_core::store::MeetingStore;
 use attune_core::time::StreamTime;
 use attune_core::transcript::MeetingId;
@@ -525,5 +529,205 @@ fn finding4_trash_checks_actions_store_first_and_reports_post_trash_failure_clea
         failed.reason.contains("moved to the Trash") && failed.reason.contains("Actions page"),
         "partial failure must explain meeting moved to Trash, actions kept, and can be deleted from Actions page; got: {}",
         failed.reason
+    );
+}
+
+fn swift_fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/swift")
+}
+
+#[test]
+fn review_index_includes_old_and_swift_meetings_excludes_archived_trashed_and_caches_scans() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let swift_dir = dir.path().join("Swift");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    copy_folder(&swift_fixtures(), &swift_dir);
+
+    // Make the Swift Pricing call's action item open (`isDone: false`) so it
+    // appears in To review, and verify its session.json is never modified.
+    let pricing_session = swift_dir
+        .join("Pricing call 04.11.2026 14.00")
+        .join("session.json");
+    let original_swift = fs::read_to_string(&pricing_session)
+        .unwrap()
+        .replace("\"isDone\" : true", "\"isDone\" : false");
+    fs::write(&pricing_session, &original_swift).unwrap();
+
+    // Verify Catalog::scan caches `review_meetings` across unchanged scans (Arc::ptr_eq).
+    let mut catalog = Catalog::new(Roots {
+        meetings: meetings.clone(),
+        swift: Some(swift_dir.clone()),
+    });
+    let first_scan = catalog.scan();
+    let second_scan = catalog.scan();
+    assert!(
+        Arc::ptr_eq(&first_scan.review_meetings, &second_scan.review_meetings),
+        "idle rescans must reuse the precomputed review index without rebuilding"
+    );
+    // Pricing call (2026-11-04) is newer than Planning (2026-11-02).
+    assert_eq!(first_scan.review_meetings.len(), 2);
+    assert_eq!(
+        first_scan.review_meetings[0].display_title(),
+        "Pricing call"
+    );
+    assert_eq!(
+        first_scan.review_meetings[0].items[0].title,
+        "Send Grace the contract"
+    );
+    assert_eq!(
+        first_scan.review_meetings[0].items[0].owner.as_deref(),
+        Some("Ada")
+    );
+    assert_eq!(first_scan.review_meetings[1].display_title(), "Planning");
+
+    // Now test through Library: dismiss the Swift item -> survives restart, Swift file untouched.
+    let lib = Library::spawn(
+        Roots {
+            meetings: meetings.clone(),
+            swift: Some(swift_dir.clone()),
+        },
+        Duration::from_secs(3_600),
+        clock::system(),
+    )
+    .unwrap();
+    lib.refresh_and_wait();
+    let snap = lib.publisher().latest();
+    let pricing_id = snap.review_meetings[0].meeting;
+    let pricing_meeting = snap.open(pricing_id).unwrap().meeting;
+    let swift_outcome = snap.review_meetings[0].items[0].outcome.clone();
+
+    let dismiss_payload = DismissOutcome::from_meeting(&pricing_meeting, &swift_outcome);
+    let dismiss_id = dismiss_payload.id;
+    lib.dismiss_outcome(dismiss_payload);
+    lib.refresh_and_wait();
+
+    let snap = lib.publisher().latest();
+    assert_eq!(
+        snap.review_meetings.len(),
+        1,
+        "dismissed Swift item disappears from To review"
+    );
+    assert_eq!(snap.dismissed_reviews.len(), 1);
+    assert_eq!(snap.dismissed_reviews[0].id, dismiss_id);
+    assert_eq!(
+        fs::read_to_string(&pricing_session).unwrap(),
+        original_swift,
+        "read-only Swift session.json must never be modified on dismiss"
+    );
+
+    // Restart: Swift dismissal stays hidden.
+    drop(lib);
+    let lib = Library::spawn(
+        Roots {
+            meetings: meetings.clone(),
+            swift: Some(swift_dir.clone()),
+        },
+        Duration::from_secs(3_600),
+        clock::system(),
+    )
+    .unwrap();
+    lib.refresh_and_wait();
+    let snap = lib.publisher().latest();
+    assert_eq!(snap.review_meetings.len(), 1);
+    assert_eq!(snap.dismissed_reviews.len(), 1);
+
+    // Undismiss restores the Swift item to To review.
+    lib.undismiss_outcome(dismiss_id);
+    lib.refresh_and_wait();
+    assert_eq!(lib.publisher().latest().review_meetings.len(), 2);
+
+    // Archiving Planning hides it from To review; unarchiving brings it back.
+    lib.set_archived(id(PLANNING), true);
+    lib.refresh_and_wait();
+    assert!(
+        !lib.publisher()
+            .latest()
+            .review_meetings
+            .iter()
+            .any(|m| m.meeting == id(PLANNING))
+    );
+    lib.set_archived(id(PLANNING), false);
+    lib.refresh_and_wait();
+    assert!(
+        lib.publisher()
+            .latest()
+            .review_meetings
+            .iter()
+            .any(|m| m.meeting == id(PLANNING))
+    );
+
+    // Dismissing Planning's item stamps its OutcomeId and survives unambiguous regeneration.
+    let snap = lib.publisher().latest();
+    let planning_meeting = snap.open(id(PLANNING)).unwrap().meeting;
+    let planning_outcome = snap
+        .review_meetings
+        .iter()
+        .find(|m| m.meeting == id(PLANNING))
+        .unwrap()
+        .items[0]
+        .outcome
+        .clone();
+    lib.dismiss_outcome(DismissOutcome::from_meeting(
+        &planning_meeting,
+        &planning_outcome,
+    ));
+    lib.refresh_and_wait();
+    assert!(
+        !lib.publisher()
+            .latest()
+            .review_meetings
+            .iter()
+            .any(|m| m.meeting == id(PLANNING))
+    );
+
+    // Regenerate Planning with reworded title on the same single passage [5.0s].
+    let store = MeetingStore::new(&meetings);
+    let mut regen = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![Outcome::found(
+                OutcomeKind::ActionItem,
+                "Prepare the café opening budget".into(),
+                Some("{P2}".into()),
+                None,
+                vec![StreamTime::from_secs_f64(5.0)],
+            )],
+            ..Written::default()
+        }),
+    );
+    regen.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-06T10:00:00Z").unwrap(),
+    );
+    store.save_outcomes(id(PLANNING), &regen).unwrap();
+    lib.refresh_and_wait();
+    assert!(
+        !lib.publisher()
+            .latest()
+            .review_meetings
+            .iter()
+            .any(|m| m.meeting == id(PLANNING)),
+        "dismissed single-passage item stays hidden after unambiguous regeneration"
+    );
+
+    // Trashing Planning removes it cleanly (and never re-surfaces it).
+    let trash_into = trash_dir.clone();
+    let trash: attune_core::store::Trash = Arc::new(move |folder: &Path| {
+        let name = folder.file_name().unwrap();
+        fs::rename(folder, trash_into.join(name))
+    });
+    lib.trash(id(PLANNING), trash);
+    lib.refresh_and_wait();
+    assert!(
+        !lib.publisher()
+            .latest()
+            .dismissed_reviews
+            .iter()
+            .any(|d| d.meeting == id(PLANNING)),
+        "trashed meeting leaves Dismissed restore list too"
     );
 }

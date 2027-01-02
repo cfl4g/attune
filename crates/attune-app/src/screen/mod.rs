@@ -496,6 +496,20 @@ pub mod keys {
     pub const ACTION_PROJECT: &str = "action-project";
     pub const ACTION_SAVE: &str = "action-save";
     pub const ACTION_CANCEL: &str = "action-cancel";
+    /// The "To review" section on the Actions page: empty-state pointer,
+    /// collapsible section header, pagination, undo bar, skipped-duplicates
+    /// notice, and collapsible Dismissed restore list.
+    pub const ACTIONS_EMPTY_REVIEW_HINT: &str = "actions-empty-review-hint";
+    pub const ACTIONS_EMPTY_REVIEW_SHOW: &str = "actions-empty-review-show";
+    pub const ACTIONS_REVIEW: &str = "actions-review";
+    pub const ACTIONS_REVIEW_TOGGLE: &str = "actions-review-toggle";
+    pub const ACTIONS_REVIEW_MORE: &str = "actions-review-more";
+    pub const ACTIONS_REVIEW_UNDO: &str = "actions-review-undo";
+    pub const ACTIONS_REVIEW_UNDO_BUTTON: &str = "actions-review-undo-button";
+    pub const ACTIONS_REVIEW_UNDO_CLOSE: &str = "actions-review-undo-close";
+    pub const ACTIONS_REVIEW_SKIPPED: &str = "actions-review-skipped";
+    pub const ACTIONS_DISMISSED_TOGGLE: &str = "actions-dismissed-toggle";
+    pub const ACTIONS_DISMISSED_MORE: &str = "actions-dismissed-more";
     /// Link to existing action dialog opened from a meeting's Outcomes tab.
     pub const LINK_ACTION_DIALOG: &str = "link-action-dialog";
     pub const LINK_ACTION_SEARCH: &str = "link-action-search";

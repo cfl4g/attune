@@ -12,9 +12,11 @@
 
 use std::sync::Arc;
 
-use attune_core::actions::{ActionEdit, ActionId, ActionSource, NewAction, TrackedAction};
+use attune_core::actions::{
+    ActionEdit, ActionId, ActionSource, DismissId, DismissOutcome, NewAction, TrackedAction,
+};
 use attune_core::date::Day;
-use attune_core::library::fold;
+use attune_core::library::{DismissedReviewItem, ReviewItem, ReviewMeeting, fold};
 use attune_core::meeting::SavedMeeting;
 use attune_core::outcomes::{Due, Outcome};
 use attune_core::time::StreamTime;
@@ -28,8 +30,17 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 use uuid::Uuid;
 
-use super::{Menu, MenuMotion, Page, Ui, dates, keys, panel};
+use super::{Menu, MenuMotion, Page, Ui, dates, keys, outcomes, panel};
 use crate::style::{Paint, Pressable, metrics, row_time};
+
+/// Starting point: render the newest 5 meetings with unaccepted action items
+/// first, revealing 10 older meetings per press so libraries with many old
+/// meetings stay fast and scannable.
+const INITIAL_REVIEW_MEETINGS: usize = 5;
+const REVIEW_MEETINGS_STEP: usize = 10;
+/// Starting point for the collapsible Dismissed restore list.
+const INITIAL_DISMISSED_ITEMS: usize = 10;
+const DISMISSED_ITEMS_STEP: usize = 20;
 
 /// Which completion state the Actions list shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,13 +88,43 @@ pub(super) struct LinkDialog {
     pub suggested: Vec<ActionId>,
 }
 
-#[derive(Default)]
 pub(super) struct ActionsPage {
     pub status: StatusFilter,
     pub project: ProjectFilter,
     pub query: TextEdit,
     pub form: Option<ActionForm>,
     pub link_dialog: Option<LinkDialog>,
+    /// Whether the "To review" section is collapsed.
+    pub review_collapsed: bool,
+    /// Maximum number of meeting groups currently shown in "To review".
+    pub review_limit: usize,
+    /// Most recent dismissal for immediate 1-click Undo.
+    pub last_dismissed: Option<(DismissId, String)>,
+    /// Notice when Accept all on a review meeting skipped ambiguous items:
+    /// `(meeting, added, skipped)`.
+    pub review_skipped: Option<(MeetingId, usize, usize)>,
+    /// Whether the collapsible "Dismissed" restore footer is expanded.
+    pub dismissed_open: bool,
+    /// Maximum number of dismissed items shown when expanded.
+    pub dismissed_limit: usize,
+}
+
+impl Default for ActionsPage {
+    fn default() -> Self {
+        ActionsPage {
+            status: StatusFilter::default(),
+            project: ProjectFilter::default(),
+            query: TextEdit::default(),
+            form: None,
+            link_dialog: None,
+            review_collapsed: false,
+            review_limit: INITIAL_REVIEW_MEETINGS,
+            last_dismissed: None,
+            review_skipped: None,
+            dismissed_open: false,
+            dismissed_limit: INITIAL_DISMISSED_ITEMS,
+        }
+    }
 }
 
 impl Ui {
@@ -91,6 +132,10 @@ impl Ui {
     pub fn show_actions(&mut self) {
         self.menu = None;
         self.details = None;
+        if self.page != Page::Actions {
+            self.actions.last_dismissed = None;
+            self.actions.review_skipped = None;
+        }
         self.page = Page::Actions;
     }
 
@@ -118,6 +163,133 @@ impl Ui {
     pub fn set_actions_project_filter(&mut self, filter: ProjectFilter) {
         self.menu = None;
         self.actions.project = filter;
+        self.actions.review_limit = INITIAL_REVIEW_MEETINGS;
+        self.actions.review_skipped = None;
+    }
+
+    /// Sets the Actions page filter text directly (for tests and scenes).
+    pub fn set_actions_query(&mut self, query: &str) {
+        self.actions.query = TextEdit::new(query);
+    }
+
+    /// Collapses or expands the "To review" section on the Actions page.
+    pub fn toggle_actions_review(&mut self) {
+        self.menu = None;
+        self.actions.review_collapsed = !self.actions.review_collapsed;
+    }
+
+    /// Reveals the next page of older meetings in "To review".
+    pub fn show_more_review_meetings(&mut self) {
+        self.menu = None;
+        self.actions.review_limit = self
+            .actions
+            .review_limit
+            .saturating_add(REVIEW_MEETINGS_STEP);
+    }
+
+    /// Collapses or expands the "Dismissed" restore footer on the Actions page.
+    pub fn toggle_actions_dismissed(&mut self) {
+        self.menu = None;
+        self.actions.dismissed_open = !self.actions.dismissed_open;
+    }
+
+    /// Reveals more dismissed items in the restore list.
+    pub fn show_more_dismissed_reviews(&mut self) {
+        self.menu = None;
+        self.actions.dismissed_limit = self
+            .actions
+            .dismissed_limit
+            .saturating_add(DISMISSED_ITEMS_STEP);
+    }
+
+    /// Opens a meeting referenced from "To review".
+    pub fn open_review_meeting(&mut self, meeting: MeetingId) {
+        self.open_meeting(meeting, None);
+    }
+
+    /// Accepts one action item from "To review" via the existing accept path.
+    pub(super) fn accept_review_item(&mut self, meeting_id: MeetingId, outcome: Outcome) {
+        let Some(open) = self.catalog.open(meeting_id) else {
+            return;
+        };
+        self.actions.review_skipped = None;
+        self.accept_outcome(&open.meeting, &outcome);
+    }
+
+    /// Accepts every clear unaccepted action item for one meeting in
+    /// "To review", skipping ambiguous overlaps and recording any skip notice.
+    pub(super) fn accept_all_review_meeting(
+        &mut self,
+        meeting_id: MeetingId,
+        clear: Vec<Outcome>,
+        skipped_ambiguous: usize,
+    ) {
+        let Some(open) = self.catalog.open(meeting_id) else {
+            return;
+        };
+        self.actions.review_skipped =
+            (skipped_ambiguous > 0).then_some((meeting_id, clear.len(), skipped_ambiguous));
+        self.accept_all_outcomes(&open.meeting, clear, skipped_ambiguous);
+    }
+
+    /// Opens the existing "Link to existing action" dialog for an ambiguous
+    /// item in "To review".
+    pub(super) fn link_review_item(
+        &mut self,
+        meeting_id: MeetingId,
+        outcome: Outcome,
+        suggested: Vec<ActionId>,
+    ) {
+        let Some(open) = self.catalog.open(meeting_id) else {
+            return;
+        };
+        self.actions.review_skipped = None;
+        self.open_link_action_dialog_with_hints(open.meeting, outcome, suggested);
+    }
+
+    /// Dismisses an action item from "To review" and stores it for immediate Undo.
+    pub(super) fn dismiss_review_item(&mut self, meeting_id: MeetingId, outcome: Outcome) {
+        self.menu = None;
+        let Some(open) = self.catalog.open(meeting_id) else {
+            return;
+        };
+        let payload = DismissOutcome::from_meeting(&open.meeting, &outcome);
+        self.actions.last_dismissed = Some((payload.id, payload.title.clone()));
+        if let Some(library) = &self.library {
+            library.dismiss_outcome(payload);
+        }
+    }
+
+    /// Undoes the most recent dismissal from "To review".
+    pub fn undo_dismiss_review(&mut self) {
+        self.menu = None;
+        let Some((id, _)) = self.actions.last_dismissed.take() else {
+            return;
+        };
+        if let Some(library) = &self.library {
+            library.undismiss_outcome(id);
+        }
+    }
+
+    /// Clears the inline Undo banner without restoring the dismissed item.
+    pub fn clear_dismiss_undo(&mut self) {
+        self.actions.last_dismissed = None;
+    }
+
+    /// Restores a previously dismissed item from the Dismissed footer.
+    pub fn restore_dismissed_review(&mut self, id: DismissId) {
+        self.menu = None;
+        if self
+            .actions
+            .last_dismissed
+            .as_ref()
+            .is_some_and(|(last, _)| *last == id)
+        {
+            self.actions.last_dismissed = None;
+        }
+        if let Some(library) = &self.library {
+            library.undismiss_outcome(id);
+        }
     }
 
     /// Opens the inline form to add a manual action on the Actions page.
@@ -329,6 +501,7 @@ impl Ui {
         if let Some(page) = self.meeting.as_mut() {
             page.accept_skipped = None;
         }
+        self.actions.review_skipped = None;
         let source =
             ActionSource::from_outcome(&dialog.meeting, &dialog.outcome, self.calendar.now());
         if let Some(library) = &self.library {
@@ -513,6 +686,21 @@ fn body(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         ui.actions.form.as_ref().map(|f| &f.mode),
         Some(FormMode::Add)
     );
+    let show_review_area =
+        ui.actions.status == StatusFilter::Open && ui.catalog.actions_error.is_none();
+    let review_groups = if show_review_area {
+        filtered_review_meetings(ui)
+    } else {
+        Vec::new()
+    };
+    let review_item_count: usize = review_groups.iter().map(|g| g.items.len()).sum();
+    let dismissed_items = if show_review_area {
+        filtered_dismissed_reviews(ui)
+    } else {
+        Vec::new()
+    };
+    let has_undo = show_review_area && ui.actions.last_dismissed.is_some();
+    let has_review_content = review_item_count > 0 || !dismissed_items.is_empty() || has_undo;
 
     let mut column = col().w_full().max_w(metrics::COLUMN_MAX).gap(8.0);
 
@@ -543,18 +731,65 @@ fn body(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             } else {
                 "No open actions"
             };
-            return col()
+            if !has_review_content {
+                return col()
+                    .key(keys::EMPTY)
+                    .w_full()
+                    .grow(1.0)
+                    .center()
+                    .pb(40.0)
+                    .child(
+                        text(empty_title)
+                            .key("empty-title")
+                            .font(p.k.ty.body_medium)
+                            .color(p.muted()),
+                    );
+            }
+            let mut empty_block = col()
                 .key(keys::EMPTY)
                 .w_full()
-                .grow(1.0)
                 .center()
-                .pb(40.0)
+                .py(18.0)
+                .gap(4.0)
                 .child(
                     text(empty_title)
                         .key("empty-title")
                         .font(p.k.ty.body_medium)
                         .color(p.muted()),
                 );
+            if review_item_count > 0 {
+                let count_label = if review_item_count == 1 {
+                    "1 action item waiting in To review".to_string()
+                } else {
+                    format!("{review_item_count} action items waiting in To review")
+                };
+                if ui.actions.review_collapsed {
+                    empty_block = empty_block.child(
+                        row()
+                            .key(keys::ACTIONS_EMPTY_REVIEW_HINT)
+                            .gap(6.0)
+                            .center_y()
+                            .child(text(count_label).font(p.k.ty.small).color(p.faint()))
+                            .child(
+                                Button::new("Show")
+                                    .variant(ButtonVariant::Ghost)
+                                    .control_size(ControlSize::Small)
+                                    .on_press(|ui: &mut Ui| ui.toggle_actions_review())
+                                    .build(p.k)
+                                    .pressable()
+                                    .key(keys::ACTIONS_EMPTY_REVIEW_SHOW),
+                            ),
+                    );
+                } else {
+                    empty_block = empty_block.child(
+                        text(format!("{count_label} below"))
+                            .key(keys::ACTIONS_EMPTY_REVIEW_HINT)
+                            .font(p.k.ty.small)
+                            .color(p.faint()),
+                    );
+                }
+            }
+            column = column.child(empty_block);
         }
     } else {
         for action in visible {
@@ -568,6 +803,18 @@ fn body(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
                 column = column.child(action_card(ui, action, today, this_year, p, layer));
             }
         }
+    }
+
+    if has_review_content {
+        column = column.child(el().h(p.hair).w_full().fill(p.k.c.border_weak).my(6.0));
+        column = column.child(review_section(
+            ui,
+            &review_groups,
+            review_item_count,
+            &dismissed_items,
+            this_year,
+            p,
+        ));
     }
 
     col()
@@ -588,6 +835,569 @@ fn body(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         )
 }
 
+fn project_matches(ui: &Ui, project: Option<Uuid>) -> bool {
+    match ui.actions.project {
+        ProjectFilter::All => true,
+        ProjectFilter::None => {
+            project.is_none_or(|pid| !ui.catalog.projects.iter().any(|p| p.id == pid))
+        }
+        ProjectFilter::Project(pid) => project == Some(pid),
+    }
+}
+
+struct FilteredReviewMeeting<'a> {
+    meeting: &'a ReviewMeeting,
+    items: Vec<&'a ReviewItem>,
+}
+
+fn filtered_review_meetings(ui: &Ui) -> Vec<FilteredReviewMeeting<'_>> {
+    let query_folded = fold(&ui.actions.query.text);
+    let words: Vec<&str> = query_folded.split_whitespace().collect();
+
+    ui.catalog
+        .review_meetings
+        .iter()
+        .filter(|m| project_matches(ui, m.project))
+        .filter_map(|m| {
+            if words.is_empty() {
+                return Some(FilteredReviewMeeting {
+                    meeting: m,
+                    items: m.items.iter().collect(),
+                });
+            }
+            let project_folded = m
+                .project
+                .and_then(|pid| ui.catalog.projects.iter().find(|p| p.id == pid))
+                .map(|p| fold(&p.name))
+                .unwrap_or_default();
+            let items: Vec<&ReviewItem> = m
+                .items
+                .iter()
+                .filter(|item| {
+                    words.iter().all(|w| {
+                        item.search_text.contains(w)
+                            || m.search_title.contains(w)
+                            || project_folded.contains(w)
+                    })
+                })
+                .collect();
+            (!items.is_empty()).then_some(FilteredReviewMeeting { meeting: m, items })
+        })
+        .collect()
+}
+
+fn filtered_dismissed_reviews(ui: &Ui) -> Vec<&DismissedReviewItem> {
+    let query_folded = fold(&ui.actions.query.text);
+    let words: Vec<&str> = query_folded.split_whitespace().collect();
+
+    ui.catalog
+        .dismissed_reviews
+        .iter()
+        .filter(|item| project_matches(ui, item.project))
+        .filter(|item| {
+            if words.is_empty() {
+                return true;
+            }
+            let project_folded = item
+                .project
+                .and_then(|pid| ui.catalog.projects.iter().find(|p| p.id == pid))
+                .map(|p| fold(&p.name))
+                .unwrap_or_default();
+            words
+                .iter()
+                .all(|w| item.search_text.contains(w) || project_folded.contains(w))
+        })
+        .collect()
+}
+
+fn review_section(
+    ui: &Ui,
+    groups: &[FilteredReviewMeeting<'_>],
+    total_items: usize,
+    dismissed: &[&DismissedReviewItem],
+    this_year: i64,
+    p: Paint,
+) -> El {
+    let mut section = col().key(keys::ACTIONS_REVIEW).w_full().gap(8.0);
+
+    if total_items > 0 {
+        let collapsed = ui.actions.review_collapsed;
+        let chevron = if collapsed {
+            &icons::CHEVRON_RIGHT
+        } else {
+            &icons::CHEVRON_DOWN
+        };
+        let meeting_count = groups.len();
+        let meetings_label = if meeting_count == 1 {
+            "1 meeting".to_string()
+        } else {
+            format!("{meeting_count} meetings")
+        };
+        let header = row()
+            .key(keys::ACTIONS_REVIEW_TOGGLE)
+            .role("button")
+            .label(format!("To review, {total_items}"))
+            .help(if collapsed {
+                "Expand To review"
+            } else {
+                "Collapse To review"
+            })
+            .w_full()
+            .py(2.0)
+            .gap(6.0)
+            .center_y()
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .on_press(|ui: &mut Ui| ui.toggle_actions_review())
+            .pressable()
+            .child(icon(chevron, 13.0).color(p.muted()).a11y_hidden())
+            .child(
+                text("To review")
+                    .role("heading")
+                    .level(2)
+                    .font(p.k.ty.ui_medium)
+                    .color(p.strong()),
+            )
+            .child(
+                text(total_items.to_string())
+                    .font(p.tabular(p.k.ty.small_medium))
+                    .color(p.muted())
+                    .px(6.0)
+                    .py(1.0)
+                    .radius(p.k.radius.sm)
+                    .fill(p.k.c.layer_02),
+            )
+            .child(text(meetings_label).font(p.k.ty.small).color(p.faint()));
+        section = section.child(header);
+    }
+
+    if let Some((_, title)) = &ui.actions.last_dismissed {
+        let undo_bar = row()
+            .key(keys::ACTIONS_REVIEW_UNDO)
+            .w_full()
+            .px(10.0)
+            .py(6.0)
+            .gap(8.0)
+            .center_y()
+            .radius(p.k.radius.sm)
+            .fill(p.k.c.layer_02)
+            .border(p.hair, p.k.c.border_weak)
+            .child(
+                text(format!("Dismissed \u{201C}{title}\u{201D}"))
+                    .font(p.k.ty.small)
+                    .color(p.muted())
+                    .truncate()
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .child(
+                Button::new("Undo")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(|ui: &mut Ui| ui.undo_dismiss_review())
+                    .build(p.k)
+                    .pressable()
+                    .key(keys::ACTIONS_REVIEW_UNDO_BUTTON),
+            )
+            .child(
+                IconButton::new(&icons::CLOSE_SMALL)
+                    .variant(IconButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .label("Close undo notice")
+                    .on_press(|ui: &mut Ui| ui.clear_dismiss_undo())
+                    .build(p.k)
+                    .pressable()
+                    .key(keys::ACTIONS_REVIEW_UNDO_CLOSE),
+            );
+        section = section.child(undo_bar);
+    }
+
+    if total_items > 0 && !ui.actions.review_collapsed {
+        let shown = groups.len().min(ui.actions.review_limit);
+        for group in &groups[..shown] {
+            section = section.child(review_meeting_card(ui, group, this_year, p));
+        }
+        let remaining = groups.len().saturating_sub(shown);
+        if remaining > 0 {
+            let label = if remaining == 1 {
+                "Show 1 older meeting".to_string()
+            } else {
+                format!("Show more meetings ({remaining} older)")
+            };
+            section = section.child(
+                row().w_full().justify_center().pt(2.0).child(
+                    Button::new(label)
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(|ui: &mut Ui| ui.show_more_review_meetings())
+                        .build(p.k)
+                        .pressable()
+                        .key(keys::ACTIONS_REVIEW_MORE),
+                ),
+            );
+        }
+    }
+
+    if !dismissed.is_empty() {
+        section = section.child(dismissed_footer(ui, dismissed, p));
+    }
+
+    section
+}
+
+fn review_meeting_card(ui: &Ui, group: &FilteredReviewMeeting<'_>, this_year: i64, p: Paint) -> El {
+    let mid = group.meeting.meeting;
+    let meeting_day = Day::of(ui.calendar.local(group.meeting.created_at));
+    let project_name = group.meeting.project.and_then(|pid| {
+        ui.catalog
+            .projects
+            .iter()
+            .find(|proj| proj.id == pid)
+            .map(|proj| proj.name.clone())
+    });
+
+    let mut subtitle_parts = vec![dates::short_day(meeting_day, this_year)];
+    if let Some(proj) = project_name {
+        subtitle_parts.push(proj);
+    }
+
+    let clear_outcomes: Vec<Outcome> = group
+        .items
+        .iter()
+        .filter(|item| item.possible_matches.is_empty())
+        .map(|item| item.outcome.clone())
+        .collect();
+    let ambiguous_count = group.items.len().saturating_sub(clear_outcomes.len());
+    let accept_all_help = if ambiguous_count == 0 {
+        "Add every item from this meeting to Actions".to_string()
+    } else if ambiguous_count == 1 {
+        "Add clear items to Actions (skips 1 possible duplicate)".to_string()
+    } else {
+        format!("Add clear items to Actions (skips {ambiguous_count} possible duplicates)")
+    };
+
+    let mut header = row()
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            text(group.meeting.display_title().to_string())
+                .key(format!("review-meeting-open-{}", mid.0))
+                .role("button")
+                .font(p.k.ty.ui_medium)
+                .color(p.accent())
+                .truncate()
+                .shrink()
+                .cursor(Cursor::Pointer)
+                .focusable(true)
+                .help("Open meeting")
+                .on_press(move |ui: &mut Ui| ui.open_review_meeting(mid))
+                .pressable(),
+        )
+        .child(
+            text(subtitle_parts.join(" · "))
+                .font(p.k.ty.small)
+                .color(p.muted())
+                .truncate()
+                .grow(1.0)
+                .shrink(),
+        );
+
+    if !clear_outcomes.is_empty() {
+        let batch = clear_outcomes;
+        header = header.child(
+            Button::new("Accept all")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help(accept_all_help)
+                .on_press(move |ui: &mut Ui| {
+                    ui.accept_all_review_meeting(mid, batch.clone(), ambiguous_count)
+                })
+                .build(p.k)
+                .pressable()
+                .key(format!("review-accept-all-{}", mid.0)),
+        );
+    }
+
+    let mut card = col()
+        .key(format!("review-meeting-{}", mid.0))
+        .w_full()
+        .radius(p.k.radius.md)
+        .fill(p.card_fill())
+        .border(p.hair, p.k.c.border_weak)
+        .child(header);
+
+    if ambiguous_count > 0
+        && let Some((skipped_mid, added, skipped)) = ui.actions.review_skipped
+        && skipped_mid == mid
+    {
+        let title = if added > 0 {
+            format!("Added {added} to Actions, skipped {skipped}")
+        } else if skipped == 1 {
+            "Skipped 1 possible duplicate".to_string()
+        } else {
+            format!("Skipped {skipped} possible duplicates")
+        };
+        card = card.child(col().w_full().px(12.0).pb(8.0).child(panel::note(
+            p,
+            keys::ACTIONS_REVIEW_SKIPPED,
+            &title,
+            "Link each possible match to its existing action or add it as new.",
+            Some(p.k.c.warning.fg),
+        )));
+    }
+
+    for (i, item) in group.items.iter().enumerate() {
+        card = card
+            .child(el().h(p.hair).w_full().fill(p.k.c.border_weak))
+            .child(review_item_row(ui, mid, meeting_day, i, item, p));
+    }
+
+    p.card_subtle(card)
+}
+
+fn review_item_row(
+    ui: &Ui,
+    mid: MeetingId,
+    meeting_day: Day,
+    i: usize,
+    item: &ReviewItem,
+    p: Paint,
+) -> El {
+    let mut left = col().grow(1.0).shrink().gap(3.0).child(
+        text(item.title.clone())
+            .key(format!("review-title-{}-{i}", mid.0))
+            .font(p.k.ty.ui)
+            .color(p.strong())
+            .wrap(),
+    );
+
+    if !item.possible_matches.is_empty() {
+        let label = if item.possible_matches.len() == 1 {
+            let matched_title = ui
+                .catalog
+                .action(item.possible_matches[0])
+                .map(|a| a.title.as_str())
+                .unwrap_or("an existing action");
+            format!("May be the same as \u{201C}{matched_title}\u{201D}")
+        } else {
+            format!(
+                "May be the same as {} tracked actions",
+                item.possible_matches.len()
+            )
+        };
+        left = left.child(
+            text(label)
+                .key(format!("review-possible-dup-{}-{i}", mid.0))
+                .font(p.k.ty.small_medium)
+                .color(p.k.c.warning.fg)
+                .wrap(),
+        );
+    }
+
+    let mut meta_parts = Vec::new();
+    if let Some(owner) = &item.owner {
+        meta_parts.push(owner.clone());
+    }
+    if let Some(due) = outcomes::due_text(&item.outcome, meeting_day) {
+        meta_parts.push(due);
+    }
+    let first_time = item.outcome.evidence.first().copied();
+    if !meta_parts.is_empty() || first_time.is_some() {
+        let mut meta_row = row().w_full().gap(6.0).center_y().flex_wrap();
+        if !meta_parts.is_empty() {
+            meta_row = meta_row.child(
+                text(meta_parts.join(" · "))
+                    .key(format!("review-meta-{}-{i}", mid.0))
+                    .font(p.k.ty.small)
+                    .color(p.muted())
+                    .wrap(),
+            );
+        }
+        if let Some(at) = first_time {
+            meta_row = meta_row.child(
+                text(row_time(at.as_secs_f64()))
+                    .key(format!("review-at-{}-{i}", mid.0))
+                    .role("button")
+                    .font(p.tabular(p.k.ty.small))
+                    .color(p.accent())
+                    .cursor(Cursor::Pointer)
+                    .help("Open meeting at this passage")
+                    .on_press(move |ui: &mut Ui| ui.open_action_source(mid, Some(at)))
+                    .pressable(),
+            );
+        }
+        left = left.child(meta_row);
+    }
+
+    let mut controls = row().gap(4.0).center_y();
+    let dismiss_outcome = item.outcome.clone();
+    if !item.possible_matches.is_empty() {
+        let link_outcome = item.outcome.clone();
+        let suggested = item.possible_matches.clone();
+        let add_outcome = item.outcome.clone();
+        controls = controls
+            .child(
+                Button::new("Link…")
+                    .icon(&crate::icons::LINK)
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help("Link to existing tracked action")
+                    .on_press(move |ui: &mut Ui| {
+                        ui.link_review_item(mid, link_outcome.clone(), suggested.clone())
+                    })
+                    .build(p.k)
+                    .pressable()
+                    .key(format!("review-link-{}-{i}", mid.0)),
+            )
+            .child(
+                Button::new("Add as new")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help("Add as a new tracked action")
+                    .on_press(move |ui: &mut Ui| ui.accept_review_item(mid, add_outcome.clone()))
+                    .build(p.k)
+                    .pressable()
+                    .key(format!("review-accept-{}-{i}", mid.0)),
+            );
+    } else {
+        let accept_outcome = item.outcome.clone();
+        controls = controls.child(
+            Button::new("Accept")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Small)
+                .help("Add to Actions")
+                .on_press(move |ui: &mut Ui| ui.accept_review_item(mid, accept_outcome.clone()))
+                .build(p.k)
+                .pressable()
+                .key(format!("review-accept-{}-{i}", mid.0)),
+        );
+    }
+    controls = controls.child(
+        IconButton::new(&icons::CLOSE_SMALL)
+            .variant(IconButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .label("Dismiss")
+            .help("Dismiss from To review")
+            .on_press(move |ui: &mut Ui| ui.dismiss_review_item(mid, dismiss_outcome.clone()))
+            .build(p.k)
+            .pressable()
+            .key(format!("review-dismiss-{}-{i}", mid.0)),
+    );
+
+    row()
+        .key(format!("review-item-{}-{i}", mid.0))
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .gap(10.0)
+        .center_y()
+        .child(left)
+        .child(controls)
+}
+
+fn dismissed_footer(ui: &Ui, dismissed: &[&DismissedReviewItem], p: Paint) -> El {
+    let open = ui.actions.dismissed_open;
+    let chevron = if open {
+        &icons::CHEVRON_DOWN
+    } else {
+        &icons::CHEVRON_RIGHT
+    };
+    let toggle = row()
+        .key(keys::ACTIONS_DISMISSED_TOGGLE)
+        .role("button")
+        .label(format!("Dismissed ({})", dismissed.len()))
+        .help(if open {
+            "Hide dismissed items"
+        } else {
+            "Show dismissed items to restore them"
+        })
+        .w_full()
+        .py(4.0)
+        .gap(6.0)
+        .center_y()
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .on_press(|ui: &mut Ui| ui.toggle_actions_dismissed())
+        .pressable()
+        .child(icon(chevron, 12.0).color(p.faint()).a11y_hidden())
+        .child(
+            text(format!("Dismissed ({})", dismissed.len()))
+                .font(p.k.ty.small_medium)
+                .color(p.muted()),
+        );
+
+    let mut block = col().w_full().pt(4.0).gap(4.0).child(toggle);
+    if open {
+        let shown = dismissed.len().min(ui.actions.dismissed_limit);
+        let mut card = col()
+            .w_full()
+            .radius(p.k.radius.md)
+            .fill(p.k.c.layer_02)
+            .border(p.hair, p.k.c.border_weak);
+        for (idx, item) in dismissed[..shown].iter().enumerate() {
+            if idx > 0 {
+                card = card.child(el().h(p.hair).w_full().fill(p.k.c.border_weak));
+            }
+            let id = item.id;
+            let mut sub = item.meeting_title.clone();
+            if let Some(owner) = &item.owner {
+                sub.push_str(&format!(" · {owner}"));
+            }
+            card = card.child(
+                row()
+                    .key(format!("review-dismissed-{}", id.0))
+                    .w_full()
+                    .px(12.0)
+                    .py(7.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(1.0)
+                            .child(
+                                text(item.title.clone())
+                                    .font(p.k.ty.ui)
+                                    .color(p.muted())
+                                    .wrap(),
+                            )
+                            .child(text(sub).font(p.k.ty.small).color(p.faint()).truncate()),
+                    )
+                    .child(
+                        Button::new("Restore")
+                            .variant(ButtonVariant::Ghost)
+                            .control_size(ControlSize::Small)
+                            .help("Move back to To review")
+                            .on_press(move |ui: &mut Ui| ui.restore_dismissed_review(id))
+                            .build(p.k)
+                            .pressable()
+                            .key(format!("review-restore-{}", id.0)),
+                    ),
+            );
+        }
+        block = block.child(card);
+        let remaining = dismissed.len().saturating_sub(shown);
+        if remaining > 0 {
+            block = block.child(
+                row().w_full().justify_center().pt(2.0).child(
+                    Button::new(format!("Show more dismissed ({remaining})"))
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(|ui: &mut Ui| ui.show_more_dismissed_reviews())
+                        .build(p.k)
+                        .pressable()
+                        .key(keys::ACTIONS_DISMISSED_MORE),
+                ),
+            );
+        }
+    }
+    block
+}
+
 fn filtered_actions(ui: &Ui, today: Day) -> Vec<&TrackedAction> {
     let want_done = ui.actions.status == StatusFilter::Completed;
     let query_folded = fold(&ui.actions.query.text);
@@ -598,13 +1408,7 @@ fn filtered_actions(ui: &Ui, today: Day) -> Vec<&TrackedAction> {
         .actions
         .iter()
         .filter(|action| action.done == want_done)
-        .filter(|action| match ui.actions.project {
-            ProjectFilter::All => true,
-            ProjectFilter::None => action
-                .project
-                .is_none_or(|pid| !ui.catalog.projects.iter().any(|p| p.id == pid)),
-            ProjectFilter::Project(pid) => action.project == Some(pid),
-        })
+        .filter(|action| project_matches(ui, action.project))
         .filter(|action| {
             if words.is_empty() {
                 return true;

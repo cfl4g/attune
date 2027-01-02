@@ -20,7 +20,7 @@ use attune_app::meters::Meters;
 use attune_app::offscreen;
 use attune_app::reminders::{Access, ReminderStore, Reminders};
 use attune_app::scenes;
-use attune_app::screen::{Page, SIZE, Tab, Ui, keys};
+use attune_app::screen::{Page, ProjectFilter, SIZE, Tab, Ui, keys};
 use attune_core::actions;
 use attune_core::clock;
 use attune_core::date::{Day, Timestamp};
@@ -70,6 +70,10 @@ fn id(text: &str) -> MeetingId {
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../attune-core/tests/fixtures/attune")
+}
+
+fn swift_fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../attune-core/tests/fixtures/swift")
 }
 
 fn copy_folder(from: &Path, to: &Path) {
@@ -163,12 +167,22 @@ fn spawn_app(
     session: Option<SessionHandle>,
     reminders: Option<Reminders>,
 ) -> (Runtime<Ui>, Library) {
+    spawn_app_with_swift(meetings, None, trash_dir, session, reminders)
+}
+
+fn spawn_app_with_swift(
+    meetings: &Path,
+    swift: Option<&Path>,
+    trash_dir: &Path,
+    session: Option<SessionHandle>,
+    reminders: Option<Reminders>,
+) -> (Runtime<Ui>, Library) {
     let trash_into = trash_dir.to_path_buf();
     let trash: attune_core::store::Trash = Arc::new(move |folder: &Path| {
         let name = folder.file_name().unwrap();
         fs::rename(folder, trash_into.join(name))
     });
-    spawn_app_with_trash(meetings, trash, session, reminders)
+    spawn_app_with_trash_and_swift(meetings, swift, trash, session, reminders)
 }
 
 fn spawn_app_with_trash(
@@ -177,10 +191,20 @@ fn spawn_app_with_trash(
     session: Option<SessionHandle>,
     reminders: Option<Reminders>,
 ) -> (Runtime<Ui>, Library) {
+    spawn_app_with_trash_and_swift(meetings, None, trash, session, reminders)
+}
+
+fn spawn_app_with_trash_and_swift(
+    meetings: &Path,
+    swift: Option<&Path>,
+    trash: attune_core::store::Trash,
+    session: Option<SessionHandle>,
+    reminders: Option<Reminders>,
+) -> (Runtime<Ui>, Library) {
     let library = Library::spawn(
         Roots {
             meetings: meetings.to_path_buf(),
-            swift: None,
+            swift: swift.map(Path::to_path_buf),
         },
         Duration::from_secs(3_600),
         clock::system(),
@@ -1164,4 +1188,506 @@ fn finding4_trash_reports_post_trash_action_delete_failure_to_user() {
             && detail.contains("Actions page"),
         "expected explicit partial-failure guidance, got: {detail}"
     );
+}
+
+/// Creates a synthetic meeting at `created` with the given action items.
+fn create_review_meeting(
+    store: &MeetingStore,
+    meeting_id: MeetingId,
+    title: &str,
+    created: &str,
+    project: Option<Uuid>,
+    outcomes_list: Vec<Outcome>,
+) {
+    let ts = Timestamp::parse(created).unwrap();
+    let claim = store.create(meeting_id, ts, Language::English).unwrap();
+    let mut doc = claim.read().unwrap().unwrap();
+    doc.title = title.into();
+    doc.project = project;
+    doc.stage = Stage::Final;
+    doc.turns = vec![
+        SavedTurn {
+            id: TurnId(1),
+            speaker: Some(SpeakerId(1)),
+            words: vec![Word::new(
+                "Reviewing next steps for the launch.",
+                StreamTime::from_secs_f64(5.0),
+                StreamTime::from_secs_f64(8.0),
+            )],
+        },
+        SavedTurn {
+            id: TurnId(2),
+            speaker: Some(SpeakerId(2)),
+            words: vec![Word::new(
+                "We will follow up on those items this week.",
+                StreamTime::from_secs_f64(15.0),
+                StreamTime::from_secs_f64(19.0),
+            )],
+        },
+    ];
+    doc.speaker_names.insert(SpeakerId(1), "Ada".into());
+    doc.speaker_names.insert(SpeakerId(2), "Grace".into());
+    claim.save(&mut doc, ts).unwrap();
+
+    let mut outcomes = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: outcomes_list,
+            ..Written::default()
+        }),
+    );
+    outcomes.add_summary(SummaryFormat::Standard, vec![], ts);
+    store.save_outcomes(meeting_id, &outcomes).unwrap();
+}
+
+#[test]
+fn to_review_lists_old_and_swift_meetings_newest_first_filters_and_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let swift_dir = dir.path().join("Swift");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    copy_folder(&swift_fixtures(), &swift_dir);
+
+    // Open the Swift Pricing call's action item (`isDone: false`) and keep a copy
+    // to prove the read-only Swift file is never modified.
+    let pricing_session = swift_dir
+        .join("Pricing call 04.11.2026 14.00")
+        .join("session.json");
+    let original_swift = fs::read_to_string(&pricing_session)
+        .unwrap()
+        .replace("\"isDone\" : true", "\"isDone\" : false");
+    fs::write(&pricing_session, &original_swift).unwrap();
+
+    let store = MeetingStore::new(&meetings);
+    let newest_id = MeetingId(Uuid::from_u128(0xfeed_0001));
+    let mut done_item = Outcome::found(
+        OutcomeKind::ActionItem,
+        "Already finished task".into(),
+        Some("{P1}".into()),
+        None,
+        vec![StreamTime::from_secs_f64(15.0)],
+    );
+    done_item.done = true;
+    create_review_meeting(
+        &store,
+        newest_id,
+        "Launch check-in",
+        "2026-11-06T10:00:00Z",
+        None,
+        vec![
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Confirm coffee roaster delivery".into(),
+                Some("{P1}".into()),
+                Some("by Friday".into()),
+                vec![StreamTime::from_secs_f64(5.0)],
+            ),
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Finalize window signage".into(),
+                Some("{P2}".into()),
+                None,
+                vec![StreamTime::from_secs_f64(15.0)],
+            ),
+            done_item,
+        ],
+    );
+
+    let (mut rt, library) =
+        spawn_app_with_swift(&meetings, Some(&swift_dir), &trash_dir, None, None);
+    let project = library.create_project("Café").unwrap();
+    library.file(newest_id, Some(project));
+    until(&mut rt, "project filed", |rt| {
+        rt.state.catalog.meeting(newest_id).and_then(|m| m.project) == Some(project)
+    });
+
+    click(&mut rt, keys::ACTIONS);
+    assert_eq!(rt.state.page, Page::Actions);
+    // Main list is still empty (nothing auto-accepted) and points to "To review".
+    assert!(rt.state.catalog.actions.is_empty());
+    assert_eq!(
+        text_of(&rt, "empty-title").as_deref(),
+        Some("No open actions")
+    );
+    let hint = text_of(&rt, keys::ACTIONS_EMPTY_REVIEW_HINT).unwrap();
+    assert!(
+        hint.contains("4 action items waiting in To review"),
+        "{hint}"
+    );
+
+    // Meetings appear newest first: Launch check-in (Nov 6) -> Pricing call Swift (Nov 4) -> Planning (Nov 2).
+    let pricing_id = rt
+        .state
+        .catalog
+        .review_meetings
+        .iter()
+        .find(|m| m.display_title() == "Pricing call")
+        .unwrap()
+        .meeting;
+    let planning_id = id(PLANNING);
+    let y_of = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect[1]
+    };
+    assert!(
+        y_of(&format!("review-meeting-{}", newest_id.0))
+            < y_of(&format!("review-meeting-{}", pricing_id.0))
+    );
+    assert!(
+        y_of(&format!("review-meeting-{}", pricing_id.0))
+            < y_of(&format!("review-meeting-{}", planning_id.0))
+    );
+    // Done item is excluded from To review.
+    assert!(
+        !texts(&rt)
+            .iter()
+            .any(|t| t.contains("Already finished task"))
+    );
+
+    // Clicking a meeting link opens that meeting.
+    click(&mut rt, &format!("review-meeting-open-{}", pricing_id.0));
+    assert_eq!(rt.state.page, Page::Meeting(pricing_id));
+    click(&mut rt, keys::ACTIONS);
+
+    // Clicking a timestamp opens the meeting at the cited passage.
+    click(&mut rt, &format!("review-at-{}-0", newest_id.0));
+    assert_eq!(rt.state.page, Page::Meeting(newest_id));
+    assert!(rt.state.meeting().unwrap().marked().is_some());
+    click(&mut rt, keys::ACTIONS);
+
+    // Project filter applies to To review.
+    rt.update(|ui, _| ui.set_actions_project_filter(ProjectFilter::Project(project)));
+    settle(&mut rt);
+    assert!(
+        rt.find(&format!("review-meeting-{}", newest_id.0))
+            .is_some()
+    );
+    assert!(
+        rt.find(&format!("review-meeting-{}", pricing_id.0))
+            .is_none()
+    );
+    assert!(
+        rt.find(&format!("review-meeting-{}", planning_id.0))
+            .is_none()
+    );
+    rt.update(|ui, _| ui.set_actions_project_filter(ProjectFilter::All));
+    settle(&mut rt);
+
+    // Text filter applies to To review (matches item title, owner, or meeting title).
+    rt.update(|ui, _| ui.set_actions_query("roaster"));
+    settle(&mut rt);
+    assert!(rt.find(&format!("review-item-{}-0", newest_id.0)).is_some());
+    assert!(rt.find(&format!("review-item-{}-1", newest_id.0)).is_none());
+    assert!(
+        rt.find(&format!("review-meeting-{}", planning_id.0))
+            .is_none()
+    );
+    rt.update(|ui, _| ui.set_actions_query(""));
+    settle(&mut rt);
+
+    // Accept one item from the read-only Swift meeting: moves to main list, leaves To review,
+    // and never touches the Swift session.json.
+    click(&mut rt, &format!("review-accept-{}-0", pricing_id.0));
+    until(&mut rt, "swift item accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    let swift_action_id = rt.state.catalog.actions[0].id;
+    assert_eq!(
+        text_of(&rt, &format!("action-title-{}", swift_action_id.0)).as_deref(),
+        Some("Send Grace the contract")
+    );
+    assert!(
+        rt.find(&format!("review-meeting-{}", pricing_id.0))
+            .is_none(),
+        "accepted item must never show in both places"
+    );
+    assert_eq!(
+        fs::read_to_string(&pricing_session).unwrap(),
+        original_swift,
+        "read-only Swift session.json must stay untouched"
+    );
+
+    // Accept all items of one meeting ("Launch check-in").
+    click(&mut rt, &format!("review-accept-all-{}", newest_id.0));
+    until(&mut rt, "launch check-in items accepted", |rt| {
+        rt.state.catalog.actions.len() == 3
+    });
+    assert!(
+        rt.find(&format!("review-meeting-{}", newest_id.0))
+            .is_none()
+    );
+    assert!(
+        rt.find(&format!("review-meeting-{}", planning_id.0))
+            .is_some()
+    );
+}
+
+#[test]
+fn to_review_dismiss_undo_restore_restart_regeneration_and_ambiguous_handling() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    copy_folder(&fixtures(), &meetings);
+    let store = MeetingStore::new(&meetings);
+    let planning_id = id(PLANNING);
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+    click(&mut rt, keys::ACTIONS);
+    assert!(
+        rt.find(&format!("review-item-{}-0", planning_id.0))
+            .is_some()
+    );
+
+    // 1. Dismiss an item and immediately undo via the inline Undo bar.
+    click(&mut rt, &format!("review-dismiss-{}-0", planning_id.0));
+    until(&mut rt, "item dismissed", |rt| {
+        rt.state.catalog.review_meetings.is_empty() && rt.find(keys::ACTIONS_REVIEW_UNDO).is_some()
+    });
+    click(&mut rt, keys::ACTIONS_REVIEW_UNDO_BUTTON);
+    until(&mut rt, "dismiss undone", |rt| {
+        rt.state.catalog.review_meetings.len() == 1 && rt.find(keys::ACTIONS_REVIEW_UNDO).is_none()
+    });
+
+    // 2. Dismiss again and restart: stays hidden after restart.
+    click(&mut rt, &format!("review-dismiss-{}-0", planning_id.0));
+    until(&mut rt, "item dismissed again", |rt| {
+        rt.state.catalog.dismissed_reviews.len() == 1
+    });
+    let dismiss_id = rt.state.catalog.dismissed_reviews[0].id;
+    drop(rt);
+    drop(library);
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+    click(&mut rt, keys::ACTIONS);
+    assert!(rt.state.catalog.review_meetings.is_empty());
+    assert!(rt.find(keys::ACTIONS_DISMISSED_TOGGLE).is_some());
+
+    // 3. Regenerate Planning with reworded title on the same single passage [5.0s]:
+    //    dismissed item stays hidden.
+    let mut reworded = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![Outcome::found(
+                OutcomeKind::ActionItem,
+                "Prepare the café opening budget".into(),
+                Some("{P2}".into()),
+                None,
+                vec![StreamTime::from_secs_f64(5.0)],
+            )],
+            ..Written::default()
+        }),
+    );
+    reworded.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-06T09:00:00Z").unwrap(),
+    );
+    store.save_outcomes(planning_id, &reworded).unwrap();
+    library.refresh();
+    until(&mut rt, "regenerated outcomes loaded", |rt| {
+        rt.state
+            .catalog
+            .open(planning_id)
+            .and_then(|o| match &o.meeting.progress {
+                Some(Progress::Written(w)) => w.outcomes.first().map(|x| x.title.clone()),
+                _ => None,
+            })
+            .as_deref()
+            == Some("Prepare the café opening budget")
+    });
+    assert!(
+        rt.state.catalog.review_meetings.is_empty(),
+        "definitely same item stays hidden after summary regeneration"
+    );
+
+    // 4. Expand Dismissed footer and click Restore to bring it back.
+    click(&mut rt, keys::ACTIONS_DISMISSED_TOGGLE);
+    assert!(
+        rt.find(&format!("review-restore-{}", dismiss_id.0))
+            .is_some()
+    );
+    click(&mut rt, &format!("review-restore-{}", dismiss_id.0));
+    until(&mut rt, "dismissed item restored", |rt| {
+        rt.state.catalog.review_meetings.len() == 1 && rt.state.catalog.dismissed_reviews.is_empty()
+    });
+
+    // 5. Accept the item, then regenerate with 2 ambiguous items on [5.0s] + 1 clear item on [8.0s].
+    click(&mut rt, &format!("review-accept-{}-0", planning_id.0));
+    until(&mut rt, "accepted", |rt| {
+        rt.state.catalog.actions.len() == 1
+    });
+    let tracked_id = rt.state.catalog.actions[0].id;
+
+    let mut ambiguous = MeetingOutcomes::new(
+        Brief::default(),
+        Progress::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Prepare budget spreadsheet".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Share draft budget with finance".into(),
+                    Some("{P2}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(5.0)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Order café signage".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![StreamTime::from_secs_f64(8.0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    );
+    ambiguous.add_summary(
+        SummaryFormat::Standard,
+        vec![],
+        Timestamp::parse("2026-11-06T10:00:00Z").unwrap(),
+    );
+    store.save_outcomes(planning_id, &ambiguous).unwrap();
+    library.refresh();
+    until(&mut rt, "ambiguous review items shown", |rt| {
+        rt.find(&format!("review-possible-dup-{}-0", planning_id.0))
+            .is_some()
+    });
+
+    // Ambiguous items keep Link… and Add as new; Accept all skips them and accepts only the clear one.
+    assert!(
+        rt.find(&format!("review-link-{}-0", planning_id.0))
+            .is_some()
+    );
+    assert!(
+        rt.find(&format!("review-link-{}-1", planning_id.0))
+            .is_some()
+    );
+    click(&mut rt, &format!("review-accept-all-{}", planning_id.0));
+    until(&mut rt, "clear accepted, ambiguous skipped", |rt| {
+        rt.state.catalog.actions.len() == 2 && rt.find(keys::ACTIONS_REVIEW_SKIPPED).is_some()
+    });
+    assert!(
+        rt.state
+            .catalog
+            .actions
+            .iter()
+            .any(|a| a.title == "Order café signage")
+    );
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t.contains("Added 1 to Actions, skipped 2"))
+    );
+
+    // Link the first ambiguous item to the existing tracked action.
+    click(&mut rt, &format!("review-link-{}-0", planning_id.0));
+    assert!(rt.find(keys::LINK_ACTION_SEARCH).is_some());
+    assert!(texts(&rt).iter().any(|t| t.contains("Possible match")));
+    click(&mut rt, &format!("link-action-{}", tracked_id.0));
+    until(&mut rt, "linked ambiguous item", |rt| {
+        rt.state.catalog.review_meetings.len() == 1
+            && rt.state.catalog.review_meetings[0].items.len() == 1
+    });
+    assert_eq!(rt.state.catalog.actions.len(), 2);
+}
+
+#[test]
+fn to_review_archived_trashed_and_many_meetings_collapse_and_pagination() {
+    let dir = tempfile::tempdir().unwrap();
+    let meetings = dir.path().join("Meetings");
+    let trash_dir = dir.path().join("Trash");
+    fs::create_dir_all(&trash_dir).unwrap();
+    let store = MeetingStore::new(&meetings);
+
+    let mut ids = Vec::new();
+    for i in 1..=12u32 {
+        let mid = MeetingId(Uuid::from_u128(0xbeef_0000 + u128::from(i)));
+        let created = format!("2026-11-{i:02}T10:00:00Z");
+        create_review_meeting(
+            &store,
+            mid,
+            &format!("Weekly sync {i}"),
+            &created,
+            None,
+            vec![Outcome::found(
+                OutcomeKind::ActionItem,
+                format!("Follow up on item {i}"),
+                Some("{P1}".into()),
+                None,
+                vec![StreamTime::from_secs_f64(5.0)],
+            )],
+        );
+        ids.push(mid);
+    }
+
+    let (mut rt, library) = spawn_app(&meetings, &trash_dir, None, None);
+    click(&mut rt, keys::ACTIONS);
+
+    // Initially renders only the newest 5 meetings (12 down to 8) + Show more button.
+    let newest = ids[11];
+    let sixth = ids[6];
+    assert!(rt.find(&format!("review-meeting-{}", newest.0)).is_some());
+    assert!(rt.find(&format!("review-meeting-{}", sixth.0)).is_none());
+    assert!(rt.find(keys::ACTIONS_REVIEW_MORE).is_some());
+
+    // Scroll down to bring Show more into the viewport, then click it to reveal older meetings.
+    let (lx, ly) = rt.find(keys::ACTIONS_LIST).unwrap();
+    rt.wheel(lx, ly, -600.0);
+    settle(&mut rt);
+    click(&mut rt, keys::ACTIONS_REVIEW_MORE);
+    assert!(rt.find(&format!("review-meeting-{}", sixth.0)).is_some());
+    assert!(rt.find(keys::ACTIONS_REVIEW_MORE).is_none());
+
+    // Scroll back to the top and collapse To review; empty-state hint offers Show.
+    rt.wheel(lx, ly, 1000.0);
+    settle(&mut rt);
+    click(&mut rt, keys::ACTIONS_REVIEW_TOGGLE);
+    assert!(rt.find(&format!("review-meeting-{}", newest.0)).is_none());
+    assert!(rt.find(keys::ACTIONS_EMPTY_REVIEW_SHOW).is_some());
+    click(&mut rt, keys::ACTIONS_EMPTY_REVIEW_SHOW);
+    assert!(rt.find(&format!("review-meeting-{}", newest.0)).is_some());
+
+    // Archiving a meeting removes it from To review; unarchiving brings it back.
+    library.set_archived(newest, true);
+    until(&mut rt, "archived hidden", |rt| {
+        !rt.state
+            .catalog
+            .review_meetings
+            .iter()
+            .any(|m| m.meeting == newest)
+    });
+    library.set_archived(newest, false);
+    until(&mut rt, "unarchived restored", |rt| {
+        rt.state
+            .catalog
+            .review_meetings
+            .iter()
+            .any(|m| m.meeting == newest)
+    });
+
+    // Trashing a meeting removes it from To review.
+    rt.update(|ui, _| ui.ask_to_trash(newest));
+    settle(&mut rt);
+    click(&mut rt, keys::TRASH_CONFIRM);
+    until(&mut rt, "trashed removed", |rt| {
+        rt.state.catalog.meeting(newest).is_none()
+            && !rt
+                .state
+                .catalog
+                .review_meetings
+                .iter()
+                .any(|m| m.meeting == newest)
+    });
 }

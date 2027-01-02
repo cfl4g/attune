@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use attune_core::actions::{ActionId, ActionSource, TrackedAction};
+use attune_core::actions::{ActionId, ActionSource, DismissId, DismissedOutcome, TrackedAction};
 use attune_core::clock::ManualClock;
 use attune_core::date::{Day, Timestamp};
 use attune_core::echo::LevelMeter;
@@ -719,6 +719,23 @@ pub const SCENES: &[Scene] = &[
         ui.show_actions();
         ui.start_add_action();
     }),
+    // The Actions page with no meetings and no actions.
+    ("actions-empty", |ui| {
+        ui.show_library(LibrarySnapshot::of(Vec::new()));
+        ui.show_actions();
+    }),
+    // The Actions page with accepted open actions alongside To review
+    // (clear items across Attune and Swift meetings, plus a collapsed Dismissed footer).
+    ("actions-to-review", |ui| {
+        ui.show_library(library_with_actions_and_review());
+        ui.show_actions();
+    }),
+    // The Actions page with no accepted actions yet and many older meetings
+    // waiting in To review (newest 5 shown + Show more meetings).
+    ("actions-to-review-many", |ui| {
+        ui.show_library(library_with_many_review_meetings());
+        ui.show_actions();
+    }),
     // A saved meeting's Outcomes tab showing one tracked action (linked to two
     // meetings) beside an unaccepted action.
     ("meeting-outcomes-tracked", |ui| {
@@ -1301,7 +1318,7 @@ pub fn library_with_actions() -> LibrarySnapshot {
                     meeting_title: "Launch sync".into(),
                     meeting_at: at("2026-11-05T10:00:00Z"),
                     outcome_ids: Vec::new(),
-                    owner: None,
+                    owner: Some("Ada".into()),
                     evidence: launch_menu_ev,
                     matched_titles: vec!["send the menu".into()],
                     linked_at: at("2026-11-09T14:35:00Z"),
@@ -1454,6 +1471,347 @@ fn library_with_ambiguous_actions() -> LibrarySnapshot {
         completed_at: None,
     }];
     base.with_actions(actions)
+}
+
+/// Library snapshot combining accepted open actions with open unaccepted items
+/// across Attune and Swift meetings plus one dismissed item, for the
+/// `actions-to-review` scene.
+fn library_with_actions_and_review() -> LibrarySnapshot {
+    let at = |s: &str| Timestamp::parse(s).unwrap_or(Timestamp::from_unix(0));
+    let due_on =
+        |y: i64, m: i64, d: i64| Day::from_civil(y, m, d).map(attune_core::outcomes::Due::On);
+
+    let m_recent = MeetingId(Uuid::from_u128(0x0a77_5001));
+    let m_swift = MeetingId(Uuid::from_u128(0x0a77_5002));
+    let mut recent = saved(
+        m_recent,
+        "2026-11-09T11:30:00Z",
+        "Café opening check-in",
+        Status::Final,
+        turns(&[
+            (
+                0,
+                "Let's finalize the signage and supplier contract this week.",
+            ),
+            (1, "I'll send the revised quote to the roaster by Thursday."),
+            (2, "Also remember to order menu boards before Monday."),
+        ]),
+    );
+    recent.project = Some(CAFE_OPENING);
+    recent.speaker_names = BTreeMap::from([
+        (SpeakerId(0), "Ada".to_string()),
+        (SpeakerId(1), "Grace".to_string()),
+        (SpeakerId(2), "Lin".to_string()),
+    ]);
+    let r_passages = recent.passages();
+    let r_at = |n: usize| r_passages.get(n).map_or(StreamTime::ZERO, |p| p.start);
+    recent = recent.with_outcomes(Some(MeetingOutcomes::new(
+        Brief::default(),
+        Outcomes::Written(Written {
+            outcomes: vec![
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Send revised quote to the roaster".into(),
+                    Some("{P2}".into()),
+                    Some("by Thursday".into()),
+                    vec![r_at(1)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Order café menu boards".into(),
+                    Some("{P3}".into()),
+                    Some("before Monday".into()),
+                    vec![r_at(2)],
+                ),
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    "Review espresso machine warranty".into(),
+                    Some("{P1}".into()),
+                    None,
+                    vec![r_at(0)],
+                ),
+            ],
+            ..Written::default()
+        }),
+    )));
+
+    let mut swift_call = saved(
+        m_swift,
+        "2026-11-04T14:00:00Z",
+        "Pricing call",
+        Status::Final,
+        turns(&[(0, "I'll send Grace the updated pricing sheet by Friday.")]),
+    );
+    swift_call.origin = Origin::Swift;
+    swift_call.speaker_names = BTreeMap::from([
+        (SpeakerId(0), "Ada".to_string()),
+        (SpeakerId(1), "Grace".to_string()),
+    ]);
+    let s_at = swift_call
+        .passages()
+        .first()
+        .map_or(StreamTime::ZERO, |p| p.start);
+    swift_call = swift_call.with_outcomes(Some(MeetingOutcomes::new(
+        Brief::default(),
+        Outcomes::Written(Written {
+            outcomes: vec![Outcome::found(
+                OutcomeKind::ActionItem,
+                "Send Grace the updated pricing sheet".into(),
+                Some("{P1}".into()),
+                Some("by Friday".into()),
+                vec![s_at],
+            )],
+            ..Written::default()
+        }),
+    )));
+
+    let base = library_with(vec![recent, swift_call]);
+    let planning_vendor_ev = base
+        .open(meetings::PLANNING)
+        .and_then(|o| match &o.meeting.progress {
+            Some(Outcomes::Written(w)) => w
+                .outcomes
+                .iter()
+                .find(|item| item.title == "Take over the vendor contract")
+                .map(|item| item.evidence.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| vec![StreamTime::from_secs_f64(5.0)]);
+    let launch_menu_ev = base
+        .open(meetings::LAUNCH)
+        .and_then(|o| match &o.meeting.progress {
+            Some(Outcomes::Written(w)) => w
+                .outcomes
+                .iter()
+                .find(|item| item.title == "Send the menu")
+                .map(|item| item.evidence.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| vec![StreamTime::from_secs_f64(4.0)]);
+    let actions = vec![TrackedAction {
+        id: ActionId(Uuid::from_u128(0x0ac7_0020)),
+        title: "Take over the vendor contract".into(),
+        done: false,
+        owner: Some("Grace".into()),
+        due: due_on(2026, 11, 13),
+        due_reference_day: None,
+        project: Some(CAFE_OPENING),
+        sources: vec![
+            ActionSource {
+                meeting: meetings::PLANNING,
+                meeting_title: "Untitled meeting".into(),
+                meeting_at: at("2026-11-09T14:05:00Z"),
+                outcome_ids: Vec::new(),
+                owner: Some("Speaker 3".into()),
+                evidence: planning_vendor_ev,
+                matched_titles: vec!["take over the vendor contract".into()],
+                linked_at: at("2026-11-09T14:30:00Z"),
+            },
+            ActionSource {
+                meeting: meetings::LAUNCH,
+                meeting_title: "Launch sync".into(),
+                meeting_at: at("2026-11-05T10:00:00Z"),
+                outcome_ids: Vec::new(),
+                owner: Some("Ada".into()),
+                evidence: launch_menu_ev,
+                matched_titles: vec!["send the menu".into()],
+                linked_at: at("2026-11-09T14:35:00Z"),
+            },
+        ],
+        sent_to_reminders: None,
+        created_at: at("2026-11-09T14:30:00Z"),
+        updated_at: at("2026-11-09T14:35:00Z"),
+        completed_at: None,
+    }];
+    let dismissed = vec![DismissedOutcome {
+        id: DismissId(Uuid::from_u128(0x0d15_0001)),
+        meeting: m_recent,
+        meeting_title: "Café opening check-in".into(),
+        outcome_id: None,
+        title: "Review espresso machine warranty".into(),
+        owner: Some("Ada".into()),
+        evidence: vec![r_at(0)],
+        matched_titles: vec!["review espresso machine warranty".into()],
+        dismissed_at: at("2026-11-09T12:00:00Z"),
+    }];
+    base.with_actions(actions).with_dismissed(dismissed)
+}
+
+/// Library snapshot with zero accepted actions and 12 older meetings (including
+/// read-only Swift meetings) waiting in To review, for `actions-to-review-many`.
+fn library_with_many_review_meetings() -> LibrarySnapshot {
+    type SeedItem = (&'static str, &'static str, Option<&'static str>);
+    type SeedMeeting = (
+        &'static str,
+        &'static str,
+        bool,
+        Option<Uuid>,
+        &'static [SeedItem],
+    );
+    let entries: &[SeedMeeting] = &[
+        (
+            "Launch readiness review",
+            "2026-11-09T14:00:00Z",
+            false,
+            Some(CAFE_OPENING),
+            &[
+                (
+                    "Publish launch checklist to the team",
+                    "Ada",
+                    Some("by Tuesday"),
+                ),
+                (
+                    "Confirm barista opening shifts",
+                    "Grace",
+                    Some("by Wednesday"),
+                ),
+            ],
+        ),
+        (
+            "Supplier walkthrough",
+            "2026-11-08T10:30:00Z",
+            false,
+            Some(CAFE_OPENING),
+            &[(
+                "Send revised pastry order volumes",
+                "Lin",
+                Some("by Thursday"),
+            )],
+        ),
+        (
+            "Pricing call",
+            "2026-11-07T15:00:00Z",
+            true,
+            None,
+            &[("Share final annual pricing sheet", "Ada", Some("by Friday"))],
+        ),
+        (
+            "Interior fit-out sync",
+            "2026-11-06T09:15:00Z",
+            false,
+            Some(CAFE_OPENING),
+            &[("Approve pendant light placement", "Grace", None)],
+        ),
+        (
+            "Website copy review",
+            "2026-11-05T13:00:00Z",
+            true,
+            None,
+            &[(
+                "Update opening hours on landing page",
+                "Lin",
+                Some("next week"),
+            )],
+        ),
+        (
+            "Roaster tasting",
+            "2026-11-04T11:00:00Z",
+            false,
+            Some(CAFE_OPENING),
+            &[("Lock house espresso blend ratio", "Grace", None)],
+        ),
+        (
+            "Insurance check-in",
+            "2026-11-03T16:00:00Z",
+            true,
+            None,
+            &[("Send certificate of liability to landlord", "Ada", None)],
+        ),
+        (
+            "POS hardware setup",
+            "2026-11-02T10:00:00Z",
+            false,
+            Some(CAFE_OPENING),
+            &[("Test card reader offline queue", "Lin", None)],
+        ),
+        (
+            "Health inspection prep",
+            "2026-10-30T14:00:00Z",
+            false,
+            Some(CAFE_OPENING),
+            &[("Post allergen signage behind counter", "Grace", None)],
+        ),
+        (
+            "Neighborhood preview",
+            "2026-10-28T17:00:00Z",
+            true,
+            None,
+            &[("Print soft-opening invitations", "Ada", None)],
+        ),
+        (
+            "Accounting handoff",
+            "2026-10-25T09:00:00Z",
+            false,
+            None,
+            &[("Connect merchant payout account", "Ada", None)],
+        ),
+        (
+            "Lease addendum review",
+            "2026-10-20T11:30:00Z",
+            true,
+            Some(CAFE_OPENING),
+            &[("Archive signed patio permit", "Lin", None)],
+        ),
+    ];
+
+    let mut meetings = Vec::new();
+    for (idx, &(title, created, is_swift, project, items)) in entries.iter().enumerate() {
+        let mid = MeetingId(Uuid::from_u128(0x0a77_6000 + idx as u128));
+        let mut m = saved(
+            mid,
+            created,
+            title,
+            Status::Final,
+            turns(&[
+                (0, "Let's capture the next steps before we wrap up."),
+                (1, "Sounds good, I'll follow up on that this week."),
+            ]),
+        );
+        if is_swift {
+            m.origin = Origin::Swift;
+        }
+        m.project = project;
+        m.speaker_names = BTreeMap::from([
+            (SpeakerId(0), "Ada".to_string()),
+            (SpeakerId(1), "Grace".to_string()),
+        ]);
+        let p_at = m.passages().first().map_or(StreamTime::ZERO, |p| p.start);
+        let outcomes = items
+            .iter()
+            .enumerate()
+            .map(|(j, &(o_title, owner, due))| {
+                Outcome::found(
+                    OutcomeKind::ActionItem,
+                    o_title.into(),
+                    Some(owner.into()),
+                    due.map(str::to_string),
+                    vec![StreamTime::from_secs_f64(
+                        p_at.as_secs_f64() + (j as f64) * 5.0,
+                    )],
+                )
+            })
+            .collect();
+        m = m.with_outcomes(Some(MeetingOutcomes::new(
+            Brief::default(),
+            Outcomes::Written(Written {
+                outcomes,
+                ..Written::default()
+            }),
+        )));
+        meetings.push(m);
+    }
+
+    let mut snapshot = LibrarySnapshot::of(meetings);
+    snapshot.projects = vec![attune_core::library::Project {
+        id: CAFE_OPENING,
+        name: "Café opening".into(),
+        instructions: String::new(),
+        terms: Default::default(),
+        defaults: None,
+        origin: Origin::Swift,
+    }]
+    .into();
+    snapshot
 }
 
 /// What the Swift Attune wrote about the launch sync, as Attune reads

@@ -830,6 +830,21 @@ fn golden_actions_add_scene() {
 }
 
 #[test]
+fn golden_actions_empty_scene() {
+    check_golden("actions-empty");
+}
+
+#[test]
+fn golden_actions_to_review_scene() {
+    check_golden("actions-to-review");
+}
+
+#[test]
+fn golden_actions_to_review_many_scene() {
+    check_golden("actions-to-review-many");
+}
+
+#[test]
 fn golden_meeting_outcomes_tracked_scene() {
     check_golden("meeting-outcomes-tracked");
 }
