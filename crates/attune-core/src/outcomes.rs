@@ -531,9 +531,19 @@ pub fn carry_over_ids(prior: &[OutcomeIdentity], extracted: &mut [Outcome]) {
         if e_norm[ei].1 == *p_ev
             && !owners_conflict(prior[pi].owner.as_deref(), extracted[ei].owner.as_deref())
         {
-            extracted[ei].id = Some(prior[pi].id);
-            p_used[pi] = true;
-            e_used[ei] = true;
+            // Never carry over on evidence alone if either side's title matches a
+            // different outcome of the same kind (e.g. swapped citations).
+            let extracted_title_matches_other_prior = !e_norm[ei].0.is_empty()
+                && (0..prior.len())
+                    .any(|k| k != pi && prior[k].kind == *kind && p_norm[k].0 == e_norm[ei].0);
+            let prior_title_matches_other_extracted = !p_norm[pi].0.is_empty()
+                && (0..extracted.len())
+                    .any(|k| k != ei && extracted[k].kind == *kind && e_norm[k].0 == p_norm[pi].0);
+            if !extracted_title_matches_other_prior && !prior_title_matches_other_extracted {
+                extracted[ei].id = Some(prior[pi].id);
+                p_used[pi] = true;
+                e_used[ei] = true;
+            }
         }
     }
 
@@ -1467,5 +1477,61 @@ mod tests {
         assert!(extracted[4].id.is_some() && extracted[4].id != Some(id_split));
         assert_ne!(extracted[3].id, extracted[4].id);
         assert!(extracted[5].id.is_some() && extracted[5].id != Some(id_partial));
+    }
+
+    #[test]
+    fn carry_over_ids_does_not_swap_when_evidence_exchanges_between_titles() {
+        let id_contract = OutcomeId::new();
+        let id_budget = OutcomeId::new();
+
+        let prior = vec![
+            OutcomeIdentity {
+                id: id_contract,
+                kind: OutcomeKind::ActionItem,
+                title: "Send contract".into(),
+                owner: Some("Ada".into()),
+                evidence: vec![StreamTime::from_secs_f64(10.0)],
+            },
+            OutcomeIdentity {
+                id: id_budget,
+                kind: OutcomeKind::ActionItem,
+                title: "Prepare budget".into(),
+                owner: Some("Ada".into()),
+                evidence: vec![StreamTime::from_secs_f64(20.0)],
+            },
+        ];
+
+        // Regeneration swaps citations A (10s) and B (20s) between the two titles.
+        let mut extracted = vec![
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Prepare budget".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            ),
+            Outcome::found(
+                OutcomeKind::ActionItem,
+                "Send contract".into(),
+                Some("Ada".into()),
+                None,
+                vec![StreamTime::from_secs_f64(20.0)],
+            ),
+        ];
+
+        carry_over_ids(&prior, &mut extracted);
+        assert!(
+            extracted[0].id.is_some()
+                && extracted[0].id != Some(id_contract)
+                && extracted[0].id != Some(id_budget),
+            "Prepare budget citing A must get a fresh ID instead of swapping to Send contract's ID"
+        );
+        assert!(
+            extracted[1].id.is_some()
+                && extracted[1].id != Some(id_contract)
+                && extracted[1].id != Some(id_budget),
+            "Send contract citing B must get a fresh ID instead of swapping to Prepare budget's ID"
+        );
+        assert_ne!(extracted[0].id, extracted[1].id);
     }
 }

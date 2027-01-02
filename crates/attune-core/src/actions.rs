@@ -423,8 +423,29 @@ pub fn resolve_meeting_outcomes<'a>(
         if e_ev[ei] == t_ev[ti]
             && !owners_conflict(e_owners[ei].as_deref(), t_owners[ti].as_deref())
         {
-            resolved[ei] = Some(OutcomeResolution::Tracked(meeting_actions[ti].0));
-            t_matched[ti] = true;
+            // Never match on evidence alone if either side's title matches a
+            // different tracked action or extracted outcome in this meeting
+            // (e.g. citations swapped on regeneration).
+            let extracted_title_matches_other_tracked = (0..meeting_actions.len()).any(|k| {
+                if k == ti {
+                    return false;
+                }
+                let (other_action, other_source) = meeting_actions[k];
+                let other_title = normalize_title(&other_action.title);
+                other_source.matches_titles(&e_titles[ei])
+                    || (!other_title.is_empty() && e_titles[ei].contains(&other_title))
+            });
+            let (action, source) = meeting_actions[ti];
+            let tracked_title = normalize_title(&action.title);
+            let tracked_title_matches_other_extracted = (0..extracted.len()).any(|k| {
+                k != ei
+                    && (source.matches_titles(&e_titles[k])
+                        || (!tracked_title.is_empty() && e_titles[k].contains(&tracked_title)))
+            });
+            if !extracted_title_matches_other_tracked && !tracked_title_matches_other_extracted {
+                resolved[ei] = Some(OutcomeResolution::Tracked(action));
+                t_matched[ti] = true;
+            }
         }
     }
 
@@ -780,7 +801,10 @@ impl ActionStore {
                     if item.title.trim().is_empty() {
                         continue;
                     }
-                    if find_existing_for_accept(&file.actions, &item).is_some() {
+                    // Batch resolution already excluded tracked and ambiguous items;
+                    // deduplicate exact ID/field repeats within the batch without
+                    // losing multi-action passage context.
+                    if find_existing_for_accept(&file.actions, &item.clone().as_new()).is_some() {
                         continue;
                     }
                     let action = build_from_accept(item, now)?;
@@ -793,15 +817,18 @@ impl ActionStore {
     }
 
     /// Verifies that the actions store can be locked, read by this build, and
-    /// written to without modifying `actions.json`.
+    /// written to without modifying `actions.json` or touching any pre-existing
+    /// file in the folder.
     pub fn check_writable(&self) -> Result<(), StoreError> {
         let _guard = ACTIONS_WRITE.lock().unwrap_or_else(|e| e.into_inner());
         store::owner_only_dir(&self.folder, true)?;
         let _lock = self.acquire_lock()?;
         let _ = self.load()?;
-        let probe = self.folder.join(format!("{FILE}.probe"));
+        let probe = self
+            .folder
+            .join(format!(".{FILE}.probe-{}", Uuid::new_v4()));
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -812,7 +839,7 @@ impl ActionStore {
             error,
         })?;
         drop(file);
-        fs::remove_file(&probe).ok();
+        fs::remove_file(&probe).map_err(|error| StoreError::Io { path: probe, error })?;
         Ok(())
     }
 
@@ -1511,5 +1538,218 @@ mod tests {
         assert!(created);
         assert_ne!(forced.id, tracked.id);
         assert_eq!(store.read().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn resolve_meeting_outcomes_does_not_swap_identities_when_evidence_exchanges() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActionStore::new(dir.path().join(FOLDER));
+        let m1 = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        // Before: "Send contract" cites A (10s), "Prepare budget" cites B (20s), same owner.
+        // Mark "Send contract" completed so a swap would show the wrong completion state.
+        let (contract, _) = store
+            .accept(sample_accept(m1, "Send contract", 10.0), now)
+            .unwrap();
+        store
+            .edit(contract.id, &ActionEdit::SetDone(true), now)
+            .unwrap();
+        let (budget, _) = store
+            .accept(sample_accept(m1, "Prepare budget", 20.0), now)
+            .unwrap();
+
+        // After regeneration (older meeting without IDs, or fresh IDs after carry_over_ids):
+        // "Prepare budget" cites A (10s), "Send contract" cites B (20s).
+        let extracted = vec![
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Prepare budget".into(),
+                Some("Grace".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            ),
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Send contract".into(),
+                Some("Grace".into()),
+                None,
+                vec![StreamTime::from_secs_f64(20.0)],
+            ),
+        ];
+
+        let all = store.read().unwrap();
+        let res = resolve_meeting_outcomes(&all, m1, &extracted, |s| s.to_string());
+        assert!(
+            matches!(&res.outcomes[0], OutcomeResolution::Ambiguous(_)),
+            "Prepare budget citing A must be ambiguous, not swapped to Send contract: {:?}",
+            res.outcomes[0]
+        );
+        assert!(
+            matches!(&res.outcomes[1], OutcomeResolution::Ambiguous(_)),
+            "Send contract citing B must be ambiguous, not swapped to Prepare budget: {:?}",
+            res.outcomes[1]
+        );
+        assert_eq!(res.unmatched_tracked.len(), 2);
+        assert!(
+            res.unmatched_tracked
+                .iter()
+                .find(|a| a.id == contract.id)
+                .unwrap()
+                .done
+        );
+        assert!(
+            !res.unmatched_tracked
+                .iter()
+                .find(|a| a.id == budget.id)
+                .unwrap()
+                .done
+        );
+
+        // Also verify the persistent-ID regeneration path (carry_over_ids followed by
+        // resolve_meeting_outcomes) with one action completed.
+        let id_dir = tempfile::tempdir().unwrap();
+        let id_store = ActionStore::new(id_dir.path().join(FOLDER));
+        let id_contract = OutcomeId::new();
+        let id_budget = OutcomeId::new();
+        let mut a1 = sample_accept(m1, "Send contract", 10.0);
+        a1.outcome_id = Some(id_contract);
+        let (t_contract, _) = id_store.accept(a1, now).unwrap();
+        id_store
+            .edit(t_contract.id, &ActionEdit::SetDone(true), now)
+            .unwrap();
+        let mut a2 = sample_accept(m1, "Prepare budget", 20.0);
+        a2.outcome_id = Some(id_budget);
+        let (t_budget, _) = id_store.accept(a2, now).unwrap();
+
+        let prior = vec![
+            crate::outcomes::OutcomeIdentity {
+                id: id_contract,
+                kind: crate::outcomes::OutcomeKind::ActionItem,
+                title: "Send contract".into(),
+                owner: Some("Grace".into()),
+                evidence: vec![StreamTime::from_secs_f64(10.0)],
+            },
+            crate::outcomes::OutcomeIdentity {
+                id: id_budget,
+                kind: crate::outcomes::OutcomeKind::ActionItem,
+                title: "Prepare budget".into(),
+                owner: Some("Grace".into()),
+                evidence: vec![StreamTime::from_secs_f64(20.0)],
+            },
+        ];
+        let mut regen = extracted;
+        crate::outcomes::carry_over_ids(&prior, &mut regen);
+        assert_ne!(regen[0].id, Some(id_contract));
+        assert_ne!(regen[1].id, Some(id_budget));
+        let all_id = id_store.read().unwrap();
+        let res_id = resolve_meeting_outcomes(&all_id, m1, &regen, |s| s.to_string());
+        assert!(matches!(
+            &res_id.outcomes[0],
+            OutcomeResolution::Ambiguous(_)
+        ));
+        assert!(matches!(
+            &res_id.outcomes[1],
+            OutcomeResolution::Ambiguous(_)
+        ));
+        assert!(
+            res_id
+                .unmatched_tracked
+                .iter()
+                .find(|a| a.id == t_contract.id)
+                .unwrap()
+                .done
+        );
+        assert!(
+            !res_id
+                .unmatched_tracked
+                .iter()
+                .find(|a| a.id == t_budget.id)
+                .unwrap()
+                .done
+        );
+    }
+
+    #[test]
+    fn check_writable_leaves_existing_probe_file_untouched_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        let old_probe = folder.join(format!("{FILE}.probe"));
+        let sentinel = b"keep this user file intact";
+        fs::write(&old_probe, sentinel).unwrap();
+
+        let store = ActionStore::new(&folder);
+        store.check_writable().unwrap();
+
+        assert_eq!(
+            fs::read(&old_probe)
+                .expect("pre-existing actions.json.probe must not be deleted or overwritten"),
+            sentinel
+        );
+        let leftovers: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".probe-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no temporary probe files should remain: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn same_passage_second_outcome_stays_plain_untracked_once_first_is_matched() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActionStore::new(dir.path().join(FOLDER));
+        let m1 = MeetingId::new();
+        let now = ts("2026-11-02T10:30:00Z");
+
+        // One passage (10s) yields two real actions by the same owner.
+        let id1 = OutcomeId::new();
+        let id2 = OutcomeId::new();
+        let mut accept_first = sample_accept(m1, "Draft the budget", 10.0);
+        accept_first.outcome_id = Some(id1);
+        let (tracked_first, _) = store.accept(accept_first, now).unwrap();
+
+        let extracted = vec![
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Draft the budget".into(),
+                Some("Grace".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            )
+            .with_id(id1),
+            Outcome::found(
+                crate::outcomes::OutcomeKind::ActionItem,
+                "Book the venue".into(),
+                Some("Grace".into()),
+                None,
+                vec![StreamTime::from_secs_f64(10.0)],
+            )
+            .with_id(id2),
+        ];
+
+        let all = store.read().unwrap();
+        let res = resolve_meeting_outcomes(&all, m1, &extracted, |s| s.to_string());
+        assert_eq!(res.outcomes[0], OutcomeResolution::Tracked(&all[0]));
+        assert_eq!(
+            res.outcomes[1],
+            OutcomeResolution::Untracked,
+            "second real action on the same passage must stay plain Untracked, not Ambiguous"
+        );
+        assert!(res.unmatched_tracked.is_empty());
+
+        // Accept all accepts the second action cleanly alongside the already-tracked first one.
+        let mut item1 = sample_accept(m1, "Draft the budget", 10.0);
+        item1.outcome_id = Some(id1);
+        let mut item2 = sample_accept(m1, "Book the venue", 10.0);
+        item2.outcome_id = Some(id2);
+        let added = store.accept_all(vec![item1, item2], now).unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].title, "Book the venue");
+        assert_ne!(added[0].id, tracked_first.id);
     }
 }
