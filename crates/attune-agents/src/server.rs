@@ -280,7 +280,7 @@ struct SpawnRequest {
 enum Spawner {
     Stopped,
     Idle,
-    Pending(SpawnRequest),
+    Pending(Box<SpawnRequest>),
 }
 
 struct Inner {
@@ -807,7 +807,7 @@ impl Shared {
             return command.spawn();
         }
         let (reply, receiver) = std::sync::mpsc::channel();
-        inner.spawner = Spawner::Pending(SpawnRequest { command, reply });
+        inner.spawner = Spawner::Pending(Box::new(SpawnRequest { command, reply }));
         self.changed.notify_all();
         drop(inner);
         receiver
