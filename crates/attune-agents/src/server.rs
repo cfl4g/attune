@@ -337,14 +337,29 @@ impl ManagedChild {
         executable: &Path,
         port: u16,
         model: &Path,
+        log: &Log,
     ) -> ManagedChild {
         #[cfg(windows)]
-        let job = process::ChildJob::attach(&child);
+        let job = match process::ChildJob::attach(&child) {
+            Ok(job) => Some(job),
+            Err(error) => {
+                log.note(&error.to_string());
+                None
+            }
+        };
         let record = owner_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            .and_then(|owner| owner.record_child(&child, executable, port, model));
+            .and_then(
+                |owner| match owner.record_child(&child, executable, port, model) {
+                    Ok(guard) => Some(guard),
+                    Err(error) => {
+                        log.note(&error.to_string());
+                        None
+                    }
+                },
+            );
         ManagedChild {
             child,
             #[cfg(windows)]
@@ -394,8 +409,11 @@ impl ModelServer {
         let now = settings.clock.now();
         // If the log folder already exists (e.g. Application Support on launch,
         // or a second run after a SIGKILL), acquire the lock and reap any
-        // verified orphan before anything else runs.
-        let owner_lock = process::OwnerLock::acquire_and_reap(&settings.log, false);
+        // verified orphan before anything else runs. Any setup failure is
+        // retried and logged once `start()` opens `llama-server.log`.
+        let owner_lock = process::OwnerLock::acquire_and_reap(&settings.log, false)
+            .ok()
+            .flatten();
         let shared = Arc::new(Shared {
             settings,
             shutdown: Cancel::new(),
@@ -765,13 +783,16 @@ impl Shared {
         .with_api_key(api_key)
     }
 
-    fn ensure_owner_lock(&self) {
+    fn ensure_owner_lock(&self, log: &Log) {
         let mut lock = self
             .owner_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if lock.is_none() {
-            *lock = process::OwnerLock::acquire_and_reap(&self.settings.log, true);
+            match process::OwnerLock::acquire_and_reap(&self.settings.log, true) {
+                Ok(acquired) => *lock = acquired,
+                Err(error) => log.note(&error.to_string()),
+            }
         }
     }
 
@@ -828,7 +849,7 @@ impl Shared {
         })?;
         let api_key = generate_api_key();
         let log = Arc::new(Log::open(&settings.log));
-        self.ensure_owner_lock();
+        self.ensure_owner_lock(&log);
         let mut command = Command::new(&settings.executable);
         // Pass the per-launch bearer secret via the environment rather than
         // `--api-key` so other local users cannot read it from `ps`.
@@ -917,6 +938,7 @@ impl Shared {
             &settings.executable,
             port,
             &files.weights,
+            &log,
         );
         {
             let mut inner = self.lock();
@@ -1203,6 +1225,11 @@ impl Log {
                 }
             })
             .ok();
+    }
+
+    /// Writes a single diagnostic line from Attune into the server log.
+    fn note(&self, line: &str) {
+        self.append(format!("{line}\n").as_bytes());
     }
 
     fn append(&self, bytes: &[u8]) {

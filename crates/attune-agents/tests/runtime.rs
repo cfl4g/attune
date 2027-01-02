@@ -949,3 +949,25 @@ fn second_server_on_same_log_does_not_kill_first_live_server_and_clean_stop_remo
         "clean shutdown must remove the run record"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unwritable_run_record_logs_protection_failure_and_still_serves() {
+    let fixture = Fixture::new("unwritable-record");
+    fixture.script(E4B, json!({"replies": [{"text": ["ok"]}]}));
+    // Place a directory at `llama-server.pid.json` so `rename` fails with
+    // EISDIR even under privileged CI users.
+    let logs = fixture.dir.join("logs");
+    let record_dir = logs.join("llama-server.pid.json");
+    std::fs::create_dir_all(&record_dir).unwrap();
+
+    let server = ModelServer::new(fixture.settings());
+    assert_eq!(ask(&server, Priority::Live, "hello").unwrap(), "ok");
+    server.shutdown();
+
+    let written = std::fs::read_to_string(logs.join("llama-server.log")).unwrap();
+    assert!(
+        written.contains("[Attune] orphan protection failed at rename run record:"),
+        "expected protection error in llama-server.log, got:\n{written}"
+    );
+}

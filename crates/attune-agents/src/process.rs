@@ -23,10 +23,30 @@
     reason = "OS process lifecycle and orphan-verification syscalls; every unsafe block has a SAFETY comment"
 )]
 
+use std::fmt;
+use std::io;
 use std::path::Path;
 use std::process::Child;
 #[cfg(target_os = "linux")]
 use std::process::Command;
+
+/// Why OS-level orphan protection could not be set up. Starting `llama-server`
+/// continues anyway and writes this message as one line in `llama-server.log`.
+#[derive(Debug)]
+pub(crate) struct ProtectionError {
+    pub(crate) step: &'static str,
+    pub(crate) error: io::Error,
+}
+
+impl fmt::Display for ProtectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "[Attune] orphan protection failed at {}: {}",
+            self.step, self.error
+        )
+    }
+}
 
 #[cfg(unix)]
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -82,7 +102,7 @@ unsafe impl Sync for ChildJob {}
 
 #[cfg(windows)]
 impl ChildJob {
-    pub(crate) fn attach(child: &Child) -> Option<ChildJob> {
+    pub(crate) fn attach(child: &Child) -> Result<ChildJob, ProtectionError> {
         win32::assign_kill_on_close(child).map(|handle| ChildJob { handle })
     }
 }
@@ -105,10 +125,13 @@ impl Drop for ChildJob {
 )]
 mod win32 {
     use std::ffi::c_void;
+    use std::io;
     use std::mem::{size_of, zeroed};
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
     use std::ptr::{self, NonNull};
+
+    use super::ProtectionError;
 
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
@@ -159,11 +182,14 @@ mod win32 {
         pub(super) fn CloseHandle(h_object: *mut c_void) -> i32;
     }
 
-    pub(super) fn assign_kill_on_close(child: &Child) -> Option<NonNull<c_void>> {
+    pub(super) fn assign_kill_on_close(child: &Child) -> Result<NonNull<c_void>, ProtectionError> {
         // SAFETY: Passing null security attributes and null name creates an
         // anonymous job object owned by this process.
         let job = unsafe { CreateJobObjectW(ptr::null_mut(), ptr::null()) };
-        let job = NonNull::new(job)?;
+        let job = NonNull::new(job).ok_or_else(|| ProtectionError {
+            step: "create Windows job object",
+            error: io::Error::last_os_error(),
+        })?;
 
         // SAFETY: `JobObjectExtendedLimitInformation` is a C POD struct whose
         // zeroed representation is valid with only `limit_flags` populated.
@@ -181,21 +207,29 @@ mod win32 {
             )
         };
         if configured == 0 {
+            let error = io::Error::last_os_error();
             // SAFETY: `job` is owned and not yet returned.
             unsafe { CloseHandle(job.as_ptr()) };
-            return None;
+            return Err(ProtectionError {
+                step: "configure Windows job object",
+                error,
+            });
         }
 
         // SAFETY: `job` is a valid job handle and `child.as_raw_handle()` is a
         // live process handle owned by `child`.
         let assigned = unsafe { AssignProcessToJobObject(job.as_ptr(), child.as_raw_handle()) };
         if assigned == 0 {
+            let error = io::Error::last_os_error();
             // SAFETY: `job` is owned and assignment failed.
             unsafe { CloseHandle(job.as_ptr()) };
-            return None;
+            return Err(ProtectionError {
+                step: "assign child to Windows job object",
+                error,
+            });
         }
 
-        Some(job)
+        Ok(job)
     }
 }
 
@@ -287,15 +321,29 @@ impl OwnerLock {
     /// Acquires the exclusive lock beside `log_path` and reaps any verified
     /// orphaned child left behind by a crashed previous owner.
     ///
-    /// When `create_dir` is `false`, returns `None` without touching the
+    /// When `create_dir` is `false`, returns `Ok(None)` without touching the
     /// filesystem if `log_path`'s parent directory does not yet exist.
-    pub(crate) fn acquire_and_reap(log_path: &Path, create_dir: bool) -> Option<OwnerLock> {
-        let parent = log_path.parent()?;
+    pub(crate) fn acquire_and_reap(
+        log_path: &Path,
+        create_dir: bool,
+    ) -> Result<Option<OwnerLock>, ProtectionError> {
+        let Some(parent) = log_path.parent() else {
+            return Err(ProtectionError {
+                step: "resolve owner lock directory",
+                error: io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "log path has no parent directory",
+                ),
+            });
+        };
         if !parent.is_dir() {
             if !create_dir {
-                return None;
+                return Ok(None);
             }
-            fs::create_dir_all(parent).ok()?;
+            fs::create_dir_all(parent).map_err(|error| ProtectionError {
+                step: "create owner lock directory",
+                error,
+            })?;
         }
         let (lock_path, record_path) = lock_and_record_paths(log_path);
         let file = OpenOptions::new()
@@ -304,16 +352,30 @@ impl OwnerLock {
             .read(true)
             .write(true)
             .open(&lock_path)
-            .ok()?;
+            .map_err(|error| ProtectionError {
+                step: "open owner lock",
+                error,
+            })?;
         match file.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) | Err(TryLockError::Error(_)) => return None,
+            Err(TryLockError::WouldBlock) => {
+                return Err(ProtectionError {
+                    step: "lock owner lock",
+                    error: io::Error::from(io::ErrorKind::WouldBlock),
+                });
+            }
+            Err(TryLockError::Error(error)) => {
+                return Err(ProtectionError {
+                    step: "lock owner lock",
+                    error,
+                });
+            }
         }
         reap_verified_orphan(&record_path);
-        Some(OwnerLock {
+        Ok(Some(OwnerLock {
             _lock_file: file,
             record_path,
-        })
+        }))
     }
 
     /// Writes the newly spawned child's verified identity record beside the
@@ -324,9 +386,20 @@ impl OwnerLock {
         executable: &Path,
         port: u16,
         model: &Path,
-    ) -> Option<RunRecordGuard> {
+    ) -> Result<RunRecordGuard, ProtectionError> {
         let pid = child.id();
-        let (start_sec, start_usec) = process_start_time(pid)?;
+        let (start_sec, start_usec) = process_start_time(pid).ok_or_else(|| {
+            let error = io::Error::last_os_error();
+            let error = if error.raw_os_error() == Some(0) {
+                io::Error::other("could not read process start time")
+            } else {
+                error
+            };
+            ProtectionError {
+                step: "read child start time",
+                error,
+            }
+        })?;
         let canonical_exe = process_executable_path(pid)
             .or_else(|| fs::canonicalize(executable).ok())
             .unwrap_or_else(|| executable.to_path_buf());
@@ -339,14 +412,23 @@ impl OwnerLock {
             start_sec,
             start_usec,
         };
-        let bytes = serde_json::to_vec(&record.to_json()).ok()?;
+        let bytes = serde_json::to_vec(&record.to_json()).map_err(|error| ProtectionError {
+            step: "serialize run record",
+            error: io::Error::other(error),
+        })?;
         let tmp = self.record_path.with_extension("tmp");
-        fs::write(&tmp, bytes).ok()?;
-        if fs::rename(&tmp, &self.record_path).is_err() {
+        fs::write(&tmp, bytes).map_err(|error| ProtectionError {
+            step: "write run record",
+            error,
+        })?;
+        if let Err(error) = fs::rename(&tmp, &self.record_path) {
             fs::remove_file(&tmp).ok();
-            return None;
+            return Err(ProtectionError {
+                step: "rename run record",
+                error,
+            });
         }
-        Some(RunRecordGuard {
+        Ok(RunRecordGuard {
             path: self.record_path.clone(),
         })
     }
@@ -354,8 +436,11 @@ impl OwnerLock {
 
 #[cfg(not(unix))]
 impl OwnerLock {
-    pub(crate) fn acquire_and_reap(_log_path: &Path, _create_dir: bool) -> Option<OwnerLock> {
-        None
+    pub(crate) fn acquire_and_reap(
+        _log_path: &Path,
+        _create_dir: bool,
+    ) -> Result<Option<OwnerLock>, ProtectionError> {
+        Ok(None)
     }
 
     pub(crate) fn record_child(
@@ -364,8 +449,8 @@ impl OwnerLock {
         _executable: &Path,
         _port: u16,
         _model: &Path,
-    ) -> Option<RunRecordGuard> {
-        None
+    ) -> Result<RunRecordGuard, ProtectionError> {
+        Ok(RunRecordGuard)
     }
 }
 
@@ -902,7 +987,9 @@ mod tests {
             start_usec,
         };
         write_record(&log_path, &valid_record);
-        let lock = OwnerLock::acquire_and_reap(&log_path, true).unwrap();
+        let lock = OwnerLock::acquire_and_reap(&log_path, true)
+            .unwrap()
+            .unwrap();
         assert!(!pid_alive(orphan_pid), "verified orphan should be killed");
         drop(lock);
 
@@ -930,28 +1017,42 @@ mod tests {
             }
         };
         write_record(&log_path, &wrong_start);
-        drop(OwnerLock::acquire_and_reap(&log_path, true).unwrap());
+        drop(
+            OwnerLock::acquire_and_reap(&log_path, true)
+                .unwrap()
+                .unwrap(),
+        );
         assert!(pid_alive(survivor_pid), "wrong start time must not kill");
 
         // 2b. Wrong port (user's own llama-server on another port).
         wrong_start.start_sec = s_sec;
         wrong_start.port = 61_999;
         write_record(&log_path, &wrong_start);
-        drop(OwnerLock::acquire_and_reap(&log_path, true).unwrap());
+        drop(
+            OwnerLock::acquire_and_reap(&log_path, true)
+                .unwrap()
+                .unwrap(),
+        );
         assert!(pid_alive(survivor_pid), "wrong port must not kill");
 
         // 2c. Wrong model path.
         wrong_start.port = 61_402;
         wrong_start.model = "/tmp/different-model.gguf".into();
         write_record(&log_path, &wrong_start);
-        drop(OwnerLock::acquire_and_reap(&log_path, true).unwrap());
+        drop(
+            OwnerLock::acquire_and_reap(&log_path, true)
+                .unwrap()
+                .unwrap(),
+        );
         assert!(pid_alive(survivor_pid), "wrong model must not kill");
 
         // 2d. Held lock (second live Attune): must not acquire or kill.
-        let held = OwnerLock::acquire_and_reap(&log_path, true).unwrap();
+        let held = OwnerLock::acquire_and_reap(&log_path, true)
+            .unwrap()
+            .unwrap();
         write_record(&log_path, &base);
         assert!(
-            OwnerLock::acquire_and_reap(&log_path, true).is_none(),
+            OwnerLock::acquire_and_reap(&log_path, true).is_err(),
             "second owner must not acquire a held lock"
         );
         assert!(
@@ -975,7 +1076,11 @@ mod tests {
                 start_usec: c_usec,
             },
         );
-        drop(OwnerLock::acquire_and_reap(&log_path, true).unwrap());
+        drop(
+            OwnerLock::acquire_and_reap(&log_path, true)
+                .unwrap()
+                .unwrap(),
+        );
         assert!(
             matches!(harness.children[0].try_wait(), Ok(None)),
             "non-orphan with live parent must not be killed"
