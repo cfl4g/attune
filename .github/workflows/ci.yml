@@ -308,6 +308,29 @@ jobs:
       - name: Headless UI render smoke check
         shell: pwsh
         run: |
+          $stepStart = (Get-Date).AddSeconds(-5)
+          function Fail-Smoke([string]$cmd, [int]$code, [long]$ms, [string]$reason) {
+            $hex = "0x{0:X8}" -f ([BitConverter]::ToUInt32([BitConverter]::GetBytes($code), 0))
+            $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
+            Write-Host "Smoke check failed ($cmd): $reason; exit=$code ($hex) duration=${ms}ms cpu=$cpu"
+            $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $stepStart } -ErrorAction SilentlyContinue |
+              Where-Object { $_.Id -in @(1000, 1001) -or $_.Message -match 'attune-app' }
+            foreach ($ev in $events) {
+              Write-Host "--- Event ID $($ev.Id) at $($ev.TimeCreated) ($($ev.ProviderName)) ---"
+              Write-Host $ev.Message
+            }
+            throw "$cmd failed: $reason (exit $hex, ${ms}ms)"
+          }
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
           target\debug\attune-app.exe --list-scenes | Out-Null
-          target\debug\attune-app.exe --snap "$env:RUNNER_TEMP\recording.png" --scene recording
-          if (-not (Test-Path "$env:RUNNER_TEMP\recording.png")) { throw "recording.png was not created" }
+          $code = $LASTEXITCODE
+          $sw.Stop()
+          if ($code -ne 0) { Fail-Smoke "--list-scenes" $code $sw.ElapsedMilliseconds "non-zero exit" }
+          $out = "$env:RUNNER_TEMP\recording.png"
+          Remove-Item -Force -ErrorAction SilentlyContinue $out
+          $sw.Restart()
+          target\debug\attune-app.exe --snap $out --scene recording
+          $code = $LASTEXITCODE
+          $sw.Stop()
+          if ($code -ne 0) { Fail-Smoke "--snap" $code $sw.ElapsedMilliseconds "non-zero exit" }
+          if (-not (Test-Path $out)) { Fail-Smoke "--snap" $code $sw.ElapsedMilliseconds "recording.png was not created" }
